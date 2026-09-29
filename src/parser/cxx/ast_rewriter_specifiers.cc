@@ -19,7 +19,6 @@
 // SOFTWARE.
 
 #include <cxx/ast.h>
-#include <cxx/ast_interpreter.h>
 #include <cxx/ast_rewriter.h>
 #include <cxx/binder.h>
 #include <cxx/control.h>
@@ -387,8 +386,7 @@ auto ASTRewriter::baseSpecifier(BaseSpecifierAST* ast) -> BaseSpecifierAST* {
   return copy;
 }
 
-auto ASTRewriter::enumerator(EnumeratorAST* ast, const Type*& previousType,
-                             std::optional<ConstValue>& lastValue)
+auto ASTRewriter::enumerator(EnumeratorAST* ast, EnumeratorSymbol* previous)
     -> EnumeratorAST* {
   if (!ast) return {};
 
@@ -399,23 +397,10 @@ auto ASTRewriter::enumerator(EnumeratorAST* ast, const Type*& previousType,
   copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   copy->equalLoc = ast->equalLoc;
-  copy->expression = constantValueExpression(ast->expression);
+  copy->expression = constantExpression(ast->expression);
   copy->identifier = ast->identifier;
 
-  std::optional<ConstValue> value;
-  if (copy->expression) {
-    auto interp = ASTInterpreter{unit_, binder_.scope()};
-    value = interp.evaluate(copy->expression);
-    typeChecker().check_constant_expression(copy->expression, value,
-                                            "enumerator value");
-  } else {
-    value = Binder::nextEnumeratorValue(lastValue);
-  }
-
-  lastValue = value;
-
-  binder_.bind(copy, previousType, std::move(value));
-  previousType = copy->symbol->type();
+  binder_.bind(copy, previous);
 
   if (ast->symbol && copy->symbol) addSymbolRemap(ast->symbol, copy->symbol);
 
@@ -1104,11 +1089,13 @@ auto ASTRewriter::SpecifierVisitor::operator()(EnumSpecifierAST* ast)
     rewrite.addSymbolRemap(ast->symbol, copy->symbol);
   }
 
-  const Type* previousType = nullptr;
-  std::optional<ConstValue> lastValue;
+  EnumeratorSymbol* previous = nullptr;
   ListAppender<EnumeratorAST> append{arena(), copy->enumeratorList};
-  for (auto node : ListView{ast->enumeratorList})
-    append(rewrite.enumerator(node, previousType, lastValue));
+  for (auto node : ListView{ast->enumeratorList}) {
+    auto enumerator = rewrite.enumerator(node, previous);
+    previous = enumerator->symbol;
+    append(enumerator);
+  }
 
   binder()->complete(copy);
 

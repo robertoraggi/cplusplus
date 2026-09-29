@@ -440,11 +440,9 @@ class Binder {
 
   void bind(TypenameSpecifierAST* ast);
 
-  void bind(EnumeratorAST* ast, const Type* previousType,
-            std::optional<ConstValue> value);
-
-  [[nodiscard]] static auto nextEnumeratorValue(
-      const std::optional<ConstValue>& previous) -> std::optional<ConstValue>;
+  // Binds the provisional type and value visible inside an enum definition.
+  // A null previous symbol denotes the first enumerator.
+  void bind(EnumeratorAST* ast, EnumeratorSymbol* previous);
 
   void bind(TypeExceptionDeclarationAST* ast, const Decl& decl);
 
@@ -948,24 +946,11 @@ class Binder {
       ClassSymbol* declared, TemplateDeclarationAST* templateHead,
       SourceLocation location) -> ClassSymbol*;
 
-  [[nodiscard]] auto enumeratorValues(EnumSpecifierAST* ast) const
-      -> std::optional<std::vector<ConstInt>>;
   [[nodiscard]] auto completeUnderlyingType(EnumSpecifierAST* ast)
       -> const Type*;
-  [[nodiscard]] auto enumerationMemberType(EnumSpecifierAST* ast,
-                                           const Type* promotion) const
-      -> const Type*;
-  [[nodiscard]] auto representableEnumeratorValue(
-      EnumeratorAST* ast, const Type* type, std::optional<ConstValue> value)
-      -> std::optional<ConstValue>;
-  [[nodiscard]] auto isRepresentableAsInt(
-      const std::optional<ConstValue>& value) const -> bool;
-  [[nodiscard]] auto incrementedEnumeratorType(
-      const Type* previousType, const std::optional<ConstValue>& value) const
-      -> const Type*;
-  [[nodiscard]] auto enumeratorType(
-      EnumeratorAST* ast, const Type* previousType,
-      const std::optional<ConstValue>& value) const -> const Type*;
+  [[nodiscard]] auto evaluateEnumerator(EnumeratorAST* ast,
+                                        const Type* fixedType)
+      -> std::optional<ConstInt>;
   void inheritDefaultArgument(ParameterSymbol* target, ParameterSymbol* source);
 
   [[nodiscard]] static auto functionBodyBlock(ScopeSymbol* scope)

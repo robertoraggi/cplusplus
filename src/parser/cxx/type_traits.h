@@ -305,7 +305,8 @@ class TypeTraits {
       -> std::array<const Type*, 6>;
 
   [[nodiscard]] auto integral_promotion_candidate_representing(
-      std::span<const ConstInt> values) const -> const Type*;
+      std::span<const ConstInt> values,
+      const Type* sameSignednessAs = nullptr) const -> const Type*;
 
   [[nodiscard]] auto is_integral_promotion(const Type* from,
                                            const Type* to) const -> bool;
