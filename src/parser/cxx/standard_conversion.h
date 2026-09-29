@@ -70,6 +70,7 @@ enum class ClassOperandTarget {
   kArithmeticOrPointer,
   kModifiableArithmeticOrPointer,
   kIntegralOrEnumeration,
+  kIntegralOrUnscopedEnumeration,
   kPointerToObject,
 };
 

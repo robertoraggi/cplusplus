@@ -1887,6 +1887,8 @@ auto TypeTraits::integral_constant(const Type* type, ConstInt::Wide value) const
 auto TypeTraits::converted_integral_constant(const Type* type,
                                              const ConstInt& value) const
     -> std::optional<ConstInt> {
+  if (is_bool(remove_cv(type)) && !value.isZero() && value != ConstInt{1})
+    return std::nullopt;
   auto converted = integral_constant(type, value.toWideValue());
   if (!converted) return std::nullopt;
   if (*converted != value) return std::nullopt;
@@ -3361,12 +3363,23 @@ auto TypeTraits::integral_promotion_candidates() const
 }
 
 auto TypeTraits::integral_promotion_candidate_representing(
-    std::span<const ConstInt> values) const -> const Type* {
-  for (auto candidate : integral_promotion_candidates()) {
-    auto represents = [&](const ConstInt& value) {
+    std::span<const ConstInt> values, const Type* sameSignednessAs) const
+    -> const Type* {
+  auto represents = [&](const Type* candidate) {
+    if (sameSignednessAs &&
+        is_unsigned(candidate) != is_unsigned(sameSignednessAs))
+      return false;
+    return std::ranges::all_of(values, [&](const ConstInt& value) {
       return converted_integral_constant(candidate, value).has_value();
-    };
-    if (std::ranges::all_of(values, represents)) return candidate;
+    });
+  };
+  for (auto candidate : integral_promotion_candidates())
+    if (represents(candidate)) return candidate;
+  if (control()->memoryLayout()->hasInt128Type()) {
+    if (represents(control()->getInt128Type()))
+      return control()->getInt128Type();
+    if (represents(control()->getUnsignedInt128Type()))
+      return control()->getUnsignedInt128Type();
   }
   return nullptr;
 }

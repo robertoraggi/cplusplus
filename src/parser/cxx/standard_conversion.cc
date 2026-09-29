@@ -782,6 +782,11 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
         if (traits.is_integral_or_enum(value)) return value;
         return nullptr;
       }
+      case ClassOperandTarget::kIntegralOrUnscopedEnumeration: {
+        auto value = traits.remove_cvref(declared);
+        if (traits.is_integral_or_unscoped_enum(value)) return value;
+        return nullptr;
+      }
       case ClassOperandTarget::kPointerToObject: {
         auto value = traits.remove_cvref(declared);
         auto pointer = type_cast<PointerType>(value);
@@ -798,6 +803,7 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
     case ClassOperandTarget::kModifiableArithmeticOrPointer:
       break;
     case ClassOperandTarget::kIntegralOrEnumeration:
+    case ClassOperandTarget::kIntegralOrUnscopedEnumeration:
     case ClassOperandTarget::kPointerToObject:
       contextual = true;
       break;

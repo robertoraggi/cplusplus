@@ -1,4 +1,5 @@
 // RUN: %cxx -verify -fsyntax-only -xc -std=c23 %s
+// RUN: %cxx --target=spirv64-unknown-unknown -verify -fsyntax-only -xc -std=c23 %s
 
 enum Byte : unsigned char {
   byte_max = 255,
@@ -12,24 +13,28 @@ enum ByteInit : unsigned char { byte_init = 256 };
 // expected-error@+1 {{enumerator value is not representable in the underlying type 'short'}}
 enum Short : short { short_init = 40000 };
 
+#ifdef __SIZEOF_INT128__
+#define MAX_UNSIGNED (~(unsigned __int128)0)
+#define MAX_SIGNED ((__int128)(MAX_UNSIGNED >> 1))
+#else
+#define MAX_UNSIGNED 0xffffffffffffffffULL
+#define MAX_SIGNED 0x7fffffffffffffffLL
+#endif
+
 enum SignedMax {
-  signed_max = 9223372036854775807LL,
-  // expected-warning@+1 {{no integer type can represent the incremented enumerator value}}
-  signed_wrapped
+  signed_max = MAX_SIGNED,
+  // expected-error@+1 {{no integral type can represent the incremented enumerator value}}
+  signed_overflow
 };
-static_assert(signed_wrapped < 0);
-static_assert(sizeof(enum SignedMax) == 8);
 
 enum UnsignedMax {
-  unsigned_max = 18446744073709551615ULL,
-  // expected-warning@+1 {{no integer type can represent the incremented enumerator value}}
-  unsigned_wrapped
+  unsigned_max = MAX_UNSIGNED,
+  // expected-error@+1 {{no integral type can represent the incremented enumerator value}}
+  unsigned_overflow
 };
-static_assert(unsigned_wrapped == 0);
 
-// expected-warning@+1 {{no integral type can represent all enumerator values}}
-enum TooWide { too_wide_max = 18446744073709551615ULL, too_wide_min = -1 };
-static_assert(sizeof(enum TooWide) == 8);
+// expected-error@+1 {{no integral type can represent all enumerator values}}
+enum TooWide { too_wide_max = MAX_UNSIGNED, too_wide_min = -1 };
 
 // expected-error@+1 {{invalid application of 'sizeof' to an incomplete type 'Itself'}}
 enum Itself { itself = sizeof(enum Itself) };
