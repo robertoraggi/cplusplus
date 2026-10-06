@@ -38,3 +38,21 @@ enum TooWide { too_wide_max = MAX_UNSIGNED, too_wide_min = -1 };
 
 // expected-error@+1 {{invalid application of 'sizeof' to an incomplete type 'Itself'}}
 enum Itself { itself = sizeof(enum Itself) };
+
+enum BadBool : bool {
+  false_value,
+  true_value,
+  // expected-error@+1 {{enumerator value is not representable in the underlying type 'bool'}}
+  invalid_bool,
+};
+
+enum BadFloat {
+  // expected-error@+1 {{enumerator value must have integer type}}
+  bad_float = 2.5,
+};
+
+int runtime_value = 2;
+enum NotConstant {
+  // expected-error@+1 {{enumerator value is not a constant expression}}
+  not_constant = runtime_value,
+};
