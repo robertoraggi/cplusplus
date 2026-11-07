@@ -1037,7 +1037,8 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
 
   TimeTrace::Scope trace{unit_->timeTrace(), "Function body", func};
   if (auto trace = unit_->timeTrace()) trace->count(TimeTrace::kFunctionBodies);
-  TranslationUnit::TemplateInstantiationScope instantiationScope{unit_};
+  TranslationUnit::TemplateInstantiationScope instantiationScope{
+      unit_, unit_->pendingBodyCompletionRequest(func).depth};
   const auto errorsBefore = unit_->diagnosticsClient()->errorCount();
 
   const bool deferDiagnostics =

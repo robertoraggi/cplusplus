@@ -116,11 +116,20 @@ class TranslationUnit {
     isExaminingRequiredDefinitions_ = isExamining;
   }
 
+  struct PendingBodyRequest {
+    // First use with a source location.
+    SourceLocation location;
+    // Instantiation depth when the definition was first required.
+    int depth = 0;
+    // Enclosing function for the instantiation backtrace.
+    FunctionSymbol* caller = nullptr;
+  };
+
   void addPendingBodyCompletion(FunctionSymbol* function,
                                 SourceLocation location = {},
                                 FunctionSymbol* caller = nullptr);
-  [[nodiscard]] auto pendingBodyCompletionRequest(FunctionSymbol* function)
-      const -> std::pair<SourceLocation, FunctionSymbol*>;
+  [[nodiscard]] auto pendingBodyCompletionRequest(
+      FunctionSymbol* function) const -> PendingBodyRequest;
   [[nodiscard]] auto takePendingBodyCompletions()
       -> std::vector<FunctionSymbol*>;
 
@@ -361,30 +370,6 @@ class TranslationUnit {
     return templateInstantiationDepth_ > 0;
   }
 
-  [[nodiscard]] auto isCompletingPendingInstantiations() const -> bool {
-    return completingPendingInstantiations_;
-  }
-
-  class PendingInstantiationsScope {
-   public:
-    explicit PendingInstantiationsScope(TranslationUnit* unit)
-        : unit_(unit), previous_(unit->completingPendingInstantiations_) {
-      unit_->completingPendingInstantiations_ = true;
-    }
-
-    ~PendingInstantiationsScope() {
-      unit_->completingPendingInstantiations_ = previous_;
-    }
-
-    PendingInstantiationsScope(const PendingInstantiationsScope&) = delete;
-    auto operator=(const PendingInstantiationsScope&)
-        -> PendingInstantiationsScope& = delete;
-
-   private:
-    TranslationUnit* unit_;
-    bool previous_;
-  };
-
   [[nodiscard]] auto isInstantiatingClass(const ClassSymbol* classSymbol) const
       -> bool {
     return std::ranges::contains(instantiatingClasses_, classSymbol);
@@ -406,11 +391,14 @@ class TranslationUnit {
 
   class NestedTemplateInstantiation {
    public:
-    explicit NestedTemplateInstantiation(TranslationUnit* unit) : unit_(unit) {
-      ++unit_->templateInstantiationDepth_;
+    explicit NestedTemplateInstantiation(TranslationUnit* unit, int depth = 0)
+        : unit_(unit), previous_(unit->templateInstantiationDepth_) {
+      unit_->templateInstantiationDepth_ = std::max(previous_, depth) + 1;
     }
 
-    ~NestedTemplateInstantiation() { --unit_->templateInstantiationDepth_; }
+    ~NestedTemplateInstantiation() {
+      unit_->templateInstantiationDepth_ = previous_;
+    }
 
     NestedTemplateInstantiation(const NestedTemplateInstantiation&) = delete;
     auto operator=(const NestedTemplateInstantiation&)
@@ -423,12 +411,14 @@ class TranslationUnit {
 
    private:
     TranslationUnit* unit_;
+    // Active depth before resuming a possibly deeper deferred request.
+    int previous_;
   };
 
   class TemplateInstantiationScope {
    public:
-    explicit TemplateInstantiationScope(TranslationUnit* unit)
-        : nesting_(unit),
+    explicit TemplateInstantiationScope(TranslationUnit* unit, int depth = 0)
+        : nesting_(unit, depth),
           templatedContext_(unit, false),
           potentiallyEvaluated_(unit, true),
           definitionsDeferred_(unit, false),
@@ -663,8 +653,7 @@ class TranslationUnit {
   InsertionOrderedSet<FunctionSymbol*> pendingBodyCompletions_;
   std::vector<RequiredDefinition> requiredDefinitions_;
   bool isExaminingRequiredDefinitions_ = false;
-  std::unordered_map<FunctionSymbol*,
-                     std::pair<SourceLocation, FunctionSymbol*>>
+  std::unordered_map<FunctionSymbol*, PendingBodyRequest>
       pendingBodyCompletionRequests_;
   std::vector<FunctionSymbol*> explicitInstantiationDefinitions_;
   std::vector<ClassSymbol*> explicitInstantiationClassDefinitions_;
@@ -684,7 +673,6 @@ class TranslationUnit {
   std::unique_ptr<PrefixSourceMap> prefixSourceMap_;
   std::unique_ptr<TimeTrace> timeTrace_;
   int templateInstantiationDepth_ = 0;
-  bool completingPendingInstantiations_ = false;
   int uniqueClosureCount_ = 0;
   std::vector<const ClassSymbol*> instantiatingClasses_;
   struct PendingImmediateEscalation {

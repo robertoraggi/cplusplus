@@ -21,9 +21,13 @@
 #include <cxx/control.h>
 #include <cxx/diagnostics_client.h>
 #include <cxx/translation_unit.h>
+#include <cxx/views/symbols.h>
 #include <gtest/gtest.h>
 
 #include <limits>
+#include <ranges>
+
+#include "test_utils.h"
 
 using namespace cxx;
 
@@ -93,4 +97,34 @@ TEST(MemberInstantiations, ProcessedClassesRequireReopening) {
             (std::vector<ClassSymbol*>{instance}));
   EXPECT_TRUE(unit.beginMemberInstantiation(instance));
   EXPECT_FALSE(unit.beginMemberInstantiation(instance));
+}
+
+TEST(FunctionTemplateInstantiation, CompletesNestedCallsIteratively) {
+  auto source = R"(
+template <int Count>
+int acquire_all() {
+  if constexpr (Count == 1) {
+    return 1;
+  } else {
+    return 1 + acquire_all<Count - 1>();
+  }
+}
+
+int entry() { return acquire_all<512>(); }
+)"_cxx;
+
+  ASSERT_EQ(source.diagnosticsClient.errorCount(), 0);
+  auto functions = views::each_function(source.get("acquire_all"));
+  ASSERT_EQ(std::ranges::distance(functions), 1);
+
+  auto* pattern = *functions.begin();
+  ASSERT_TRUE(pattern->isTemplatePattern());
+  ASSERT_EQ(pattern->specializations().size(), 512u);
+  for (const auto& specialization : pattern->specializations()) {
+    auto* function = symbol_cast<FunctionSymbol>(specialization.symbol);
+    ASSERT_NE(function, nullptr);
+    ASSERT_NE(function->declaration(), nullptr);
+    EXPECT_NE(function->declaration()->functionBody, nullptr);
+    EXPECT_FALSE(function->hasPendingBody());
+  }
 }
