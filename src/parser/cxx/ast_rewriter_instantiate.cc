@@ -664,12 +664,9 @@ void ASTRewriter::instantiateSelectedSpecializationDefinition(
     instantiationLoc = spec->pendingInstantiationLoc;
   }
 
-  auto declarationOnly = !(unit->isCompletingPendingInstantiations() &&
-                           unit->isInstantiatingTemplate()) &&
-                         !selected->isConstexpr();
-  if (auto functionType = type_cast<FunctionType>(selected->type());
-      functionType && containsPlaceholderType(functionType->returnType()))
-    declarationOnly = false;
+  const auto declarationOnly =
+      !selected->isConstexpr() &&
+      !unit->typeTraits().has_undeduced_placeholder_type(selected);
 
   auto instantiated = instantiate(
       unit, deducedArguments, primary, instantiationLoc,
@@ -1369,28 +1366,27 @@ void ASTRewriter::notePendingBodyInstantiation(TranslationUnit* unit,
   std::vector<FunctionSymbol*> visited;
   while (function && !std::ranges::contains(visited, function)) {
     visited.push_back(function);
-    auto [location, caller] = unit->pendingBodyCompletionRequest(function);
+    auto request = unit->pendingBodyCompletionRequest(function);
     if (auto primary = function->primaryTemplateSymbol()) {
       if (auto spec = specialization_entry_of(primary, function))
         noteInstantiationRequestedHere(unit, primary, spec->arguments,
                                        spec->pendingInstantiationLoc);
     } else {
       auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
-      if (!location || !classSymbol) return;
+      if (!request.location || !classSymbol) return;
       unit->report(
-          client, location, Severity::Note,
+          client, request.location, Severity::Note,
           std::format(
               "in instantiation of member function '{}::{}' requested here",
               to_diag_string(classSymbol->type()),
               to_diag_string(function->name())));
     }
-    function = caller;
+    function = request.caller;
   }
 }
 
 void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
   if (!unit || !unit->config().checkTypes) return;
-  TranslationUnit::PendingInstantiationsScope completing{unit};
 
   auto stopRequested = [unit] {
     const auto& stopParsing = unit->config().stopParsingPredicate;

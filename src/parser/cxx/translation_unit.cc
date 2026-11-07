@@ -713,8 +713,14 @@ void TranslationUnit::addPendingBodyCompletion(FunctionSymbol* function,
   if (!function->isDefinitionRequired() && !canonical->isDefinitionRequired())
     return;
   if (isEnclosedInDependentTemplate(this, function, true)) return;
-  if (location)
-    pendingBodyCompletionRequests_.try_emplace(function, location, caller);
+  // The first request determines the depth even if the call site arrives later.
+  auto [it, inserted] = pendingBodyCompletionRequests_.try_emplace(function);
+  auto& request = it->second;
+  if (inserted) request.depth = templateInstantiationDepth_;
+  if (location && !request.location) {
+    request.location = location;
+    request.caller = caller;
+  }
   pendingBodyCompletions_.insert(function);
 }
 
@@ -725,12 +731,11 @@ auto TranslationUnit::takePendingBodyCompletions()
   return pending;
 }
 
-auto TranslationUnit::pendingBodyCompletionRequest(FunctionSymbol* function)
-    const -> std::pair<SourceLocation, FunctionSymbol*> {
+auto TranslationUnit::pendingBodyCompletionRequest(
+    FunctionSymbol* function) const -> PendingBodyRequest {
   auto it = pendingBodyCompletionRequests_.find(function);
-  return it == pendingBodyCompletionRequests_.end()
-             ? std::pair<SourceLocation, FunctionSymbol*>{}
-             : it->second;
+  if (it == pendingBodyCompletionRequests_.end()) return {};
+  return it->second;
 }
 
 void TranslationUnit::markFunctionBodyUnparsed(
