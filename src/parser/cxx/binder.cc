@@ -5986,13 +5986,17 @@ void Binder::bind(TypenameSpecifierAST* ast) {
                              [](Symbol* s) { return is_type(s); });
   } else if (auto templateId =
                  ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId)) {
-    if (hasDependentTemplateArguments(unit_, templateId)) return;
     identifier = templateId->identifier;
-    templateId->symbol = qualifiedLookup(qualifier, identifier,
-                                         [](Symbol* s) { return is_type(s); });
-    if (templateId->symbol)
-      symbol =
-          resolve(nestedNameSpecifier, templateId, /*checkTemplates=*/true);
+    templateId->symbol = templated_symbol(qualifiedLookup(
+        qualifier, identifier, [](Symbol* s) { return is_type(s); }));
+    if (!templateId->symbol) {
+      error(templateId->identifierLoc,
+            std::format("'{}' does not name a type template",
+                        to_diag_string(identifier)));
+      return;
+    }
+    if (hasDependentTemplateArguments(unit_, templateId)) return;
+    symbol = resolve(nestedNameSpecifier, templateId, /*checkTemplates=*/true);
   }
 
   if (!symbol) {
