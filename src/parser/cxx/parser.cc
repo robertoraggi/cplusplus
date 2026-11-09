@@ -6955,15 +6955,20 @@ auto Parser::parse_named_type_specifier(SpecifierAST*& yyast, DeclSpecs& specs,
     if (!symbol) symbol = resolvedType;
   }
 
-  const auto dependentTypeOnlyName =
-      !symbol && context == TypeNameContext::kTypeOnly &&
-      ((nestedNameSpecifier && isDependent(unit_, nestedNameSpecifier)) ||
-       (templateId && hasDependentTemplateArguments(unit_, templateId)));
+  const auto unresolvedTypeOnlyName =
+      !symbol && context == TypeNameContext::kTypeOnly && nestedNameSpecifier &&
+      (!nestedNameSpecifier->symbol || isDependent(unit_, nestedNameSpecifier));
 
   const auto namesTypeTemplate = templateId && is_type(templateId->symbol);
 
-  if (!is_type(symbol) && !namesTypeTemplate && !dependentTypeOnlyName &&
+  if (!is_type(symbol) && !namesTypeTemplate && !unresolvedTypeOnlyName &&
       config().checkTypes) {
+    if (templateId) {
+      parse_error(templateId->identifierLoc,
+                  std::format("'{}' does not name a type template",
+                              to_diag_string(templateId->identifier)));
+      return false;
+    }
     auto name = to_diag_string(get_name(control_, unqualifiedId));
     if (findsDeclaration(nestedNameSpecifier, unqualifiedId))
       parse_error(unqualifiedId->firstSourceLocation(),
