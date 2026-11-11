@@ -1365,12 +1365,15 @@ auto TemplateEquivalence::same(TemplateDeclarationAST* a,
                                TemplateDeclarationAST* b) const -> bool {
   if (a == b) return true;
   if (!a || !b) return false;
-  if (!same(a->templateParameterList, b->templateParameterList)) return false;
+  const auto count = a->depth == b->depth ? 0 : parameterCountOf(a);
+  TemplateEquivalence equivalence{unit_, {a->depth, b->depth, count}};
+  if (!equivalence.same(a->templateParameterList, b->templateParameterList))
+    return false;
   if (!a->requiresClause || !b->requiresClause)
     return a->requiresClause == b->requiresClause;
 
-  return TemplateEquivalence{unit_, {a->depth, b->depth, parameterCountOf(a)}}
-      .same(a->requiresClause->expression, b->requiresClause->expression);
+  return equivalence.same(a->requiresClause->expression,
+                          b->requiresClause->expression);
 }
 
 auto TemplateEquivalence::specializesMemberOfImplicitInstantiation(
