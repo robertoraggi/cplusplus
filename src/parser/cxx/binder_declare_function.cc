@@ -200,6 +200,7 @@ struct [[nodiscard]] Binder::DeclareFunction {
   void checkExplicitObjectParameter();
   void checkDestructorParameters();
   [[nodiscard]] auto declaresClassMember() const -> bool;
+  void mergeExplicitMemberSpecialization(FunctionSymbol* canonical);
   void mergeRedeclaration();
 };
 
@@ -384,11 +385,16 @@ auto Binder::DeclareFunction::deducedSpecializationOf(
 
 void Binder::DeclareFunction::instantiateExplicitly(
     const NamedTemplateSpecialization& specialization) {
+  auto existing =
+      symbol_cast<FunctionSymbol>(specialization.primary->findSpecialization(
+          binder.unit_, specialization.arguments));
+  if (existing && existing->isExplicitlySpecialized()) return;
+
   if (!binder.inExplicitInstantiationDefinition()) {
-    auto existing = ASTRewriter::markExplicitInstantiationDeclared(
+    auto instance = ASTRewriter::markExplicitInstantiationDeclared(
         binder.unit_, specialization.deducedArguments, specialization.primary);
     (void)binder.checkExplicitInstantiationOrder(
-        existing, /*isDefinition=*/false, decl.location());
+        instance, /*isDefinition=*/false, decl.location());
     return;
   }
 
@@ -459,6 +465,7 @@ auto Binder::DeclareFunction::instantiateMemberExplicitly() -> bool {
   }
 
   binder.addRedeclaration(member, functionSymbol);
+  if (member->isExplicitlySpecialized()) return true;
   mergeRedeclaration();
 
   if (!binder.checkExplicitInstantiationOrder(
@@ -1379,11 +1386,42 @@ void Binder::DeclareFunction::attachFunctionParameters() {
   functionSymbol->addSymbol(parameters);
 }
 
+void Binder::DeclareFunction::mergeExplicitMemberSpecialization(
+    FunctionSymbol* canonical) {
+  if (!isExplicitSpecializationHead() || !canonical->instantiationPattern() ||
+      canonical->isExplicitlySpecialized())
+    return;
+
+  // An explicit specialization owns these properties independently of the
+  // member instantiated from the class template. Reset the canonical family
+  // before the ordinary redeclaration merge propagates its state.
+  binder.setSpeculativeValue(
+      canonical->isInline(), functionSymbol->isInline(),
+      [canonical](bool value) { canonical->setInline(value); });
+  binder.setSpeculativeValue(
+      canonical->isConstexpr(), functionSymbol->isConstexpr(),
+      [canonical](bool value) { canonical->setConstexpr(value); });
+  binder.setSpeculativeValue(
+      canonical->isConsteval(), functionSymbol->isConsteval(),
+      [canonical](bool value) { canonical->setConsteval(value); });
+
+  auto pending = canonical->pendingBody();
+  if (!pending) return;
+  if (binder.speculationDepth_) {
+    binder.recordSpeculativeMutation([canonical, pending = *pending] {
+      canonical->setPendingBody(
+          std::make_unique<PendingInstantiation>(pending));
+    });
+  }
+  canonical->clearPendingBody();
+}
+
 void Binder::DeclareFunction::mergeRedeclaration() {
   auto canonical = functionSymbol->canonical();
   if (!canonical || canonical == functionSymbol) return;
 
   checkVirtualSpecifierInRedeclaration();
+  mergeExplicitMemberSpecialization(canonical);
 
   {
     bool defaultArgument = functionSymbol->hasFriendDefaultArgument();
