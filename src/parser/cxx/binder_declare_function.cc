@@ -131,7 +131,7 @@ struct [[nodiscard]] Binder::DeclareFunction {
       std::vector<NamedTemplateSpecialization> matches) const
       -> std::optional<NamedTemplateSpecialization>;
   void instantiateExplicitly(const NamedTemplateSpecialization& specialization);
-  void instantiateMemberExplicitly();
+  [[nodiscard]] auto instantiateMemberExplicitly() -> bool;
   void registerExplicitSpecialization(
       const NamedTemplateSpecialization& specialization);
 
@@ -184,8 +184,6 @@ struct [[nodiscard]] Binder::DeclareFunction {
   void checkExternalLinkageSpec();
   [[nodiscard]] auto declaredLanguageLinkage() const
       -> std::optional<LanguageKind>;
-  void checkExplicitInstantiation(
-      const std::optional<NamedTemplateSpecialization>& specialization);
 
   void attachFunctionParameters();
   [[nodiscard]] auto declarationsInHostScope() const
@@ -271,29 +269,31 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
   checkExplicitObjectParameter();
   checkDestructorParameters();
 
-  if (functionSymbol->isConstructor()) {
-    auto namedSpecialization = namedTemplateSpecialization();
-    if (namedSpecialization && binder.inExplicitInstantiation()) {
-      instantiateExplicitly(*namedSpecialization);
-      return functionSymbol;
+  // An explicit instantiation cannot introduce an overload.
+  if (binder.inExplicitInstantiation()) {
+    if (instantiateMemberExplicitly()) return functionSymbol;
+    if (auto specialization = namedTemplateSpecialization()) {
+      instantiateExplicitly(*specialization);
+    } else {
+      binder.error(decl.location(),
+                   std::format("explicit instantiation of '{}' does not refer "
+                               "to a function template specialization",
+                               to_diag_string(templateName())));
     }
+    return functionSymbol;
+  }
+
+  auto namedSpecialization = namedTemplateSpecialization();
+  if (functionSymbol->isConstructor()) {
     if (namedSpecialization && !decl.specs.isFriend) {
       registerExplicitSpecialization(*namedSpecialization);
       checkDefaultArgumentOrder();
       return functionSymbol;
     }
     checkConstructor();
-    if (binder.inExplicitInstantiation()) instantiateMemberExplicitly();
     recordFriendship(std::move(namedSpecialization));
     return functionSymbol;
   }
-
-  auto namedSpecialization = namedTemplateSpecialization();
-
-  checkExplicitInstantiation(namedSpecialization);
-
-  const auto instantiatesExplicitly =
-      namedSpecialization && binder.inExplicitInstantiation();
 
   if (definesTemplatedClassMemberOutOfClass()) {
     binder.rejectDefaultTemplateArguments(
@@ -306,11 +306,7 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
 
   if (addSymbolToParentScope && !namedSpecialization) checkRedeclaration();
 
-  if (instantiatesExplicitly) {
-    instantiateExplicitly(*namedSpecialization);
-  } else if (binder.inExplicitInstantiation()) {
-    instantiateMemberExplicitly();
-  } else if (namedSpecialization && !decl.specs.isFriend) {
+  if (namedSpecialization && !decl.specs.isFriend) {
     registerExplicitSpecialization(*namedSpecialization);
   }
 
@@ -408,18 +404,73 @@ void Binder::DeclareFunction::instantiateExplicitly(
   binder.unit_->addExplicitInstantiationDefinition(instanceFunction);
 }
 
-void Binder::DeclareFunction::instantiateMemberExplicitly() {
-  auto member = functionSymbol->canonical();
-  if (member == functionSymbol) return;
+auto Binder::DeclareFunction::instantiateMemberExplicitly() -> bool {
+  auto classSymbol = symbol_cast<ClassSymbol>(decl.getScope());
+  if (!classSymbol || name_cast<TemplateId>(decl.getName())) return false;
+
+  std::vector<FunctionSymbol*> matches;
+  auto consider = [&](FunctionSymbol* candidate) {
+    if (candidate->isTemplatePattern() || candidate->isSpecialization()) return;
+    if (!areFunctionSignaturesEquivalentForRedeclaration(
+            binder.unit_, candidate->type(), functionSymbol->type(),
+            candidate->templateDeclaration(), nullptr))
+      return;
+    if (ASTRewriter::evaluateAssociatedConstraints(binder.unit_, candidate) ==
+        false)
+      return;
+    matches.push_back(candidate);
+  };
+
+  if (functionSymbol->isConstructor()) {
+    for (auto candidate : classSymbol->declaredConstructors())
+      consider(candidate);
+  } else {
+    for (auto found : classSymbol->find(decl.getName()))
+      for (auto candidate : views::each_function(found)) consider(candidate);
+  }
+
+  if (matches.empty()) return false;
+
+  auto member = matches.front();
+  for (auto candidate : matches | std::views::drop(1)) {
+    if (ASTRewriter::isMoreConstrained(binder.unit_, candidate, member))
+      member = candidate;
+  }
+  for (auto other : matches) {
+    if (other == member ||
+        ASTRewriter::isMoreConstrained(binder.unit_, member, other))
+      continue;
+    binder.error(
+        decl.location(),
+        std::format("partial ordering for explicit instantiation of '{}' is "
+                    "ambiguous",
+                    to_diag_string(templateName())));
+    for (auto candidate : matches)
+      binder.note(candidate->location(), "candidate function");
+    return true;
+  }
+
+  member = member->canonical();
+  if (!member->instantiationPattern()) {
+    binder.error(decl.location(),
+                 "explicit instantiation requires a member of a class "
+                 "template specialization");
+    return true;
+  }
+
+  binder.addRedeclaration(member, functionSymbol);
+  mergeRedeclaration();
+
   if (!binder.checkExplicitInstantiationOrder(
           member, binder.inExplicitInstantiationDefinition(), decl.location()))
-    return;
+    return true;
   if (!binder.inExplicitInstantiationDefinition()) {
     binder.unit_->addExplicitInstantiationDeclaration(member);
-    return;
+    return true;
   }
   ASTRewriter::requireExplicitInstantiationMember(binder.unit_, member,
                                                   decl.location());
+  return true;
 }
 
 void Binder::DeclareFunction::registerExplicitSpecialization(
@@ -995,18 +1046,6 @@ void Binder::DeclareFunction::checkExplicitObjectParameter() {
                  "a member function with an explicit object parameter cannot "
                  "have a ref-qualifier");
   }
-}
-
-void Binder::DeclareFunction::checkExplicitInstantiation(
-    const std::optional<NamedTemplateSpecialization>& specialization) {
-  if (specialization) return;
-  if (!binder.inExplicitInstantiation()) return;
-  if (symbol_cast<ClassSymbol>(decl.getScope())) return;
-
-  binder.error(decl.location(),
-               std::format("explicit instantiation of '{}' does not refer to a "
-                           "function template specialization",
-                           to_diag_string(templateName())));
 }
 
 void Binder::DeclareFunction::checkExternalLinkageSpec() {
