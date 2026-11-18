@@ -794,9 +794,10 @@ auto inlineNamespaceSet(NamespaceSymbol* namespaceSymbol)
   result.push_back(namespaceSymbol);
 
   for (std::size_t i = 0; i < result.size(); ++i) {
-    for (auto directive : result[i]->usingDirectives()) {
+    auto ns = result[i];
+    for (auto directive : ns->usingDirectives()) {
       auto nested = symbol_cast<NamespaceSymbol>(directive);
-      if (!nested || !nested->isInline()) continue;
+      if (!nested || !nested->isInline() || nested->parent() != ns) continue;
       if (std::ranges::contains(result, nested)) continue;
       result.push_back(nested);
     }

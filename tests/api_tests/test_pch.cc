@@ -171,6 +171,35 @@ TEST(PrecompiledHeader, RestoresScopeLookup) {
   ASSERT_NE(point->find("x").begin(), point->find("x").end());
 }
 
+TEST(PrecompiledHeader, ResumesLookupInOwnedInlineNamespaces) {
+  Prefix prefix{R"(
+namespace external { inline namespace abi { using Value = long; } }
+namespace api {
+  using namespace external::abi;
+  using Value = int;
+  inline namespace v1 { namespace detail { using Word = short; } }
+}
+)"};
+  const auto data = prefix.emit();
+  ASSERT_TRUE(prefix.errors().empty());
+  ASSERT_FALSE(data.empty());
+
+  DiagnosticsClient diagnostics;
+  MemoryLayout memoryLayout{32};
+  TranslationUnit consumer{&diagnostics};
+  consumer.control()->setMemoryLayout(&memoryLayout);
+  PrecompiledHeaderReader reader{&consumer, keys()};
+  ASSERT_TRUE(reader(data)) << reader.error();
+  consumer.setSource(R"(
+namespace api::detail { using Reopened = Word; }
+static_assert(__is_same(api::Value, int));
+static_assert(__is_same(api::v1::detail::Reopened, short));
+)",
+                     "consumer.cc");
+  consumer.resume({.checkTypes = true});
+  EXPECT_EQ(diagnostics.errorCount(), 0);
+}
+
 TEST(PrecompiledHeader, RestoresTheMacroEnvironment) {
   Prefix prefix{"#define PREFIX_VALUE 42\nint anchor;\n"};
 
