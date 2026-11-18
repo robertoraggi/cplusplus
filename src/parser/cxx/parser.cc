@@ -2874,7 +2874,7 @@ auto Parser::parse_return_type_requirement(SourceLocation& minusGreaterLoc,
     -> bool {
   if (!match(TokenKind::T_MINUS_GREATER, minusGreaterLoc)) return false;
 
-  if (!parse_type_constraint(typeConstraint, false)) {
+  if (!parse_type_constraint(typeConstraint, /*required=*/true)) {
     parse_error("expected type constraint");
   }
 
@@ -7732,24 +7732,20 @@ auto Parser::parse_placeholder_type_specifier(SpecifierAST*& yyast,
                                               DeclSpecs& specs) -> bool {
   if (!lookat_placeholder_type_specifier_start()) return false;
 
-  TypeConstraintAST* typeConstraint = nullptr;
-
-  auto lookat_placeholder_type_specifier = [&] {
-    LookaheadParser lookahead{this};
-
-    (void)parse_type_constraint(typeConstraint, true);
-
-    if (!lookat(TokenKind::T_AUTO) &&
-        !lookat(TokenKind::T_DECLTYPE, TokenKind::T_LPAREN, TokenKind::T_AUTO,
-                TokenKind::T_RPAREN))
-      return false;
-
-    lookahead.commit();
-
-    return true;
+  auto atPlaceholder = [&] {
+    return lookat(TokenKind::T_AUTO) ||
+           lookat(TokenKind::T_DECLTYPE, TokenKind::T_LPAREN, TokenKind::T_AUTO,
+                  TokenKind::T_RPAREN);
   };
 
-  if (!lookat_placeholder_type_specifier()) return false;
+  TypeConstraintAST* typeConstraint = nullptr;
+  if (!atPlaceholder()) {
+    LookaheadParser lookahead{this};
+    if (!parse_type_constraint(typeConstraint, /*required=*/false) ||
+        !atPlaceholder())
+      return false;
+    lookahead.commit();
+  }
 
   if (SourceLocation autoLoc; match(TokenKind::T_AUTO, autoLoc)) {
     auto ast = AutoTypeSpecifierAST::create(pool_);
@@ -12113,7 +12109,7 @@ auto Parser::parse_constraint_type_parameter(TemplateParameterAST*& yyast)
     -> bool {
   TypeConstraintAST* typeConstraint = nullptr;
 
-  if (!parse_type_constraint(typeConstraint, false)) {
+  if (!parse_type_constraint(typeConstraint, /*required=*/false)) {
     return false;
   }
 
@@ -12158,53 +12154,46 @@ auto Parser::parse_type_parameter_key(SourceLocation& classKeyLoc) -> bool {
   return true;
 }
 
-auto Parser::parse_type_constraint(TypeConstraintAST*& yyast,
-                                   bool parsingPlaceholderTypeSpec) -> bool {
+auto Parser::parse_type_constraint(TypeConstraintAST*& yyast, bool required)
+    -> bool {
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
-  SourceLocation identifierLoc;
-  const Identifier* identifier = nullptr;
-  ConceptSymbol* conceptSymbol = nullptr;
+  parse_optional_nested_name_specifier(
+      nestedNameSpecifier, NestedNameSpecifierContext::kNonDeclarative);
+  if (!lookat(TokenKind::T_IDENTIFIER)) return false;
 
-  auto lookat_type_constraint = [&] {
-    LookaheadParser lookahead{this};
-
-    parse_optional_nested_name_specifier(
-        nestedNameSpecifier, NestedNameSpecifierContext::kNonDeclarative);
-
-    if (!match(TokenKind::T_IDENTIFIER, identifierLoc)) return false;
-
-    identifier = unit_->identifier(identifierLoc);
-
-    Symbol* symbol = nullptr;
-    if (nestedNameSpecifier && nestedNameSpecifier->symbol) {
-      symbol = qualifiedLookup(nestedNameSpecifier->symbol, identifier);
-    } else {
-      symbol = lookupUnqualifiedName(identifier);
+  auto identifier = unit_->identifier(currentLocation());
+  bool ambiguous = false;
+  auto symbol =
+      nestedNameSpecifier
+          ? qualifiedLookupIncludingInlineNamespaces(
+                control_, nestedNameSpecifier->symbol, identifier, &ambiguous)
+          : unqualifiedLookupIncludingInlineNamespaces(
+                control_, lexicalScope_, identifier, false, &ambiguous);
+  auto conceptSymbol = ambiguous ? nullptr : symbol_cast<ConceptSymbol>(symbol);
+  if (!conceptSymbol) {
+    if (ambiguous) {
+      parse_error(
+          std::format("reference to '{}' is ambiguous", identifier->name()));
+    } else if (!required &&
+               !LA(1).isOneOf(TokenKind::T_AUTO, TokenKind::T_DECLTYPE)) {
+      return false;
+    } else if (!nestedNameSpecifier || nestedNameSpecifier->symbol) {
+      parse_error(
+          std::format("'{}' does not name a concept", identifier->name()));
     }
-
-    conceptSymbol = symbol_cast<ConceptSymbol>(symbol);
-    if (!conceptSymbol) return false;
-
-    lookahead.commit();
-
-    return true;
-  };
-
-  if (!lookat_type_constraint()) return false;
+  }
 
   auto ast = TypeConstraintAST::create(pool_);
   yyast = ast;
-
   ast->nestedNameSpecifier = nestedNameSpecifier;
-  ast->identifierLoc = identifierLoc;
+  ast->identifierLoc = consumeToken();
   ast->identifier = identifier;
   ast->symbol = conceptSymbol;
 
-  if (match(TokenKind::T_LESS, ast->lessLoc)) {
-    if (!parse_template_argument_list(ast->templateArgumentList)) {
+  if (match(TokenKind::T_LESS, ast->lessLoc) &&
+      !match(TokenKind::T_GREATER, ast->greaterLoc)) {
+    if (!parse_template_argument_list(ast->templateArgumentList))
       parse_error("expected a template argument");
-    }
-
     expect(TokenKind::T_GREATER, ast->greaterLoc);
   }
 
