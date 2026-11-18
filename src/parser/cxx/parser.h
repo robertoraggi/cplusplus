@@ -971,8 +971,7 @@ class Parser final {
   [[nodiscard]] auto parse_type_parameter_key(SourceLocation& classKeyLoc)
       -> bool;
   [[nodiscard]] auto parse_type_constraint(TypeConstraintAST*& yyast,
-                                           bool parsingPlaceholderTypeSpec)
-      -> bool;
+                                           bool required) -> bool;
   [[nodiscard]] auto parse_unresolved_simple_template_id(
       SimpleTemplateIdAST*& yyast, Symbol* signatureHelpSymbol) -> bool;
   [[nodiscard]] auto parse_simple_template_id(SimpleTemplateIdAST*& yyast)
