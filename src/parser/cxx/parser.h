@@ -1148,7 +1148,8 @@ class Parser final {
 
   [[nodiscard]] auto lexicalScope() const -> Scope* { return lexicalScope_; }
 
-  void check(ExpressionAST** ast, bool addressOfOperand = false);
+  void check(ExpressionAST** ast,
+             ExpressionPosition position = ExpressionPosition::kOperand);
   void check_splicer_operand(ExpressionAST*& expression);
 
   void resolve_user_defined_literal(ExpressionAST* ast,
@@ -1311,7 +1312,11 @@ class Parser final {
   int classDepth_ = 0;
   int uncheckedInitializerDepth_ = 0;
   int unevaluatedOperandDepth_ = 0;
-  SourceLocation addressOfOperandLoc_;
+  struct MarkedOperand {
+    SourceLocation location;
+    ExpressionPosition position = ExpressionPosition::kOperand;
+  };
+  MarkedOperand markedOperand_;
   std::uint32_t cursor_ = 0;
   FailedParse deepestFailedParse_;
   std::uint32_t rejectedTypeNameCursor_ = 0;

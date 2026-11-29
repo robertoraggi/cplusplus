@@ -70,8 +70,8 @@ class TypeChecker {
   [[nodiscard]] auto reportErrors() const -> bool { return reportErrors_; }
   void setReportErrors(bool reportErrors) { reportErrors_ = reportErrors; }
 
-  void setAddressOfOperand(bool addressOfOperand) {
-    addressOfOperand_ = addressOfOperand;
+  void setExpressionPosition(ExpressionPosition expressionPosition) {
+    expressionPosition_ = expressionPosition;
   }
 
   void setScope(ScopeSymbol* scope) { scope_ = scope; }
@@ -231,8 +231,8 @@ class TypeChecker {
   void note(SourceLocation loc, std::string message);
   auto useFunction(FunctionSymbol* function, SourceLocation loc) -> bool;
 
-  [[nodiscard]] auto namesUndeducedPlaceholder(Symbol* entity,
-                                               SourceLocation loc) -> bool;
+  [[nodiscard]] auto rejectsUndeducedPlaceholder(Symbol* entity,
+                                                 SourceLocation loc) -> bool;
 
   void useConversionFunction(ExpressionAST* expr);
 
@@ -379,7 +379,7 @@ class TypeChecker {
   TranslationUnit* unit_ = nullptr;
   ScopeSymbol* scope_ = nullptr;
   bool reportErrors_ = false;
-  bool addressOfOperand_ = false;
+  ExpressionPosition expressionPosition_ = ExpressionPosition::kOperand;
   bool lastOperatorLookupAmbiguous_ = false;
   bool lastOperatorRewritten_ = false;
   bool lastOperatorReversed_ = false;

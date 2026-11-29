@@ -306,11 +306,16 @@ auto ASTRewriter::expression(ExpressionAST* ast) -> ExpressionAST* {
       return value;
     }
   }
-  const auto addressOfOperand =
-      std::exchange(addressOfOperand_, nullptr) == ast;
+  auto position = ExpressionPosition::kOperand;
+  if (auto operand = std::exchange(markedOperand_, {});
+      operand.expression == ast) {
+    position = operand.position;
+  } else if (rewritingCall_) {
+    position = ExpressionPosition::kCallee;
+  }
   auto expr = visit(ExpressionVisitor{*this}, ast);
   if (expr) {
-    expr = check(expr, addressOfOperand);
+    expr = check(expr, position);
     StandardConversion conversions{unit_};
     conversions.setAccessingScope(binder_.scope());
     conversions.foldConstantReference(expr);
@@ -1486,6 +1491,8 @@ auto ASTRewriter::ExpressionVisitor::operator()(ReflectExpressionAST* ast)
   copy->valueCategory = ast->valueCategory;
   copy->type = ast->type;
   copy->caretCaretLoc = ast->caretCaretLoc;
+  rewrite.markedOperand_ = {.expression = ast->expression,
+                            .position = ExpressionPosition::kReflectOperand};
   copy->expression = rewrite.unevaluatedExpression(ast->expression);
 
   return copy;
@@ -1512,7 +1519,11 @@ auto ASTRewriter::ExpressionVisitor::operator()(UnaryExpressionAST* ast)
   copy->type = ast->type;
   copy->isVirtualDispatch = ast->isVirtualDispatch;
   copy->opLoc = ast->opLoc;
-  if (ast->op == TokenKind::T_AMP) rewrite.addressOfOperand_ = ast->expression;
+  if (ast->op == TokenKind::T_AMP) {
+    rewrite.markedOperand_ = {
+        .expression = ast->expression,
+        .position = ExpressionPosition::kAddressOfOperand};
+  }
   copy->expression = rewrite.expression(ast->expression);
   copy->op = ast->op;
 

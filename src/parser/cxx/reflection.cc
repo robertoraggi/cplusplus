@@ -2793,6 +2793,10 @@ void Reflection::check(ExpressionAST* expression) const {
   if (symbol && (symbol->isNamespaceName() || is_type(symbol) ||
                  symbol_cast<ConceptSymbol>(symbol)))
     return;
+  if (isUntypedAfterError(id)) {
+    expression->type = nullptr;
+    return;
+  }
   if (auto overloads = symbol_cast<OverloadSetSymbol>(symbol)) {
     auto functions = views::each_function(overloads);
     FunctionSymbol* selected = nullptr;
