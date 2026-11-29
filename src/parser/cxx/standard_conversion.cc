@@ -1529,7 +1529,6 @@ auto StandardConversion::classListInitializationSequence(
   auto type = traits.remove_cvref(targetType);
   sequence.form = ConversionSequenceForm::kUserDefined;
   sequence.udc.aggregateInitializedClass = type;
-  bindResultToReference(sequence, targetType, ValueCategory::kPrValue);
   return completedSequence(std::move(sequence), ImplicitCastKind::kIdentity,
                            type);
 }
@@ -1565,10 +1564,29 @@ auto StandardConversion::listInitializationSequence(
   seq.destinationType = targetType;
   seq.list.isListInitialization = true;
 
-  auto listTarget = traits.remove_cv(traits.remove_reference(targetType));
+  auto referencedType = traits.remove_reference(targetType);
+  if (referencedType != targetType) {
+    if (auto element =
+            listReferenceBindingElement(traits, referencedType, bracedInitList))
+      return listElementSequence(element, targetType, initializationKind);
 
-  if (!traits.is_reference(targetType) &&
-      isDesignatedInitializerList(bracedInitList)) {
+    auto binding =
+        referenceBinding(targetType, referencedType, ValueCategory::kPrValue,
+                         NonAddressableDesignation::kNone);
+    if (!binding || !*binding) return seq;
+
+    auto temporary = listInitializationSequence(
+        bracedInitList, referencedType,
+        InitializationKind::kCopyListInitialization, context);
+    if (!temporary) return seq;
+    temporary.destinationType = targetType;
+    bindResultToReference(temporary, targetType, ValueCategory::kPrValue);
+    return temporary;
+  }
+
+  auto listTarget = traits.remove_cv(targetType);
+
+  if (isDesignatedInitializerList(bracedInitList)) {
     if (!traits.is_aggregate(listTarget)) return seq;
     return aggregateListInitializationSequence(seq, bracedInitList, targetType);
   }
@@ -1587,7 +1605,6 @@ auto StandardConversion::listInitializationSequence(
   if (auto stringInit = stringLiteralInitialization(
           traits, !isC_, listTarget, singleInitializerClause(bracedInitList));
       stringInit && stringInit->compatible) {
-    bindResultToReference(seq, targetType, ValueCategory::kPrValue);
     return completedSequence(std::move(seq), ImplicitCastKind::kIdentity,
                              listTarget);
   }
@@ -1613,10 +1630,6 @@ auto StandardConversion::listInitializationSequence(
   }
 
   if (traits.is_array(listTarget)) {
-    if (traits.is_lvalue_reference(targetType) &&
-        !traits.is_const(traits.remove_reference(targetType)))
-      return seq;
-
     auto conversion = aggregateListConversion(bracedInitList, listTarget);
     if (!conversion.viable) return seq;
 
@@ -1624,7 +1637,6 @@ auto StandardConversion::listInitializationSequence(
     seq.list.elementCount = conversion.elementCount;
     seq.list.elementRank = conversion.elementRank;
     seq.list.targetIsUnboundedArray = traits.is_unbounded_array(listTarget);
-    bindResultToReference(seq, targetType, ValueCategory::kPrValue);
     return completedSequence(std::move(seq), ImplicitCastKind::kIdentity,
                              listTarget);
   }
@@ -1639,6 +1651,10 @@ auto StandardConversion::listInitializationSequence(
     if (selection.initializingElement)
       return listElementSequence(selection.initializingElement, targetType,
                                  initializationKind);
+    if (selection.ambiguous) {
+      seq.form = ConversionSequenceForm::kAmbiguous;
+      return seq;
+    }
     if (!selection) return seq;
     if (!selection.fromInitializerListConstructor) {
       if (auto element = singleInitializerClause(bracedInitList);
@@ -1659,7 +1675,6 @@ auto StandardConversion::listInitializationSequence(
   }
 
   if (!bracedInitList->expressionList) {
-    bindResultToReference(seq, targetType, ValueCategory::kPrValue);
     return completedSequence(std::move(seq), ImplicitCastKind::kIdentity,
                              listTarget);
   }

@@ -1890,8 +1890,7 @@ auto ListInitChecker::computeBullet(const Type* targetType,
 
   if (ctx.traits.is_reference(targetType)) {
     auto referencedType = ctx.traits.remove_reference(targetType);
-    if (!designated && element &&
-        ctx.traits.is_reference_related(referencedType, element->type))
+    if (listReferenceBindingElement(ctx.traits, referencedType, ast))
       return ListInitializationBullet::kSingleElement;
     return ListInitializationBullet::kReferenceToPrvalue;
   }
@@ -2059,8 +2058,14 @@ auto ListInitChecker::referenceFromPrvalue(const Type* type,
   if (auto unbounded =
           type_cast<UnboundedArrayType>(ctx.traits.remove_cv(referencedType))) {
     std::size_t elementCount = 0;
-    for (auto it = (*initializerExpressionListSlot(ast)); it; it = it->next)
-      ++elementCount;
+    if (auto stringInit = stringLiteralInitialization(
+            ctx.traits, ctx.isCxx(), unbounded, singleInitializerClause(ast));
+        stringInit && stringInit->compatible) {
+      elementCount = stringInit->elementCount;
+    } else if (auto plan =
+                   planAggregateInitialization(ctx.unit, unbounded, ast)) {
+      elementCount = plan->elementCount.value_or(0);
+    }
     referencedType =
         ctx.traits.add_cv(ctx.control->getBoundedArrayType(
                               unbounded->elementType(), elementCount),
@@ -3653,6 +3658,17 @@ auto singleInitializerClause(BracedInitListAST* bracedInitList)
   return elements->value;
 }
 
+auto listReferenceBindingElement(TypeTraits& traits, const Type* referencedType,
+                                 BracedInitListAST* list) -> ExpressionAST* {
+  auto element = singleInitializerClause(list);
+  if (!element || ast_cast<DesignatedInitializerClauseAST>(element))
+    return nullptr;
+  if (traits.is_function(referencedType)) return element;
+  if (traits.is_reference_related(referencedType, element->type))
+    return element;
+  return nullptr;
+}
+
 auto stringLiteralInitialization(const TypeTraits& traits, bool isCxx,
                                  const Type* destinationType,
                                  ExpressionAST* source)
@@ -3809,7 +3825,10 @@ void TypeChecker::check_list_initialization(
       .initializationKind = initializationKind,
       .bullet = InitializationBullet::kListInitialization};
   engine.listInitialize(target, braced);
-  if (!target.constructor) return;
+  if (!target.constructor) {
+    expression = target.initializer;
+    return;
+  }
   auto arguments = BracedInitListAST::create(unit_->arena());
   arguments->type = type;
   arguments->valueCategory = ValueCategory::kPrValue;
