@@ -226,13 +226,25 @@ auto memberPointerBaseAdjustment(const MemberObjectPointerType* sourceType,
                                  const MemberObjectPointerType* targetType)
     -> std::optional<std::int64_t> {
   if (!sourceType || !targetType) return std::nullopt;
-  return classSubobjectOffset(targetType->classType(), sourceType->classType());
+  if (auto offset = classSubobjectOffset(targetType->classType(),
+                                         sourceType->classType()))
+    return offset;
+  if (auto offset = classSubobjectOffset(sourceType->classType(),
+                                         targetType->classType()))
+    return -*offset;
+  return std::nullopt;
 }
 
 auto memberPointerBaseAdjustment(const MemberFunctionPointerType* sourceType,
                                  const MemberFunctionPointerType* targetType)
     -> std::optional<std::int64_t> {
   if (!sourceType || !targetType) return std::nullopt;
-  return classSubobjectOffset(targetType->classType(), sourceType->classType());
+  if (auto offset = classSubobjectOffset(targetType->classType(),
+                                         sourceType->classType()))
+    return offset;
+  if (auto offset = classSubobjectOffset(sourceType->classType(),
+                                         targetType->classType()))
+    return -*offset;
+  return std::nullopt;
 }
 }  // namespace cxx

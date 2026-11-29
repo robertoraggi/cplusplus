@@ -4444,6 +4444,10 @@ auto ASTInterpreter::ExpressionVisitor::evaluateMemberPointerConversion(
   if (!(*address)->symbol()) return ConstAddress::memberPointer(nullptr, 0);
 
   auto adjustment = classSubobjectOffset(target.classType, source.classType);
+  if (!adjustment) {
+    if (auto reverse = classSubobjectOffset(source.classType, target.classType))
+      adjustment = -*reverse;
+  }
   if (!adjustment) return std::nullopt;
   auto offset = checkedAdd(ConstInt{(*address)->memberAdjustment()},
                            ConstInt{*adjustment});
