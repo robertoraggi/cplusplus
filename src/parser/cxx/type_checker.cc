@@ -8117,10 +8117,6 @@ void TypeChecker::Visitor::operator()(BracedInitListAST* ast) {
 }
 
 void TypeChecker::Visitor::operator()(ParenInitializerAST* ast) {
-  for (auto node = ast->expressionList; node; node = node->next) {
-    check(&node->value);
-  }
-
   if (!ast->expressionList || ast->expressionList->next) return;
   if (!ast->expressionList->value) return;
 
