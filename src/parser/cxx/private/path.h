@@ -23,6 +23,8 @@
 #include <cxx/cxx_fwd.h>
 
 #include <filesystem>
+#include <string>
+#include <unordered_map>
 
 namespace cxx::fs {
 
@@ -44,5 +46,17 @@ inline constexpr bool kHasProcessWorkingDirectory =
 [[nodiscard]] auto working_directory() -> path;
 
 [[nodiscard]] auto file_identity(const path& file) -> path;
+
+class FileIdentities {
+ public:
+  [[nodiscard]] auto of(const std::string& fileName) -> const std::string&;
+
+ private:
+  [[nodiscard]] auto resolve(const path& file) -> path;
+  [[nodiscard]] auto canonicalDirectory(const path& directory) -> const path&;
+
+  std::unordered_map<std::string, std::string> files_;
+  std::unordered_map<std::string, path> directories_;
+};
 
 }  // namespace cxx::fs

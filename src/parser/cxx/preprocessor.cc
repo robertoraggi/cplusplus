@@ -657,7 +657,7 @@ struct Preprocessor::Private {
   std::unordered_set<std::string> pragmaOnceProtectedFiles_;
   std::vector<std::unique_ptr<SourceFile>> sourceFiles_;
   fs::path currentPath_;
-  mutable std::unordered_map<std::string, std::string> fileIdentities_;
+  mutable fs::FileIdentities fileIdentities_;
   std::vector<bool> evaluating_;
   std::vector<bool> skipping_;
   std::string date_;
@@ -1488,10 +1488,7 @@ void Preprocessor::Private::initialize() {
 
 auto Preprocessor::Private::fileIdentity(const std::string& fileName) const
     -> const std::string& {
-  if (auto it = fileIdentities_.find(fileName); it != fileIdentities_.end())
-    return it->second;
-  auto identity = fs::file_identity(fileName).string();
-  return fileIdentities_.emplace(fileName, std::move(identity)).first->second;
+  return fileIdentities_.of(fileName);
 }
 
 auto Preprocessor::Private::createSourceFile(std::string fileName,
@@ -3676,10 +3673,12 @@ auto Preprocessor::Private::resolve(const Include& include,
   const auto headerName = getHeaderName(include);
   const bool isQuoted = std::holds_alternative<QuoteInclude>(include);
 
+  const auto searchDependsOnCurrentPath = isQuoted || isIncludeNext;
+
   auto cacheKey = IncludeCacheKey{
       .isQuoted = isQuoted,
       .isIncludeNext = isIncludeNext,
-      .currentPath = currentPath_.string(),
+      .currentPath = searchDependsOnCurrentPath ? currentPath_.string() : "",
       .headerName = headerName,
   };
 
