@@ -336,14 +336,14 @@ struct Parser::UncheckedInitializerContext {
   bool active;
   ScopeSymbol* savedBinderScope = nullptr;
   Scope* savedLexicalScope = nullptr;
-  std::size_t closureNumberingMark = 0;
+  std::size_t discriminatorMark = 0;
 
   UncheckedInitializerContext(Parser* p, bool active) : p(p), active(active) {
     if (!active) return;
     ++p->uncheckedInitializerDepth_;
     savedBinderScope = p->binder_.scope();
     savedLexicalScope = p->lexicalScope_;
-    closureNumberingMark = p->binder_.closureNumberingMark();
+    discriminatorMark = p->binder_.discriminatorMark();
     auto blockParent = savedBinderScope;
     if (blockParent && blockParent->isTemplateParameters()) {
       blockParent = p->control()->newFunctionParametersSymbol(
@@ -356,7 +356,7 @@ struct Parser::UncheckedInitializerContext {
   ~UncheckedInitializerContext() {
     if (!active) return;
     --p->uncheckedInitializerDepth_;
-    p->binder_.rewindClosureNumbering(closureNumberingMark);
+    p->binder_.rewindDiscriminators(discriminatorMark);
     p->binder_.setScope(savedBinderScope);
     p->lexicalScope_ = savedLexicalScope;
   }

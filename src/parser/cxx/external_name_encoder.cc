@@ -44,7 +44,6 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
-#include <functional>
 #include <set>
 #include <span>
 
@@ -1313,8 +1312,7 @@ struct ExternalNameEncoder::EncodeUnqualifiedName {
 
 ExternalNameEncoder::ExternalNameEncoder(TranslationUnit* unit) : unit_(unit) {}
 
-auto ExternalNameEncoder::encode(Symbol* symbol, std::string_view suffix)
-    -> std::string {
+auto ExternalNameEncoder::encode(Symbol* symbol) -> std::string {
   encodingSymbol_ = symbol;
   if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
     if (auto externalName = function->externalName())
@@ -1340,7 +1338,6 @@ auto ExternalNameEncoder::encode(Symbol* symbol, std::string_view suffix)
   } else {
     result = encodeData(symbol);
   }
-  result.append(suffix);
   return result;
 }
 
@@ -1437,20 +1434,9 @@ auto ExternalNameEncoder::encodeGuardVariable(Symbol* symbol) -> std::string {
 }
 
 auto ExternalNameEncoder::encodeReferenceTemporary(Symbol* owner,
-                                                   std::string_view ownerSuffix,
                                                    std::size_t index)
     -> std::string {
   auto name = encodeSpecialName("_ZGR", owner);
-  name += ownerSuffix;
-  if (index > 0) name += encodeSeqId(static_cast<int>(index - 1));
-  name += '_';
-  return name;
-}
-
-auto ExternalNameEncoder::encodeReferenceTemporary(std::string_view ownerName,
-                                                   std::size_t index)
-    -> std::string {
-  auto name = std::format("_ZGR{}", ownerName.substr(2));
   if (index > 0) name += encodeSeqId(static_cast<int>(index - 1));
   name += '_';
   return name;
@@ -1574,7 +1560,7 @@ void ExternalNameEncoder::encodeTemplateName(Symbol* symbol) {
 
 void ExternalNameEncoder::encodeClosureTypeName(ClassSymbol* closure) {
   if (!closure_mangling_context(closure)) {
-    auto name = std::format("$_{}", closure->closureDiscriminator());
+    auto name = std::format("$_{}", closure->discriminator());
     out(std::format("{}{}", name.length(), name));
     return;
   }
@@ -1583,65 +1569,34 @@ void ExternalNameEncoder::encodeClosureTypeName(ClassSymbol* closure) {
   if (auto callOperator = closure->functionCallOperator())
     encodeLambdaSig(callOperator);
   out("E");
-  if (auto number = closure->closureDiscriminator())
-    out(std::to_string(number - 1));
+  if (auto number = closure->discriminator()) out(std::to_string(number - 1));
   out("_");
 }
 
 namespace {
 
-[[nodiscard]] auto isUnnamedLocalType(Symbol* symbol) -> bool {
-  if (symbol->name()) return false;
-  if (auto classSymbol = symbol_cast<ClassSymbol>(symbol))
-    return !classSymbol->isClosureType();
-  return symbol->isEnumOrScopedEnum();
+[[nodiscard]] auto top_level_local_entity(Symbol* symbol) -> Symbol* {
+  auto entity = symbol;
+  while (entity->parent()->isClass()) entity = entity->parent();
+  return entity;
 }
 
 }  // namespace
 
-auto ExternalNameEncoder::unnamedTypeIndex(Symbol* symbol) const -> int {
-  if (!symbol) return -1;
-
-  std::vector<Symbol*> unnamedTypes;
-  std::set<ScopeSymbol*> visited;
-
-  if (auto function = symbol->enclosingFunction()) {
-    std::function<void(ScopeSymbol*)> collect;
-    collect = [&](ScopeSymbol* scope) {
-      if (!scope || !visited.insert(scope).second) return;
-      for (auto member : scope->members()) {
-        if (member->enclosingFunction() != function) continue;
-        if (isUnnamedLocalType(member)) unnamedTypes.push_back(member);
-
-        auto childScope = member->asScopeSymbol();
-        if (!childScope || member->isFunction()) continue;
-        collect(childScope);
-      }
-    };
-
-    collect(function);
-  } else if (auto context = symbol_cast<ScopeSymbol>(symbol->parent())) {
-    for (auto member : context->members()) {
-      if (isUnnamedLocalType(member)) unnamedTypes.push_back(member);
-    }
-  }
-
-  std::ranges::sort(unnamedTypes, {}, &Symbol::location);
-
-  auto it = std::ranges::find(unnamedTypes, symbol);
-  if (it == unnamedTypes.end()) return -1;
-  return static_cast<int>(it - unnamedTypes.begin());
+void ExternalNameEncoder::encodeUnnamedTypeName(Symbol* symbol) {
+  out("Ut");
+  if (auto number = symbol->discriminator()) out(std::to_string(number - 1));
+  out("_");
 }
 
-void ExternalNameEncoder::encodeUnnamedTypeName(Symbol* symbol) {
-  auto index = unnamedTypeIndex(symbol);
-  if (index < 0) {
-    cxx_runtime_error("cannot determine unnamed local type index");
+void ExternalNameEncoder::encodeDiscriminator(Symbol* entity) {
+  auto number = entity->discriminator();
+  if (!entity->name() || !number) return;
+  if (number <= 10) {
+    out(std::format("_{}", number - 1));
+    return;
   }
-
-  out("Ut");
-  if (index > 0) out(std::to_string(index - 1));
-  out("_");
+  out(std::format("__{}_", number - 1));
 }
 
 auto ExternalNameEncoder::encodeLocalName(Symbol* symbol) -> bool {
@@ -1660,6 +1615,7 @@ auto ExternalNameEncoder::encodeLocalName(Symbol* symbol) -> bool {
   out("E");
 
   encodeLocalEntity(symbol);
+  encodeDiscriminator(top_level_local_entity(symbol));
   return true;
 }
 
@@ -1681,11 +1637,6 @@ void ExternalNameEncoder::encodeDefaultArgumentScope(
 }
 
 void ExternalNameEncoder::encodeLocalEntity(Symbol* symbol) {
-  if (isUnnamedLocalType(symbol)) {
-    encodeUnnamedTypeName(symbol);
-    return;
-  }
-
   if (encodeNestedName(symbol)) return;
 
   encodeUnqualifiedName(symbol);

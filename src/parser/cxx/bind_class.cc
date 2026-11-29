@@ -437,6 +437,7 @@ void Binder::BindClass::bind() {
   if (!classSymbol) {
     classSymbol = createClassSymbol(name, location);
     binder.declaringScope()->addSymbol(classSymbol);
+    binder.assignDiscriminator(classSymbol);
     binder.recordStandardLibraryType(classSymbol);
   } else {
     classSymbol->setParent(binder.declaringScope());

@@ -379,11 +379,8 @@ void Codegen::emitReferenceInit(Symbol* reference, ir::ValueRef address,
 auto Codegen::findOrCreateReferenceTemporary(
     Symbol* reference, const Type* temporaryType, ir::GlobalRef storage,
     std::size_t index, SourceLocation loc) -> ir::GlobalRef {
-  ExternalNameEncoder encoder{unit_};
-  auto storageName = this->globalName(storage);
-  auto name = reference->enclosingFunction() && storageName.starts_with("_Z")
-                  ? encoder.encodeReferenceTemporary(storageName, index)
-                  : encoder.encodeReferenceTemporary(reference, {}, index);
+  auto name =
+      ExternalNameEncoder{unit_}.encodeReferenceTemporary(reference, index);
 
   if (auto existing = this->findGlobal(name)) return existing;
 
@@ -555,7 +552,6 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   }
 
   std::unordered_map<Symbol*, ir::ValueRef> locals;
-  std::unordered_map<const Name*, int> staticLocalCounts;
   std::vector<Codegen::CleanupScope> cleanupStack;
   std::vector<Codegen::ExceptionScope> exceptionScopes;
   std::vector<Codegen::CleanupLabel> cleanupLabels;
@@ -566,7 +562,6 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   std::swap(gen.exitBlock_, exitBlock);
   std::swap(gen.exitValue_, exitValue);
   std::swap(gen.locals_, locals);
-  std::swap(gen.staticLocalCounts_, staticLocalCounts);
   std::swap(gen.cleanupStack_, cleanupStack);
   std::swap(gen.exceptionScopes_, exceptionScopes);
   std::swap(gen.cleanupLabels_, cleanupLabels);
@@ -792,7 +787,6 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   std::swap(gen.exitBlock_, exitBlock);
   std::swap(gen.exitValue_, exitValue);
   std::swap(gen.locals_, locals);
-  std::swap(gen.staticLocalCounts_, staticLocalCounts);
   std::swap(gen.cleanupStack_, cleanupStack);
   std::swap(gen.exceptionScopes_, exceptionScopes);
   std::swap(gen.cleanupLabels_, cleanupLabels);

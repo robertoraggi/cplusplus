@@ -46,8 +46,7 @@ class ExternalNameEncoder {
     hasExplicitStructorVariant_ = true;
   }
 
-  [[nodiscard]] auto encode(Symbol* symbol, std::string_view suffix = "")
-      -> std::string;
+  [[nodiscard]] auto encode(Symbol* symbol) -> std::string;
   [[nodiscard]] auto encode(const Type* type) -> std::string;
 
   [[nodiscard]] auto mangledAbiTags(Symbol* symbol)
@@ -62,11 +61,8 @@ class ExternalNameEncoder {
       FunctionSymbol* target, const VTableLayout::CallOffset& thisAdjustment,
       const VTableLayout::CallOffset& returnAdjustment) -> std::string;
   [[nodiscard]] auto encodeGuardVariable(Symbol* symbol) -> std::string;
-  [[nodiscard]] auto encodeReferenceTemporary(Symbol* owner,
-                                              std::string_view ownerSuffix,
-                                              std::size_t index) -> std::string;
-  [[nodiscard]] auto encodeReferenceTemporary(std::string_view ownerName,
-                                              std::size_t index) -> std::string;
+  [[nodiscard]] auto encodeReferenceTemporary(Symbol* owner, std::size_t index)
+      -> std::string;
   [[nodiscard]] auto encodeThreadLocalInitializer(Symbol* symbol)
       -> std::string;
   [[nodiscard]] auto encodeThreadLocalWrapper(Symbol* symbol) -> std::string;
@@ -97,7 +93,7 @@ class ExternalNameEncoder {
   void encodeLocalEntity(Symbol* symbol);
   void encodeClosureTypeName(ClassSymbol* classSymbol);
   void encodeUnnamedTypeName(Symbol* symbol);
-  [[nodiscard]] auto unnamedTypeIndex(Symbol* symbol) const -> int;
+  void encodeDiscriminator(Symbol* entity);
   void encodeObjectParameterQualifiers(FunctionSymbol* function);
   void encodeCvQualifiers(CvQualifiers cvQualifiers);
   [[nodiscard]] auto encodeNestedName(Symbol* symbol) -> bool;

@@ -522,11 +522,9 @@ class Codegen {
   struct ReferenceTemporary;
   void assignReferenceTemporaries(const ReferenceTemporary& owner,
                                   const ConstValue& value, std::size_t& count);
-  void assignReferenceTemporaries(Symbol* owner, std::string_view ownerSuffix,
-                                  ir::Linkage linkage,
+  void assignReferenceTemporaries(Symbol* owner, ir::Linkage linkage,
                                   const std::optional<ConstValue>& value);
-  [[nodiscard]] auto globalSymbolName(VariableSymbol* variable,
-                                      std::string_view suffix) -> std::string;
+  [[nodiscard]] auto globalSymbolName(VariableSymbol* variable) -> std::string;
   [[nodiscard]] auto globalLinkage(VariableSymbol* variable) const
       -> ir::Linkage;
 
@@ -844,7 +842,6 @@ class Codegen {
                               ExpressionAST* initializer);
 
   [[nodiscard]] auto findOrCreateGuardVariable(Symbol* symbol,
-                                               ir::GlobalRef global,
                                                ir::Linkage linkage,
                                                SourceLocation loc)
       -> ir::GlobalRef;
@@ -1659,10 +1656,8 @@ class Codegen {
   int count_ = 0;
   int globalVarInitCount_ = 0;
   int globalVarDtorCount_ = 0;
-  std::unordered_map<const Name*, int> staticLocalCounts_;
   struct ReferenceTemporary {
     Symbol* owner = nullptr;
-    std::string ownerSuffix;
     std::size_t index = 0;
     ir::Linkage linkage = ir::Linkage::Internal;
   };

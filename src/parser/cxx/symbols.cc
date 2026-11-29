@@ -3364,14 +3364,6 @@ void ClassSymbol::setCapturedThisField(FieldSymbol* capturedThisField) {
   capturedThisField_ = capturedThisField;
 }
 
-auto ClassSymbol::closureDiscriminator() const -> int {
-  return closureDiscriminator_;
-}
-
-void ClassSymbol::setClosureDiscriminator(int closureDiscriminator) {
-  closureDiscriminator_ = closureDiscriminator;
-}
-
 auto ClassSymbol::closureInitializerOwner() const -> Symbol* {
   return closureInitializerOwner_;
 }

@@ -56,6 +56,7 @@ namespace {
 void ASTRewriter::addSymbolRemap(Symbol* oldSym, Symbol* newSym) {
   if (!oldSym || !newSym || oldSym == newSym) return;
   if (!newSym->instantiationPattern()) newSym->setInstantiationPattern(oldSym);
+  newSym->setDiscriminator(oldSym->discriminator());
   if (!templateNameDenotes(oldSym, newSym)) return;
   symbolRemap_.insert_or_assign(oldSym, newSym);
 }
