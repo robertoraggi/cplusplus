@@ -411,9 +411,22 @@ void ASTRewriter::requireConstructorInitializers(TranslationUnit* unit,
                                                  FunctionSymbol* constructor) {
   if (constructor->hasPendingBody()) return;
   auto declaration = constructor->declaration();
-  if (!declaration) return;
+  if (!declaration || unit->isFunctionBodyUnparsed(declaration) ||
+      !body_statement(declaration->functionBody))
+    return;
   for (auto initializer : ListView{ctor_initializers(constructor)})
     requireDefinitionsNamedBy(unit, initializer);
+  if (constructor->delegatingConstructor()) return;
+  auto variant = constructor->completeObjectVariant();
+  if (!variant && constructor->canonical())
+    variant = constructor->canonical()->completeObjectVariant();
+  if (!variant) return;
+  auto owner = symbol_cast<ClassSymbol>(constructor->parent());
+  if (owner) owner = owner->resolvedDefinition();
+  for (auto initializer : ListView{ctor_initializers(variant)}) {
+    if (initializer->symbol == owner) continue;
+    requireDefinitionsNamedBy(unit, initializer);
+  }
 }
 
 void ASTRewriter::requireExplicitInstantiationMembers(TranslationUnit* unit,
