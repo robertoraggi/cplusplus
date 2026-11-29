@@ -2353,7 +2353,7 @@ auto Binder::isCapturableLocalEntity(Symbol* symbol) -> bool {
   auto var = symbol_cast<VariableSymbol>(symbol);
   if (!var) return false;
   if (var->isStatic() || var->isExtern() || var->isThreadLocal()) return false;
-  return var->enclosingFunction() != nullptr;
+  return is_block_variable(var);
 }
 
 auto Binder::checkCapturedEntity(Symbol* symbol, const Identifier* identifier,

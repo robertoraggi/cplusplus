@@ -1532,7 +1532,11 @@ auto has_thread_storage_duration(Symbol* symbol) -> bool {
 
 auto is_block_variable(Symbol* symbol) -> bool {
   if (!symbol_cast<VariableSymbol>(symbol)) return false;
-  return symbol->enclosingFunction() != nullptr;
+  for (auto scope = symbol->parent(); scope; scope = scope->parent()) {
+    if (scope->isFunction() || scope->isLambda()) return true;
+    if (scope->isClassOrNamespace()) return false;
+  }
+  return false;
 }
 
 auto is_inline_or_templated_variable(Symbol* symbol) -> bool {
