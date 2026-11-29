@@ -9099,6 +9099,8 @@ auto Parser::parse_opaque_enum_declaration(DeclarationAST*& yyast,
   List<SpecifierAST*>* typeSpecifierList = nullptr;
   SourceLocation semicolonLoc;
 
+  if (LA(attributeSpecifierSeqEnd()).isNot(TokenKind::T_ENUM)) return false;
+
   auto lookat_opaque_enum_declaration = [&] {
     LookaheadParser lookahead{this};
     parse_optional_attribute_specifier_seq(attributes);
@@ -9976,6 +9978,44 @@ auto Parser::parse_gcc_attribute(AttributeSpecifierAST*& yyast) -> bool {
   expect(TokenKind::T_RPAREN, ast->rparen2Loc);
 
   return true;
+}
+
+auto Parser::attributeSpecifierSeqEnd(int offset) const -> int {
+  for (;;) {
+    const auto& token = LA(offset);
+    if (token.is(TokenKind::T_LBRACKET) &&
+        LA(offset + 1).is(TokenKind::T_LBRACKET)) {
+      offset = balancedTokensEnd(offset);
+    } else if ((token.is(TokenKind::T___ATTRIBUTE__) ||
+                token.is(TokenKind::T_ALIGNAS)) &&
+               LA(offset + 1).is(TokenKind::T_LPAREN)) {
+      offset = balancedTokensEnd(offset + 1);
+    } else {
+      return offset;
+    }
+  }
+}
+
+auto Parser::balancedTokensEnd(int offset) const -> int {
+  int depth = 0;
+  for (;; ++offset) {
+    switch (LA(offset).kind()) {
+      case TokenKind::T_EOF_SYMBOL:
+        return offset;
+      case TokenKind::T_LPAREN:
+      case TokenKind::T_LBRACKET:
+      case TokenKind::T_LBRACE:
+        ++depth;
+        break;
+      case TokenKind::T_RPAREN:
+      case TokenKind::T_RBRACKET:
+      case TokenKind::T_RBRACE:
+        if (--depth == 0) return offset + 1;
+        break;
+      default:
+        break;
+    }
+  }
 }
 
 auto Parser::parse_skip_balanced() -> bool {
@@ -12493,10 +12533,18 @@ auto Parser::parse_constraint_expression(ExpressionAST*& yyast) -> bool {
   return parse_logical_or_expression(yyast, exprContext);
 }
 
+auto Parser::lookat_deduction_guide_head() const -> bool {
+  const auto start = attributeSpecifierSeqEnd();
+  if (LA(start).is(TokenKind::T_EXPLICIT)) return true;
+  return LA(start).is(TokenKind::T_IDENTIFIER) &&
+         LA(start + 1).is(TokenKind::T_LPAREN);
+}
+
 auto Parser::parse_deduction_guide(DeclarationAST*& yyast,
                                    TemplateDeclarationAST* templateHead)
     -> bool {
   if (!isCxx()) return false;
+  if (!lookat_deduction_guide_head()) return false;
 
   List<AttributeSpecifierAST*>* attributeList = nullptr;
   SpecifierAST* explicitSpecifier = nullptr;
