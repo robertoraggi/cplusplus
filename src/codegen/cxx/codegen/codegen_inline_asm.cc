@@ -146,6 +146,8 @@ struct Codegen::InlineAsmBuilder {
         return "{cx}";
       case 'd':
         return "{dx}";
+      case 'x':
+        return "x";
       default:
         return {};
     }
@@ -228,7 +230,7 @@ struct Codegen::InlineAsmBuilder {
       return error(operand->firstSourceLocation(),
                    "asm output operand must be modifiable");
     auto type = gen.convertType(expression->type);
-    if (!isMemory && !gen.traits.is_scalar(expression->type)) {
+    if (!isMemory && !gen.traits.is_scalar_or_vector(expression->type)) {
       auto integerType = registerIntegerType(expression->type);
       if (!integerType)
         return error(operand->firstSourceLocation(),
@@ -327,7 +329,7 @@ struct Codegen::InlineAsmBuilder {
       addArgument(value.value, gen.convertType(expression->type));
       return true;
     }
-    if (!gen.traits.is_scalar(expression->type))
+    if (!gen.traits.is_scalar_or_vector(expression->type))
       return addAggregateInput(expression, value.value, constraint);
     if (is_glvalue(expression) &&
         StandardConversion::designatesAddressableStorage(expression))
