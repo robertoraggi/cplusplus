@@ -543,21 +543,16 @@ struct TypeChecker::Visitor {
                                                  const Type* type) -> bool {
     if (!type) return false;
     if (is_dependent_type(type)) return false;
-    auto stripped = traits.remove_cvref(type);
-    while (traits.is_array(stripped)) {
-      stripped = traits.remove_cv(traits.get_element_type(stripped));
-    }
-    if (auto classType = type_cast<ClassType>(stripped)) {
+    auto operand = traits.remove_cvref(type);
+    if (auto classType = type_cast<ClassType>(
+            traits.remove_cv(traits.remove_all_extents(operand))))
       traits.require_complete_class(classType->symbol());
-      if (!classType->definition()->isComplete()) {
-        error(loc, std::format("invalid application of 'sizeof' to an "
-                               "incomplete type '{}'",
-                               to_diag_string(type, "",
-                                              check.diagnosticPrintOptions())));
-        return false;
-      }
-    }
-    return true;
+    if (traits.is_void(operand) || traits.is_complete(operand)) return true;
+    error(loc, std::format(
+                   "invalid application of 'sizeof' to an "
+                   "incomplete type '{}'",
+                   to_diag_string(type, "", check.diagnosticPrintOptions())));
+    return false;
   }
 
   void warning(SourceLocation loc, std::string message) {
@@ -1163,7 +1158,7 @@ void TypeChecker::Visitor::operator()(GenericSelectionExpressionAST* ast) {
     }
 
     void operator()(TypeGenericAssociationAST* assoc) {
-      if (!self.traits.is_same(selectorType, assoc->typeId->type)) {
+      if (!self.traits.is_compatible(selectorType, assoc->typeId->type)) {
         return;
       }
 

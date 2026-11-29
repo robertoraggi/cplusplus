@@ -1767,7 +1767,7 @@ auto StandardConversion::pointerConversionSequence(
   if (traits.is_void(sourceUnqualified) || traits.is_void(targetUnqualified))
     return completedSequence(std::move(sequence),
                              ImplicitCastKind::kPointerConversion, targetType);
-  if (traits.is_vla_compatible(sourceUnqualified, targetUnqualified))
+  if (traits.is_compatible(sourceUnqualified, targetUnqualified))
     return completedSequence(std::move(sequence),
                              ImplicitCastKind::kPointerConversion, targetType);
   return sequence;

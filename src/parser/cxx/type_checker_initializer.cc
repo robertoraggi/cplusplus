@@ -309,6 +309,9 @@ struct InitDeclaratorChecker {
                                        const Type* replacement,
                                        SourceLocation location);
   void evaluateConstValue(VariableSymbol* var, ExpressionAST*& initializer);
+  [[nodiscard]] auto isTentativeDefinition(VariableSymbol* var) const -> bool;
+  [[nodiscard]] auto requireCompleteObjectType(VariableSymbol* var,
+                                               SourceLocation location) -> bool;
   template <typename S>
   void recordConstantInitializer(S* var, ExpressionAST*& initializer);
   template <typename S>
@@ -316,6 +319,32 @@ struct InitDeclaratorChecker {
                                               ExpressionAST* initializer,
                                               SourceLocation location) -> bool;
 };
+
+auto InitDeclaratorChecker::isTentativeDefinition(VariableSymbol* var) const
+    -> bool {
+  if (ctx.isCxx()) return false;
+  if (!var->parent() || !var->parent()->isNamespace()) return false;
+  if (var->isExtern() || var->isThreadLocal()) return false;
+  return !var->initializer();
+}
+
+auto InitDeclaratorChecker::requireCompleteObjectType(VariableSymbol* var,
+                                                      SourceLocation location)
+    -> bool {
+  auto type = var->type();
+  if (!type || ctx.traits.is_reference(type)) return true;
+  if (isDependent(ctx.unit, type)) return true;
+  if (auto classType = type_cast<ClassType>(
+          ctx.traits.remove_cv(ctx.traits.remove_all_extents(type))))
+    ctx.traits.require_complete_class(classType->symbol());
+  if (ctx.traits.is_complete(type)) return true;
+  if (isTentativeDefinition(var)) return false;
+  ctx.error(location,
+            std::format("variable has incomplete type '{}'",
+                        to_diag_string(type, "",
+                                       ctx.checker.diagnosticPrintOptions())));
+  return false;
+}
 
 template <typename S>
 auto InitDeclaratorChecker::checkThreadgroupVariable(S* var,
@@ -439,6 +468,10 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
   }
 
   if (!initializer && !Binder::declaresVariableDefinition(var)) return;
+
+  if constexpr (std::is_same_v<S, VariableSymbol>) {
+    if (!requireCompleteObjectType(var, location)) return;
+  }
 
   ctx.checker.checkPotentiallyInvokedDestructor(var->type(), location);
 

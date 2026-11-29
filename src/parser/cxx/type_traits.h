@@ -275,8 +275,6 @@ class TypeTraits {
                                                   const Type* to) const -> bool;
 
   [[nodiscard]] auto is_variable_length_array(const Type* type) const -> bool;
-  [[nodiscard]] auto is_vla_compatible(const Type* left,
-                                       const Type* right) const -> bool;
 
   [[nodiscard]] auto is_reference_related(const Type* lhs, const Type* rhs)
       -> bool;
@@ -295,6 +293,9 @@ class TypeTraits {
 
   [[nodiscard]] auto integral_promotion_candidates() const
       -> std::array<const Type*, 6>;
+
+  [[nodiscard]] auto integral_promotion_candidate_representing(
+      std::span<const ConstInt> values) const -> const Type*;
 
   [[nodiscard]] auto is_integral_promotion(const Type* from,
                                            const Type* to) const -> bool;

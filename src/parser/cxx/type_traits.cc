@@ -2160,8 +2160,92 @@ auto TypeTraits::is_same(const Type* a, const Type* b) const -> bool {
 #undef PROCESS_TYPE
 }
 
+namespace {
+
+struct CompatibleTypes {
+  const TypeTraits& traits;
+  const Type* other;
+
+  [[nodiscard]] auto operator()(const QualType* type) const -> bool {
+    auto qualified = type_cast<QualType>(other);
+    if (!qualified) return false;
+    if (type->cvQualifiers() != qualified->cvQualifiers()) return false;
+    if (type->addressSpace() != qualified->addressSpace()) return false;
+    return traits.is_compatible(type->elementType(), qualified->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const PointerType* type) const -> bool {
+    auto pointer = type_cast<PointerType>(other);
+    if (!pointer) return false;
+    return traits.is_compatible(type->elementType(), pointer->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const BoundedArrayType* type) const -> bool {
+    if (auto array = type_cast<BoundedArrayType>(other);
+        array && array->size() != type->size())
+      return false;
+    return hasCompatibleElements(type);
+  }
+
+  [[nodiscard]] auto operator()(const UnboundedArrayType* type) const -> bool {
+    return hasCompatibleElements(type);
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedBoundedArrayType* type) const
+      -> bool {
+    return hasCompatibleElements(type);
+  }
+
+  [[nodiscard]] auto operator()(const FunctionType* type) const -> bool {
+    auto function = type_cast<FunctionType>(other);
+    if (!function) return false;
+    if (type->isVariadic() != function->isVariadic()) return false;
+    if (!traits.is_compatible(type->returnType(), function->returnType()))
+      return false;
+    const auto& parameters = type->parameterTypes();
+    const auto& otherParameters = function->parameterTypes();
+    if (parameters.size() != otherParameters.size()) return false;
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+      if (!traits.is_compatible(traits.remove_cv(parameters[i]),
+                                traits.remove_cv(otherParameters[i])))
+        return false;
+    }
+    return true;
+  }
+
+  [[nodiscard]] auto operator()(const EnumType* type) const -> bool {
+    if (type_cast<EnumType>(other)) return false;
+    return isCompatibleWithEnumeratedType(other, type);
+  }
+
+  [[nodiscard]] auto operator()(const Type* type) const -> bool {
+    auto enumType = type_cast<EnumType>(other);
+    return enumType && isCompatibleWithEnumeratedType(type, enumType);
+  }
+
+ private:
+  template <typename ArrayType>
+  [[nodiscard]] auto hasCompatibleElements(const ArrayType* type) const
+      -> bool {
+    if (!traits.is_array(other)) return false;
+    return traits.is_compatible(type->elementType(),
+                                traits.get_element_type(other));
+  }
+
+  [[nodiscard]] auto isCompatibleWithEnumeratedType(
+      const Type* type, const EnumType* enumType) const -> bool {
+    auto underlyingType = enumType->underlyingType();
+    return underlyingType && traits.is_same(type, underlyingType);
+  }
+};
+
+}  // namespace
+
 auto TypeTraits::is_compatible(const Type* a, const Type* b) const -> bool {
-  return is_same(remove_cv(a), remove_cv(b));
+  if (!a || !b) return false;
+  if (is_same(a, b)) return true;
+  if (unit_->language() != LanguageKind::kC) return false;
+  return visit(CompatibleTypes{*this, b}, a);
 }
 
 auto TypeTraits::decay(const Type* type) const -> const Type* {
@@ -3076,20 +3160,6 @@ auto TypeTraits::is_variable_length_array(const Type* type) const -> bool {
   return false;
 }
 
-auto TypeTraits::is_vla_compatible(const Type* left, const Type* right) const
-    -> bool {
-  for (;;) {
-    left = remove_cv(left);
-    right = remove_cv(right);
-    if (is_same(left, right)) return true;
-    auto leftArray = type_cast<UnresolvedBoundedArrayType>(left);
-    auto rightArray = type_cast<UnresolvedBoundedArrayType>(right);
-    if (!leftArray || !rightArray) return false;
-    left = leftArray->elementType();
-    right = rightArray->elementType();
-  }
-}
-
 auto TypeTraits::is_reference_related(const Type* lhs, const Type* rhs)
     -> bool {
   if (is_similar(remove_cv(lhs), remove_cv(rhs))) return true;
@@ -3246,6 +3316,17 @@ auto TypeTraits::integral_promotion_candidates() const
       control()->getLongLongIntType(), control()->getUnsignedLongLongIntType()};
 }
 
+auto TypeTraits::integral_promotion_candidate_representing(
+    std::span<const ConstInt> values) const -> const Type* {
+  for (auto candidate : integral_promotion_candidates()) {
+    auto represents = [&](const ConstInt& value) {
+      return converted_integral_constant(candidate, value).has_value();
+    };
+    if (std::ranges::all_of(values, represents)) return candidate;
+  }
+  return nullptr;
+}
+
 auto TypeTraits::promoted_arithmetic_type(const Type* type) const
     -> const Type* {
   if (!type) return nullptr;
@@ -3307,25 +3388,27 @@ auto TypeTraits::promoted_enumeration_types(const EnumType* enumType) const
   if (enumSymbol && enumSymbol->promotionType())
     return {enumSymbol->promotionType(), nullptr};
 
-  auto representsEnumerationValues = [&](const Type* type) {
-    if (!enumSymbol) return false;
-    for (auto member : enumSymbol->members()) {
-      auto enumerator = symbol_cast<EnumeratorSymbol>(member);
-      if (!enumerator) continue;
-      const auto& value = enumerator->value();
-      auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
-      if (!integer || !converted_integral_constant(type, *integer))
-        return false;
-    }
-    return true;
-  };
+  if (!enumSymbol) return {nullptr, nullptr};
 
-  for (auto candidate : integral_promotion_candidates()) {
-    if (representsEnumerationValues(candidate)) return {candidate, nullptr};
+  std::vector<ConstInt> values;
+  for (auto member : enumSymbol->members()) {
+    auto enumerator = symbol_cast<EnumeratorSymbol>(member);
+    if (!enumerator) continue;
+    const auto& value = enumerator->value();
+    auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
+    if (!integer) return {nullptr, nullptr};
+    values.push_back(*integer);
   }
 
+  if (auto candidate = integral_promotion_candidate_representing(values))
+    return {candidate, nullptr};
+
   auto underlyingType = enumType->underlyingType();
-  if (underlyingType && representsEnumerationValues(underlyingType))
+  auto representedByUnderlyingType = [&](const ConstInt& value) {
+    return converted_integral_constant(underlyingType, value).has_value();
+  };
+  if (underlyingType &&
+      std::ranges::all_of(values, representedByUnderlyingType))
     return {underlyingType, nullptr};
   return {nullptr, nullptr};
 }
