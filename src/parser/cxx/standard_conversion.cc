@@ -421,9 +421,7 @@ void StandardConversion::foldConstantRead(ExpressionAST*& expression) {
   if (cast->castKind != ImplicitCastKind::kLValueToRValueConversion) return;
   if (isDependent(unit_, cast)) return;
 
-  auto operand = cast->expression;
-  while (auto nested = ast_cast<NestedExpressionAST>(operand))
-    operand = nested->expression;
+  auto operand = stripParentheses(cast->expression);
 
   if (auto conditional = ast_cast<ConditionalExpressionAST>(operand)) {
     foldConditionalRead(expression, cast, conditional);
