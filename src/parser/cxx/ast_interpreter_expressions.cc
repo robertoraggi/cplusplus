@@ -2651,23 +2651,7 @@ auto ASTInterpreter::typedAddress(const ConstAddress& address)
   auto result = std::make_shared<ConstAddress>(address);
   if (result->elementType()) return result;
   if (auto literal = address.stringLiteral()) {
-    const Type* type = control()->getCharType();
-    switch (literal->encoding()) {
-      case StringLiteralEncoding::kNone:
-        break;
-      case StringLiteralEncoding::kWide:
-        type = control()->getWideCharType();
-        break;
-      case StringLiteralEncoding::kUtf8:
-        type = control()->getChar8Type();
-        break;
-      case StringLiteralEncoding::kUtf16:
-        type = control()->getChar16Type();
-        break;
-      case StringLiteralEncoding::kUtf32:
-        type = control()->getChar32Type();
-        break;
-    }
+    auto type = traits.character_type(unit_->language(), literal->encoding());
     result->setElementType(type);
     result->setArrayType(
         control()->getBoundedArrayType(type, literal->charCount() + 1));

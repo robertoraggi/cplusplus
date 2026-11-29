@@ -198,6 +198,8 @@ class CharLiteral final : public Literal {
 
   [[nodiscard]] auto components() const { return components_; }
 
+  [[nodiscard]] auto encoding() const -> StringLiteralEncoding;
+
   void initialize() const;
 
  private:

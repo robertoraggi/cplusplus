@@ -15540,6 +15540,11 @@ auto readLiteral(std::intptr_t handle, int slot) -> double {
           reinterpret_cast<const ::cxx::Literal*>(handle));
       return static_cast<double>(self->charValue());
     }
+    case CharLiteralSlotBase + 2: {
+      auto self = static_cast<const ::cxx::CharLiteral*>(
+          reinterpret_cast<const ::cxx::Literal*>(handle));
+      return static_cast<double>(self->encoding());
+    }
   }
   cxx_runtime_error("unknown model slot");
 }

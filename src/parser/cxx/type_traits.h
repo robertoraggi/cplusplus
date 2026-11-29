@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cxx/const_int.h>
+#include <cxx/cxx_fwd.h>
 #include <cxx/names_fwd.h>
 #include <cxx/types_fwd.h>
 
@@ -38,6 +39,7 @@ namespace cxx {
 class ClassSymbol;
 class Control;
 class ExpressionAST;
+enum class StringLiteralEncoding;
 class FieldSymbol;
 class FunctionSymbol;
 class OverloadSetType;
@@ -183,6 +185,10 @@ class TypeTraits {
 
   [[nodiscard]] auto make_signed(const Type* type) const -> const Type*;
   [[nodiscard]] auto make_unsigned(const Type* type) const -> const Type*;
+
+  [[nodiscard]] auto character_type(LanguageKind language,
+                                    StringLiteralEncoding encoding) const
+      -> const Type*;
 
   [[nodiscard]] auto is_compatible(const Type* a, const Type* b) const -> bool;
   [[nodiscard]] auto is_same(const Type* a, const Type* b) const -> bool;

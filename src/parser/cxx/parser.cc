@@ -844,27 +844,17 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
           static_cast<const CharLiteral*>(unit_->literal(ast->literalLoc));
 
       const auto& charComponents = ast->literal->components();
-      auto prefix = charComponents.prefix;
 
       if (!charComponents.userSuffix.empty()) {
         resolve_user_defined_literal(ast, charComponents.userSuffix);
         return true;
       }
 
-      if (isCxx()) {
-        if (prefix == "u8")
-          ast->type = control_->getChar8Type();
-        else if (prefix == "u")
-          ast->type = control_->getChar16Type();
-        else if (prefix == "U")
-          ast->type = control_->getChar32Type();
-        else if (prefix == "L")
-          ast->type = control_->getWideCharType();
-        else
-          ast->type = control_->getCharType();
-      } else {
+      auto encoding = ast->literal->encoding();
+      if (isC() && encoding == StringLiteralEncoding::kNone)
         ast->type = control_->getIntType();
-      }
+      else
+        ast->type = traits.character_type(lang_, encoding);
 
       return true;
     }
@@ -1007,40 +997,8 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
           static_cast<const StringLiteral*>(unit_->literal(literalLoc));
       ast->encoding = tokenKind;
 
-      const Type* elementType = nullptr;
-      std::size_t extent = 0;
-
-      switch (tokenKind) {
-        case TokenKind::T_STRING_LITERAL:
-          elementType = control_->getCharType();
-          extent = ast->literal->charCount() + 1;
-          break;
-        case TokenKind::T_UTF8_STRING_LITERAL:
-          elementType = control_->getChar8Type();
-          extent = ast->literal->charCount() + 1;
-          break;
-        case TokenKind::T_UTF16_STRING_LITERAL:
-          elementType = control_->getChar16Type();
-          extent = ast->literal->charCount() + 1;
-          break;
-        case TokenKind::T_UTF32_STRING_LITERAL:
-          elementType = control_->getChar32Type();
-          extent = ast->literal->charCount() + 1;
-          break;
-        case TokenKind::T_WIDE_STRING_LITERAL: {
-          if (isC()) {
-            elementType = control_->getIntType();
-          } else {
-            elementType = control_->getWideCharType();
-          }
-          extent = ast->literal->charCount() + 1;
-          break;
-        }
-        default:
-          elementType = control_->getCharType();
-          extent = ast->literal->charCount() + 1;
-          break;
-      }
+      auto elementType = traits.character_type(lang_, ast->literal->encoding());
+      std::size_t extent = ast->literal->charCount() + 1;
 
       if (isCxx()) elementType = traits.add_const(elementType);
 
@@ -13973,17 +13931,8 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
   }
 
   if (auto charLiteral = ast_cast<CharLiteralExpressionAST>(ast)) {
-    auto prefix = charLiteral->literal->components().prefix;
-
-    const Type* characterType = control_->getCharType();
-    if (prefix == "u8")
-      characterType = control_->getChar8Type();
-    else if (prefix == "u")
-      characterType = control_->getChar16Type();
-    else if (prefix == "U")
-      characterType = control_->getChar32Type();
-    else if (prefix == "L")
-      characterType = control_->getWideCharType();
+    auto characterType =
+        traits.character_type(lang_, charLiteral->literal->encoding());
 
     if (!findCooked(characterType)) {
       reportMissingOperator();
