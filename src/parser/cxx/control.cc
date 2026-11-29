@@ -421,7 +421,14 @@ struct Control::Private {
   const Type* nothrowType = nullptr;
 
   [[nodiscard]] auto getIdentifier(std::string_view name) -> const Identifier* {
-    return internName(nameArena, identifiers, name, std::string(name));
+    const auto hash = std::hash<Identifier>{}(name);
+    auto matches = [&](const Identifier& id) {
+      return std::equal_to<Identifier>{}(id, name);
+    };
+    if (auto id = identifiers.find(hash, matches)) return id;
+    auto id = nameArena.make<Identifier>(std::string(name));
+    identifiers.insert(id, hash);
+    return id;
   }
 
   void initBuiltinTypeTraits() {
@@ -609,8 +616,14 @@ auto Control::getDestructorId(const Name* name) -> const DestructorId* {
 
 auto Control::getLiteralOperatorId(std::string_view name)
     -> const LiteralOperatorId* {
-  return internName(d->nameArena, d->literalOperatorIds, name,
-                    std::string(name));
+  const auto hash = std::hash<LiteralOperatorId>{}(name);
+  auto matches = [&](const LiteralOperatorId& id) {
+    return std::equal_to<LiteralOperatorId>{}(id, name);
+  };
+  if (auto id = d->literalOperatorIds.find(hash, matches)) return id;
+  auto id = d->nameArena.make<LiteralOperatorId>(std::string(name));
+  d->literalOperatorIds.insert(id, hash);
+  return id;
 }
 
 auto Control::getConversionFunctionId(const Type* type)
