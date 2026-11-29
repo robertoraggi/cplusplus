@@ -300,6 +300,7 @@ export interface IntegerLiteral_Components {
   readonly isLong: boolean;
   readonly hasSizeSuffix: boolean;
   readonly isWB: boolean;
+  readonly hasComplexSuffix: boolean;
   readonly bitIntWidth: number;
 }
 /** @category Data Structures */
@@ -312,6 +313,7 @@ export interface FloatLiteral_Components {
   readonly isDouble: boolean;
   readonly isFloat: boolean;
   readonly isLongDouble: boolean;
+  readonly hasComplexSuffix: boolean;
 }
 /** @category Data Structures */
 export interface StringLiteral_Components {
@@ -608,6 +610,7 @@ function decodeIntegerLiteral_Components(
     isLong: value.isLong !== 0,
     hasSizeSuffix: value.hasSizeSuffix !== 0,
     isWB: value.isWB !== 0,
+    hasComplexSuffix: value.hasComplexSuffix !== 0,
     bitIntWidth: value.bitIntWidth,
   };
 }
@@ -624,6 +627,7 @@ function decodeFloatLiteral_Components(
     isDouble: value.isDouble !== 0,
     isFloat: value.isFloat !== 0,
     isLongDouble: value.isLongDouble !== 0,
+    hasComplexSuffix: value.hasComplexSuffix !== 0,
   };
 }
 function decodeStringLiteral_Components(

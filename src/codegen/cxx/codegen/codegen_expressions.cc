@@ -345,6 +345,9 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
       -> ExpressionResult;
 
   auto codegenBuiltinComplex(CallExpressionAST* ast) -> ExpressionResult;
+
+  [[nodiscard]] auto emitImaginaryConstant(ExpressionAST* ast)
+      -> ExpressionResult;
   auto codegenBuiltinHugeVal(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinHugeValf(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinHugeVall(CallExpressionAST* ast) -> ExpressionResult;
@@ -566,6 +569,9 @@ auto Codegen::ExpressionVisitor::operator()(IntLiteralExpressionAST* ast)
     return gen.expression(ast->literalOperatorCall);
   }
 
+  if (ast->literal->components().hasComplexSuffix)
+    return emitImaginaryConstant(ast);
+
   auto loc = ast->literalLoc;
 
   auto type = gen.convertType(ast->type);
@@ -583,6 +589,9 @@ auto Codegen::ExpressionVisitor::operator()(FloatLiteralExpressionAST* ast)
       return {object};
     return gen.expression(ast->literalOperatorCall);
   }
+
+  if (ast->literal->components().hasComplexSuffix)
+    return emitImaginaryConstant(ast);
 
   auto loc = ast->literalLoc;
 
@@ -602,6 +611,14 @@ auto Codegen::ExpressionVisitor::operator()(FloatLiteralExpressionAST* ast)
   auto op = gen.emitter_.constantLiteral(loc, type, value);
 
   return {op};
+}
+
+auto Codegen::ExpressionVisitor::emitImaginaryConstant(ExpressionAST* ast)
+    -> ExpressionResult {
+  auto loc = ast->firstSourceLocation();
+  auto value = ASTInterpreter{gen.unit_}.evaluate(ast);
+  if (!value) return {gen.emitTodoExpr(loc, "imaginary constant")};
+  return {gen.emitConstInitValue(loc, ast->type, *value)};
 }
 
 auto Codegen::ExpressionVisitor::operator()(NullptrLiteralExpressionAST* ast)

@@ -63,6 +63,7 @@ class IntegerLiteral final : public Literal {
     bool isLong = false;
     bool hasSizeSuffix = false;
     bool isWB = false;
+    bool hasComplexSuffix = false;
     int bitIntWidth = 0;
 
     [[nodiscard]] static auto from(std::string_view text,
@@ -108,6 +109,7 @@ class FloatLiteral final : public Literal {
     bool isDouble = false;
     bool isFloat = false;
     bool isLongDouble = false;
+    bool hasComplexSuffix = false;
 
     [[nodiscard]] static auto from(std::string_view text,
                                    DiagnosticsClient* diagnostics = nullptr)
