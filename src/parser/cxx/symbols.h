@@ -863,6 +863,9 @@ class Symbol {
     hasDeducedReturnType_ = hasDeducedReturnType;
   }
 
+  [[nodiscard]] auto discriminator() const -> int { return discriminator_; }
+  void setDiscriminator(int discriminator) { discriminator_ = discriminator; }
+
   [[nodiscard]] auto canonical() const -> Symbol*;
 
   [[nodiscard]] auto definition() const -> Symbol*;
@@ -904,6 +907,7 @@ class Symbol {
   friend class ScopeSymbol;
 
   SymbolKind kind_;
+  int discriminator_ = 0;
   const Name* name_ = nullptr;
   const Type* type_ = nullptr;
   ScopeSymbol* parent_ = nullptr;
@@ -1637,9 +1641,6 @@ class ClassSymbol final : public ScopeSymbol,
 
   [[nodiscard]] auto functionCallOperator() const -> FunctionSymbol*;
 
-  [[nodiscard]] auto closureDiscriminator() const -> int;
-  void setClosureDiscriminator(int closureDiscriminator);
-
   [[nodiscard]] auto closureInitializerOwner() const -> Symbol*;
   void setClosureInitializerOwner(Symbol* owner);
 
@@ -1672,7 +1673,6 @@ class ClassSymbol final : public ScopeSymbol,
   FunctionSymbol* selectedDestructor_ = nullptr;
   FieldSymbol* capturedThisField_ = nullptr;
   Symbol* closureInitializerOwner_ = nullptr;
-  int closureDiscriminator_ = 0;
   int sizeInBytes_ = 0;
   int alignment_ = 0;
   int explicitAlignment_ = 0;

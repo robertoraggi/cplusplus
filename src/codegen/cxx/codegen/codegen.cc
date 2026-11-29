@@ -3777,13 +3777,12 @@ void Codegen::assignReferenceTemporaries(const ReferenceTemporary& owner,
 }
 
 void Codegen::assignReferenceTemporaries(
-    Symbol* owner, std::string_view ownerSuffix, ir::Linkage linkage,
+    Symbol* owner, ir::Linkage linkage,
     const std::optional<ConstValue>& value) {
   if (!value || isMaterializedTemporary(owner)) return;
   std::size_t count = 0;
   assignReferenceTemporaries(
       ReferenceTemporary{.owner = owner,
-                         .ownerSuffix = std::string(ownerSuffix),
                          .linkage = referenceTemporaryLinkage(linkage)},
       *value, count);
 }
@@ -3794,14 +3793,12 @@ auto Codegen::referenceTemporaryLinkage(ir::Linkage ownerLinkage)
   return ownerLinkage;
 }
 
-auto Codegen::globalSymbolName(VariableSymbol* variable,
-                               std::string_view suffix) -> std::string {
+auto Codegen::globalSymbolName(VariableSymbol* variable) -> std::string {
   ExternalNameEncoder encoder{unit_};
   if (auto it = referenceTemporaries_.find(variable);
       it != referenceTemporaries_.end())
-    return encoder.encodeReferenceTemporary(
-        it->second.owner, it->second.ownerSuffix, it->second.index);
-  return encoder.encode(variable, suffix);
+    return encoder.encodeReferenceTemporary(it->second.owner, it->second.index);
+  return encoder.encode(variable);
 }
 
 auto Codegen::globalLinkage(VariableSymbol* variable) const -> ir::Linkage {
@@ -3857,29 +3854,15 @@ auto Codegen::findOrCreateGlobal(Symbol* symbol)
   auto linkageAttr = linkageKind;
 
   std::string name;
-  std::string suffix;
 
   if (!variableSymbol->name() && !variableSymbol->isTemplateParameterObject() &&
       !anonymous_member_class(variableSymbol)) {
     name = newUniqueSymbolName(".compoundliteral");
   } else {
-    if (variableSymbol->isStatic() || variableSymbol->isThreadLocal()) {
-      if (auto function = symbol->enclosingFunction()) {
-        auto& count = staticLocalCounts_[symbol->name()];
-        if (count > 0) {
-          const auto discriminator = count - 1;
-          suffix = discriminator < 10 ? std::format("_{}", discriminator)
-                                      : std::format("__{}_", discriminator);
-        }
-        ++count;
-      }
-    }
-
-    name = globalSymbolName(variableSymbol, suffix);
+    name = globalSymbolName(variableSymbol);
   }
 
-  assignReferenceTemporaries(canonicalVar, suffix, linkageKind,
-                             defVar->constValue());
+  assignReferenceTemporaries(canonicalVar, linkageKind, defVar->constValue());
 
   std::vector<ir::TypeRef> resultTypes;
   resultTypes.push_back(varType);
@@ -4160,7 +4143,7 @@ auto Codegen::findOrCreateStaticField(FieldSymbol* field) -> ir::GlobalRef {
   bool needsDynamicInit = false;
   if (isDefinition) {
     value = field->constValue();
-    assignReferenceTemporaries(field, {}, linkage, value);
+    assignReferenceTemporaries(field, linkage, value);
     if (!value && field->initializer()) {
       if (field->isConstexpr() || field->isConstinit()) {
         cxx_runtime_error(std::format(
@@ -4321,16 +4304,9 @@ void Codegen::emitGlobalVarInit(VariableSymbol* var, ir::GlobalRef global) {
                  cleanup, global, isVagueLinkage(linkage));
 }
 
-auto Codegen::findOrCreateGuardVariable(Symbol* symbol, ir::GlobalRef global,
-                                        ir::Linkage linkage, SourceLocation loc)
-    -> ir::GlobalRef {
-  ExternalNameEncoder encoder{unit_};
-  auto guardName = encoder.encodeGuardVariable(symbol);
-
-  if (auto storageName = this->globalName(global);
-      symbol->enclosingFunction() && storageName.starts_with("_Z")) {
-    guardName = std::format("_ZGV{}", storageName.substr(2));
-  }
+auto Codegen::findOrCreateGuardVariable(Symbol* symbol, ir::Linkage linkage,
+                                        SourceLocation loc) -> ir::GlobalRef {
+  auto guardName = ExternalNameEncoder{unit_}.encodeGuardVariable(symbol);
 
   if (auto existing = this->findGlobal(guardName)) return existing;
 
@@ -4390,7 +4366,7 @@ void Codegen::emitStaticLocalVarInit(VariableSymbol* var, ir::GlobalRef global,
       initializer ? initializer->firstSourceLocation() : var->location();
 
   auto initGuard = findOrCreateGuardVariable(
-      canonicalVar, global, emitter_.globalLinkage(global), loc);
+      canonicalVar, emitter_.globalLinkage(global), loc);
 
   auto guardByteType = emitter_.integerType(8);
   auto guardBytePtrType = emitter_.pointerType(guardByteType);
@@ -4530,8 +4506,8 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
 
   ir::GlobalRef initGuard;
   if (guarded)
-    initGuard = findOrCreateGuardVariable(symbol, global,
-                                          emitter_.globalLinkage(global), loc);
+    initGuard =
+        findOrCreateGuardVariable(symbol, emitter_.globalLinkage(global), loc);
 
   std::string name = "__cxx_global_var_init";
   if (globalVarInitCount_ > 0) {
@@ -4579,7 +4555,6 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
 
   ir::ValueRef exitValue;
   std::unordered_map<Symbol*, ir::ValueRef> locals;
-  std::unordered_map<const Name*, int> staticLocalCounts;
   std::vector<CleanupScope> cleanupStack;
   std::vector<ExceptionScope> exceptionScopes;
   std::vector<CleanupLabel> cleanupLabels;
@@ -4592,7 +4567,6 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
   std::swap(exitBlock_, exitBlock);
   std::swap(exitValue_, exitValue);
   std::swap(locals_, locals);
-  std::swap(staticLocalCounts_, staticLocalCounts);
   std::swap(cleanupStack_, cleanupStack);
   std::swap(exceptionScopes_, exceptionScopes);
   std::swap(cleanupLabels_, cleanupLabels);
@@ -4651,7 +4625,6 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
   std::swap(exitBlock_, exitBlock);
   std::swap(exitValue_, exitValue);
   std::swap(locals_, locals);
-  std::swap(staticLocalCounts_, staticLocalCounts);
   std::swap(cleanupStack_, cleanupStack);
   std::swap(exceptionScopes_, exceptionScopes);
   std::swap(cleanupLabels_, cleanupLabels);

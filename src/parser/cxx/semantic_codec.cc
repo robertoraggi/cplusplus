@@ -2082,6 +2082,8 @@ void SemanticEncoder::writeTypeSveType(
 
 void SemanticEncoder::writeSymbolSymbol(ByteWriter& out,
                                         [[maybe_unused]] cxx::Symbol* self) {
+  // ::cxx::Symbol::discriminator_
+  out.varI32(static_cast<std::int32_t>(self->discriminator()));
   // ::cxx::Symbol::name_
   out.varU32(static_cast<std::uint32_t>(nameRef(self->name())));
   // ::cxx::Symbol::type_
@@ -2308,8 +2310,6 @@ void SemanticEncoder::writeSymbolClassSymbol(
   // ::cxx::ClassSymbol::closureInitializerOwner_
   out.varU32(
       static_cast<std::uint32_t>(symbolRef(self->closureInitializerOwner())));
-  // ::cxx::ClassSymbol::closureDiscriminator_
-  out.varI32(static_cast<std::int32_t>(self->closureDiscriminator()));
   // ::cxx::ClassSymbol::sizeInBytes_
   out.varI32(static_cast<std::int32_t>(self->sizeInBytes()));
   // ::cxx::ClassSymbol::alignment_
@@ -10035,52 +10035,55 @@ auto SemanticDecoder::readTypeSveType(ByteReader& in) -> const cxx::Type* {
 
 void SemanticDecoder::readSymbolSymbol([[maybe_unused]] ByteReader& in,
                                        [[maybe_unused]] cxx::Symbol* self) {
+  // ::cxx::Symbol::discriminator_
+  int value1 = static_cast<int>(in.varI32());
+  self->setDiscriminator(std::move(value1));
   // ::cxx::Symbol::name_
-  const cxx::Name* value1 = nameAt(NameRef{in.varU32()});
-  self->setName(std::move(value1));
+  const cxx::Name* value2 = nameAt(NameRef{in.varU32()});
+  self->setName(std::move(value2));
   // ::cxx::Symbol::type_
-  const cxx::Type* value2 = typeAt(TypeRef{in.varU32()});
-  self->setType(std::move(value2));
+  const cxx::Type* value3 = typeAt(TypeRef{in.varU32()});
+  self->setType(std::move(value3));
   // ::cxx::Symbol::parent_
-  cxx::ScopeSymbol* value3 =
+  cxx::ScopeSymbol* value4 =
       symbol_cast<ScopeSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setParent(std::move(value3));
+  self->setParent(std::move(value4));
   // ::cxx::Symbol::instantiationPattern_
-  cxx::Symbol* value4 = symbolAt(SymbolRef{in.varU32()});
-  self->setInstantiationPattern(std::move(value4));
+  cxx::Symbol* value5 = symbolAt(SymbolRef{in.varU32()});
+  self->setInstantiationPattern(std::move(value5));
   // ::cxx::Symbol::abiTags_
-  const std::vector<const cxx::Identifier*>* value5 = readAbiTags(in);
-  self->setAbiTags(std::move(value5));
+  const std::vector<const cxx::Identifier*>* value6 = readAbiTags(in);
+  self->setAbiTags(std::move(value6));
   // ::cxx::Symbol::attributes_
-  const std::vector<cxx::Attribute>* value6 = readAttributes(in);
-  self->setAttributes(std::move(value6));
+  const std::vector<cxx::Attribute>* value7 = readAttributes(in);
+  self->setAttributes(std::move(value7));
   // ::cxx::Symbol::location_
-  cxx::SourceLocation value7 = locationAt(LocationRef{in.varU32()});
-  self->setLocation(std::move(value7));
+  cxx::SourceLocation value8 = locationAt(LocationRef{in.varU32()});
+  self->setLocation(std::move(value8));
   // ::cxx::Symbol::isHidden_
-  bool value8 = in.boolean();
-  self->setHidden(std::move(value8));
-  // ::cxx::Symbol::isNodiscard_
   bool value9 = in.boolean();
-  self->setNodiscard(std::move(value9));
-  // ::cxx::Symbol::isUsed_
+  self->setHidden(std::move(value9));
+  // ::cxx::Symbol::isNodiscard_
   bool value10 = in.boolean();
-  self->setUsed(std::move(value10));
-  // ::cxx::Symbol::isExcludedFromExplicitInstantiation_
+  self->setNodiscard(std::move(value10));
+  // ::cxx::Symbol::isUsed_
   bool value11 = in.boolean();
-  self->setExcludedFromExplicitInstantiation(std::move(value11));
-  // ::cxx::Symbol::isTrivialAbi_
+  self->setUsed(std::move(value11));
+  // ::cxx::Symbol::isExcludedFromExplicitInstantiation_
   bool value12 = in.boolean();
-  self->setTrivialAbi(std::move(value12));
-  // ::cxx::Symbol::hasDeducedReturnType_
+  self->setExcludedFromExplicitInstantiation(std::move(value12));
+  // ::cxx::Symbol::isTrivialAbi_
   bool value13 = in.boolean();
-  self->setDeducedReturnType(std::move(value13));
+  self->setTrivialAbi(std::move(value13));
+  // ::cxx::Symbol::hasDeducedReturnType_
+  bool value14 = in.boolean();
+  self->setDeducedReturnType(std::move(value14));
   // ::cxx::Symbol::accessSpecifier_
   static_assert(
       static_cast<std::uint32_t>(::cxx::AccessSpecifier::kPrivate) + 1 == 3);
-  ::cxx::AccessSpecifier value14 =
+  ::cxx::AccessSpecifier value15 =
       static_cast<::cxx::AccessSpecifier>(readEnum(in, 3));
-  self->setAccessSpecifier(std::move(value14));
+  self->setAccessSpecifier(std::move(value15));
 }
 
 void SemanticDecoder::readSymbolScopeSymbol(
@@ -10438,57 +10441,54 @@ void SemanticDecoder::readSymbolClassSymbol(
   // ::cxx::ClassSymbol::closureInitializerOwner_
   cxx::Symbol* value57 = symbolAt(SymbolRef{in.varU32()});
   self->setClosureInitializerOwner(std::move(value57));
-  // ::cxx::ClassSymbol::closureDiscriminator_
-  int value58 = static_cast<int>(in.varI32());
-  self->setClosureDiscriminator(std::move(value58));
   // ::cxx::ClassSymbol::sizeInBytes_
-  int value59 = static_cast<int>(in.varI32());
-  self->setSizeInBytes(std::move(value59));
+  int value58 = static_cast<int>(in.varI32());
+  self->setSizeInBytes(std::move(value58));
   // ::cxx::ClassSymbol::alignment_
-  int value60 = static_cast<int>(in.varI32());
-  self->setAlignment(std::move(value60));
+  int value59 = static_cast<int>(in.varI32());
+  self->setAlignment(std::move(value59));
   // ::cxx::ClassSymbol::explicitAlignment_
-  int value61 = static_cast<int>(in.varI32());
-  self->setExplicitAlignment(std::move(value61));
+  int value60 = static_cast<int>(in.varI32());
+  self->setExplicitAlignment(std::move(value60));
   // ::cxx::ClassSymbol::packAlignment_
-  int value62 = static_cast<int>(in.varI32());
-  self->setPackAlignment(std::move(value62));
+  int value61 = static_cast<int>(in.varI32());
+  self->setPackAlignment(std::move(value61));
   // ::cxx::ClassSymbol::isUnion_
-  unsigned int value63 = static_cast<unsigned int>(in.varU32());
-  self->setIsUnion(std::move(value63));
+  unsigned int value62 = static_cast<unsigned int>(in.varU32());
+  self->setIsUnion(std::move(value62));
   // ::cxx::ClassSymbol::isFinal_
-  unsigned int value64 = static_cast<unsigned int>(in.varU32());
-  self->setFinal(std::move(value64));
+  unsigned int value63 = static_cast<unsigned int>(in.varU32());
+  self->setFinal(std::move(value63));
   // ::cxx::ClassSymbol::isComplete_
-  unsigned int value65 = static_cast<unsigned int>(in.varU32());
-  self->setComplete(std::move(value65));
+  unsigned int value64 = static_cast<unsigned int>(in.varU32());
+  self->setComplete(std::move(value64));
   // ::cxx::ClassSymbol::isFriend_
-  unsigned int value66 = static_cast<unsigned int>(in.varU32());
-  self->setFriend(std::move(value66));
+  unsigned int value65 = static_cast<unsigned int>(in.varU32());
+  self->setFriend(std::move(value65));
   // ::cxx::ClassSymbol::isAccessControlDisabled_
-  unsigned int value67 = static_cast<unsigned int>(in.varU32());
-  self->setAccessControlDisabled(std::move(value67));
+  unsigned int value66 = static_cast<unsigned int>(in.varU32());
+  self->setAccessControlDisabled(std::move(value66));
   // ::cxx::ClassSymbol::isPolymorphic_
-  unsigned int value68 = static_cast<unsigned int>(in.varU32());
-  self->setPolymorphic(std::move(value68));
+  unsigned int value67 = static_cast<unsigned int>(in.varU32());
+  self->setPolymorphic(std::move(value67));
   // ::cxx::ClassSymbol::isAbstract_
-  unsigned int value69 = static_cast<unsigned int>(in.varU32());
-  self->setAbstract(std::move(value69));
+  unsigned int value68 = static_cast<unsigned int>(in.varU32());
+  self->setAbstract(std::move(value68));
   // ::cxx::ClassSymbol::hasVirtualDestructor_
-  unsigned int value70 = static_cast<unsigned int>(in.varU32());
-  self->setHasVirtualDestructor(std::move(value70));
+  unsigned int value69 = static_cast<unsigned int>(in.varU32());
+  self->setHasVirtualDestructor(std::move(value69));
   // ::cxx::ClassSymbol::isClosureType_
-  unsigned int value71 = static_cast<unsigned int>(in.varU32());
-  self->setIsClosureType(std::move(value71));
+  unsigned int value70 = static_cast<unsigned int>(in.varU32());
+  self->setIsClosureType(std::move(value70));
   // ::cxx::ClassSymbol::hasLambdaCapture_
-  unsigned int value72 = static_cast<unsigned int>(in.varU32());
-  self->setHasLambdaCapture(std::move(value72));
+  unsigned int value71 = static_cast<unsigned int>(in.varU32());
+  self->setHasLambdaCapture(std::move(value71));
   // ::cxx::ClassSymbol::hasUserDeclaredConstructors_
-  unsigned int value73 = static_cast<unsigned int>(in.varU32());
-  self->setHasUserDeclaredConstructors(std::move(value73));
+  unsigned int value72 = static_cast<unsigned int>(in.varU32());
+  self->setHasUserDeclaredConstructors(std::move(value72));
   // ::cxx::ClassSymbol::isConstevalBlockClosure_
-  unsigned int value74 = static_cast<unsigned int>(in.varU32());
-  self->setConstevalBlockClosure(std::move(value74));
+  unsigned int value73 = static_cast<unsigned int>(in.varU32());
+  self->setConstevalBlockClosure(std::move(value73));
 }
 
 void SemanticDecoder::readSymbolEnumSymbol(

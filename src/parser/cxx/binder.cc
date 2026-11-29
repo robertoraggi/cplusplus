@@ -69,42 +69,111 @@ auto redeclarationTypesEquivalent(TranslationUnit* unit,
                                   bool ignoresArrayBound = true) -> bool;
 }  // namespace
 
-auto Binder::ClosureNumberingKeyHash::operator()(
-    const ClosureNumberingKey& key) const -> std::size_t {
-  auto seed = std::hash<Symbol*>{}(key.context);
-  seed ^= std::hash<std::string>{}(key.signature) + 0x9e3779b97f4a7c15ull +
-          (seed << 6) + (seed >> 2);
+auto Binder::DiscriminatorKeyHash::operator()(const DiscriminatorKey& key) const
+    -> std::size_t {
+  std::size_t seed = 0;
+  hash_combine(seed, key.context);
+  hash_combine(seed, key.sequence);
+  hash_combine(seed, key.name);
+  hash_combine(seed, key.signature);
   return seed;
 }
 
-auto Binder::closureNumberingMark() const -> std::size_t {
-  return closureNumberingLog_.size();
+auto Binder::discriminatorMark() const -> std::size_t {
+  return discriminatorLog_.size();
 }
 
-void Binder::rewindClosureNumbering(std::size_t mark) {
-  while (closureNumberingLog_.size() > mark) {
-    auto entry = closureNumberingLog_.back();
-    closureNumberingLog_.pop_back();
-    if (--entry->second == 0) closureCounts_.erase(entry->first);
+void Binder::rewindDiscriminators(std::size_t mark) {
+  while (discriminatorLog_.size() > mark) {
+    auto entry = discriminatorLog_.back();
+    discriminatorLog_.pop_back();
+    if (--entry->second == 0) discriminatorCounts_.erase(entry->first);
   }
 }
 
-auto Binder::nextClosureNumber(ClassSymbol* closure) -> int {
-  Symbol* context = closure_mangling_context(closure);
-  std::string signature;
-  if (context) {
-    signature = ExternalNameEncoder{unit_}.encodeLambdaSignature(
-        closure->functionCallOperator());
-  } else {
-    context = closure->enclosingFunction();
+auto Binder::nextDiscriminator(DiscriminatorKey key) -> int {
+  if (speculationDepth_) {
+    recordSpeculativeMutation(
+        [this, mark = discriminatorMark()] { rewindDiscriminators(mark); });
   }
-
-  if (!context) return unit_->nextUniqueClosureNumber();
-
-  auto [entry, inserted] = closureCounts_.try_emplace(
-      ClosureNumberingKey{context, std::move(signature)}, 0);
-  closureNumberingLog_.push_back(&*entry);
+  auto [entry, inserted] = discriminatorCounts_.try_emplace(std::move(key), 0);
+  discriminatorLog_.push_back(&*entry);
   return entry->second++;
+}
+
+struct Binder::NextDiscriminator {
+  Binder& binder;
+
+  [[nodiscard]] auto operator()(ClassSymbol* symbol) const -> int {
+    if (symbol->isClosureType()) return closureNumber(symbol);
+    return typeNumber(symbol);
+  }
+
+  [[nodiscard]] auto operator()(EnumSymbol* symbol) const -> int {
+    return typeNumber(symbol);
+  }
+
+  [[nodiscard]] auto operator()(ScopedEnumSymbol* symbol) const -> int {
+    return typeNumber(symbol);
+  }
+
+  [[nodiscard]] auto operator()(VariableSymbol* symbol) const -> int {
+    if (symbol->isExtern()) return 0;
+    if (!has_static_storage_duration(symbol) &&
+        !has_thread_storage_duration(symbol))
+      return 0;
+    return localEntityNumber(symbol, DiscriminatorSequence::kLocalVariable);
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> int { return 0; }
+
+  [[nodiscard]] auto closureNumber(ClassSymbol* closure) const -> int {
+    if (auto context = closure_mangling_context(closure)) {
+      return binder.nextDiscriminator(
+          {.context = context,
+           .sequence = DiscriminatorSequence::kClosureType,
+           .signature = ExternalNameEncoder{binder.unit_}.encodeLambdaSignature(
+               closure->functionCallOperator())});
+    }
+
+    if (auto function = closure->enclosingFunction()) {
+      return binder.nextDiscriminator(
+          {.context = function,
+           .sequence = DiscriminatorSequence::kClosureType});
+    }
+
+    return binder.unit_->nextUniqueClosureNumber();
+  }
+
+  [[nodiscard]] auto typeNumber(Symbol* type) const -> int {
+    if (type->name())
+      return localEntityNumber(type, DiscriminatorSequence::kLocalType);
+
+    return binder.nextDiscriminator(
+        {.context = unnamedTypeContext(type),
+         .sequence = DiscriminatorSequence::kUnnamedType});
+  }
+
+  [[nodiscard]] auto localEntityNumber(Symbol* symbol,
+                                       DiscriminatorSequence sequence) const
+      -> int {
+    if (symbol->parent()->isClass()) return 0;
+    auto function = symbol->enclosingFunction();
+    if (!function) return 0;
+    return binder.nextDiscriminator(
+        {.context = function, .sequence = sequence, .name = symbol->name()});
+  }
+
+  [[nodiscard]] static auto unnamedTypeContext(Symbol* type) -> Symbol* {
+    auto parent = type->parent();
+    if (parent->isClass()) return parent;
+    if (auto function = type->enclosingFunction()) return function;
+    return parent;
+  }
+};
+
+void Binder::assignDiscriminator(Symbol* symbol) {
+  symbol->setDiscriminator(visit(NextDiscriminator{*this}, symbol));
 }
 
 namespace {
@@ -921,6 +990,7 @@ auto Binder::newEnumeration(const Name* name, SourceLocation location,
   symbol->setName(name);
   if (!addToScope) return symbol;
   scope()->addSymbol(symbol);
+  assignDiscriminator(symbol);
   recordStandardLibraryType(symbol);
   return symbol;
 }
@@ -1327,6 +1397,7 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
       classSymbol->setIsUnion(isUnion);
       classSymbol->setName(name);
       targetScope->addSymbol(classSymbol);
+      assignDiscriminator(classSymbol);
       recordStandardLibraryType(classSymbol);
 
       if (declSpecs.isFriend) {
@@ -3860,7 +3931,7 @@ void Binder::complete(LambdaExpressionAST* ast) {
     classSymbol->setIsClosureType(true);
     classSymbol->setDeclaration(ast);
     ast->symbol->setClosureType(classSymbol);
-    classSymbol->setClosureDiscriminator(nextClosureNumber(classSymbol));
+    assignDiscriminator(classSymbol);
     classSymbol->setHasLambdaCapture(ast->captureDefault !=
                                          TokenKind::T_EOF_SYMBOL ||
                                      ast->captureList != nullptr);
@@ -5273,6 +5344,7 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   recordCLanguageLinkageEntity(symbol->canonical());
 
   targetScope->addSymbol(symbol);
+  assignDiscriminator(symbol);
 
   if (targetScope != currentScope && !qualifiedScope) {
     if (symbol->canonical() == symbol) symbol->setHidden(true);

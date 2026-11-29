@@ -80,24 +80,33 @@ class Binder {
   [[nodiscard]] auto reportErrors() const -> bool;
   void setReportErrors(bool reportErrors);
 
-  struct ClosureNumberingKey {
+  enum class DiscriminatorSequence {
+    kClosureType,
+    kUnnamedType,
+    kLocalType,
+    kLocalVariable,
+  };
+
+  struct DiscriminatorKey {
     Symbol* context = nullptr;
+    DiscriminatorSequence sequence = DiscriminatorSequence::kClosureType;
+    const Name* name = nullptr;
     std::string signature;
 
-    [[nodiscard]] auto operator==(const ClosureNumberingKey&) const
+    [[nodiscard]] auto operator==(const DiscriminatorKey&) const
         -> bool = default;
   };
 
-  struct ClosureNumberingKeyHash {
-    [[nodiscard]] auto operator()(const ClosureNumberingKey& key) const
+  struct DiscriminatorKeyHash {
+    [[nodiscard]] auto operator()(const DiscriminatorKey& key) const
         -> std::size_t;
   };
 
-  [[nodiscard]] auto closureNumberingMark() const -> std::size_t;
+  [[nodiscard]] auto discriminatorMark() const -> std::size_t;
 
-  void rewindClosureNumbering(std::size_t mark);
+  void rewindDiscriminators(std::size_t mark);
 
-  [[nodiscard]] auto nextClosureNumber(ClassSymbol* closure) -> int;
+  void assignDiscriminator(Symbol* symbol);
 
   class InitializerGuard {
    public:
@@ -1087,6 +1096,9 @@ class Binder {
   struct ImplicitExceptionSpecification;
   struct NestedNameSpecifierEntity;
   struct MemberOfCurrentInstantiationType;
+  struct NextDiscriminator;
+
+  [[nodiscard]] auto nextDiscriminator(DiscriminatorKey key) -> int;
 
   [[nodiscard]] auto newEnumeration(const Name* name, SourceLocation location,
                                     const EnumerationHead& head,
@@ -1129,9 +1141,9 @@ class Binder {
   bool reportErrors_ = true;
   Symbol* initializerOwner_ = nullptr;
   ScopeSymbol* initializerScope_ = nullptr;
-  std::unordered_map<ClosureNumberingKey, int, ClosureNumberingKeyHash>
-      closureCounts_;
-  std::vector<std::pair<const ClosureNumberingKey, int>*> closureNumberingLog_;
+  std::unordered_map<DiscriminatorKey, int, DiscriminatorKeyHash>
+      discriminatorCounts_;
+  std::vector<std::pair<const DiscriminatorKey, int>*> discriminatorLog_;
   std::vector<std::function<void()>> speculativeMutations_;
   int speculationDepth_ = 0;
 
