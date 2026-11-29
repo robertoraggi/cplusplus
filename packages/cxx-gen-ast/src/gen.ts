@@ -56,12 +56,21 @@ import { gen_attribute_kind_h, gen_attributes_h } from "./gen_attributes_h.ts";
 import { gen_emitter_delegate_h } from "./gen_emitter_delegate_h.ts";
 import { gen_emitter_ts } from "./gen_emitter_ts.ts";
 
+import {
+  restoreUnchangedFileTimes,
+  snapshotFileStates,
+} from "./preserveFileTimes.ts";
+
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as process from "node:process";
 import * as child_process from "child_process";
 
 const outdir = process.cwd();
+
+const generatedFileStates = snapshotFileStates(
+  ["src", "packages/cxx-frontend/src"].map((root) => path.join(outdir, root)),
+);
 
 const tokenDeclarations = path.join(outdir, "src/parser/cxx/token_fwd.h");
 gen_token_fwd_h({ output: tokenDeclarations });
@@ -236,3 +245,5 @@ child_process.execSync("npm run --silent prettier:fix", {
   cwd: path.join(outdir, "packages/cxx-frontend"),
   stdio: "ignore",
 });
+
+restoreUnchangedFileTimes(generatedFileStates);
