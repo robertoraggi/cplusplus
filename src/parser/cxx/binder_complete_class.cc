@@ -406,8 +406,8 @@ auto Binder::inheritedConstructorFor(ClassSymbol* classSymbol,
   auto symbol = completeClass.declareInheritedConstructor(baseConstructor);
   if (!symbol) return nullptr;
 
-  completeClass.synthesizeInheritedConstructorBody(symbol);
   synthesizeCompleteObjectCtor(symbol);
+  completeClass.synthesizeInheritedConstructorBody(symbol);
   return symbol;
 }
 
@@ -2681,10 +2681,7 @@ void Binder::CompleteClass::synthesizeDelegatingCompleteObjectCtor(
   }
 
   auto target = ctor->delegatingConstructor();
-  ASTRewriter::requireFunctionDefinition(binder.unit_, target);
   binder.synthesizeCompleteObjectCtor(target);
-  ASTRewriter::requireFunctionDefinition(binder.unit_,
-                                         target->completeObjectVariant());
 
   auto variant = newStructorVariant(ctor);
   binder.attachSynthesizedBody(variant, makeCtorNameId(),
@@ -2734,7 +2731,6 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
   for (auto vbase : potentially_constructed_virtual_bases(classSymbol)) {
     auto vbaseCtor =
         selectSubobjectConstructor(vbase, vbase->type(), isCopy, isMove);
-    ASTRewriter::requireFunctionDefinition(binder.unit_, vbaseCtor);
 
     auto init = ParenMemInitializerAST::create(pool);
     if (auto id = name_cast<Identifier>(vbase->name()))
@@ -2766,7 +2762,6 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
   delegate->unqualifiedId = makeCtorNameId();
   delegate->symbol = classSymbol;
   delegate->constructor = ctor;
-  ASTRewriter::requireFunctionDefinition(binder.unit_, ctor);
 
   List<ExpressionAST*>* args = nullptr;
   auto argsTail = &args;

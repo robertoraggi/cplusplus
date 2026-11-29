@@ -8751,11 +8751,11 @@ void TypeChecker::CheckMemInitializers::operator()() {
   initializers = newList;
   functionSymbol->setConstructorInitializers(initializers);
 
-  requireMemInitializerDefinitions();
-
   warnOnDeclarationOrder();
 
   propagateVirtualBaseInitializers();
+
+  requireMemInitializerDefinitions();
 }
 
 void TypeChecker::CheckMemInitializers::checkArrayMemberInitialization(
@@ -8823,6 +8823,15 @@ void TypeChecker::CheckMemInitializers::completeResolvedConstructorCall(
 
 void TypeChecker::CheckMemInitializers::requireMemInitializerDefinitions() {
   for (auto memInit : ListView{initializers}) {
+    ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
+  }
+  if (delegatingInit) return;
+  auto variant = functionSymbol->completeObjectVariant();
+  if (!variant && functionSymbol->canonical())
+    variant = functionSymbol->canonical()->completeObjectVariant();
+  if (!variant) return;
+  for (auto memInit : ListView{ctor_initializers(variant)}) {
+    if (memInit->symbol == classSymbol) continue;
     ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
   }
 }
@@ -9389,6 +9398,7 @@ void TypeChecker::CheckMemInitializers::propagateVirtualBaseInitializers() {
       if (!placeholder || placeholder->symbol != vbase) continue;
 
       placeholder->constructor = memInit->constructor;
+      placeholder->expressionList = nullptr;
       placeholder->initialization.expression =
           memInit->initialization.expression;
       if (!placeholder->initialization.expression)
