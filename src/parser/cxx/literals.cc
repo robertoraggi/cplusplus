@@ -946,14 +946,10 @@ auto FloatLiteral::Components::from(std::string_view text,
       literalText += LA();
       consume();
       parseHexadecimalDigitSequence();
-    } else {
-      (void)parseHexadecimalDigitSequence();
-
-      if (LA() == '.' && isHexDigit(LA(1))) {
-        literalText += LA();
-        consume();
-        parseHexadecimalDigitSequence();
-      }
+    } else if (parseHexadecimalDigitSequence() && LA() == '.') {
+      literalText += LA();
+      consume();
+      parseHexadecimalDigitSequence();
     }
 
     parseBinaryExponentPart();
