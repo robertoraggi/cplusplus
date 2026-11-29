@@ -1497,7 +1497,7 @@ auto has_trivial_assignment(TypeTraits& traits, ClassSymbol* cls,
 [[nodiscard]] auto is_cxx03_abi_pod_field(TypeTraits& traits,
                                           FieldSymbol* field,
                                           AbiPodDefinition definition) -> bool {
-  if (field->isBitField() && !field->name()) return true;
+  if (!traits.is_nonstatic_data_member(field)) return true;
   if (field->hasInitializer()) return false;
   if (field->accessSpecifier() != AccessSpecifier::kPublic) return false;
   return is_abi_pod(traits, field->type(), definition);
@@ -1546,25 +1546,15 @@ template <typename Kind>
   });
 }
 
-[[nodiscard]] auto is_unnamed_bit_field(FieldSymbol* field) -> bool {
-  return field->isBitField() && !field->name();
-}
-
-[[nodiscard]] auto has_non_static_data_members(ClassSymbol* cls) -> bool {
-  return !std::ranges::all_of(cls->members() | views::non_static_fields,
-                              is_unnamed_bit_field);
-}
-
-[[nodiscard]] auto has_non_static_data_members_or_bit_fields(ClassSymbol* cls)
-    -> bool {
-  return !std::ranges::empty(cls->members() | views::non_static_fields);
-}
-
 [[nodiscard]] auto declares_data_for_standard_layout(
-    ClassSymbol* cls, TypeTraits::StandardLayoutRule rule) -> bool {
-  if (rule == TypeTraits::StandardLayoutRule::kLayout)
-    return has_non_static_data_members(cls);
-  return has_non_static_data_members_or_bit_fields(cls);
+    const TypeTraits& traits, ClassSymbol* cls,
+    TypeTraits::StandardLayoutRule rule) -> bool {
+  auto fields = cls->members() | views::non_static_fields;
+  if (rule != TypeTraits::StandardLayoutRule::kLayout)
+    return !std::ranges::empty(fields);
+  return std::ranges::any_of(fields, [&](FieldSymbol* field) {
+    return traits.is_nonstatic_data_member(field);
+  });
 }
 
 [[nodiscard]] auto inherits_data_for_standard_layout(
@@ -1590,7 +1580,9 @@ auto has_unique_base_subobject_types(ClassSymbol* cls,
 auto has_base_of_first_member_type(TypeTraits& traits, ClassSymbol* cls)
     -> bool {
   auto fields = cls->members() | views::non_static_fields;
-  auto first = std::ranges::find_if_not(fields, is_unnamed_bit_field);
+  auto first = std::ranges::find_if(fields, [&](FieldSymbol* field) {
+    return traits.is_nonstatic_data_member(field);
+  });
   if (first == fields.end()) return false;
   auto firstField = *first;
 
@@ -1655,7 +1647,7 @@ void collect_standard_layout_member_types(
 
   auto first = true;
   for (auto field : cls->members() | views::non_static_fields) {
-    if (field->isBitField() && !field->name()) continue;
+    if (!traits.is_nonstatic_data_member(field)) continue;
     auto fieldType = traits.remove_cv(field->type());
     auto zeroSize = field->isNoUniqueAddress();
     if (zeroSize) zeroSize = traits.is_empty(fieldType);
@@ -3941,7 +3933,7 @@ namespace {
 
   std::optional<AccessSpecifier> memberAccess;
   for (auto field : cls->members() | views::non_static_fields) {
-    if (field->isBitField() && !field->name()) continue;
+    if (!traits.is_nonstatic_data_member(field)) continue;
     if (traits.is_reference(field->type())) return false;
     if (!traits.standard_layout(traits.remove_all_extents(field->type()), rule))
       return false;
@@ -3950,7 +3942,7 @@ namespace {
   }
 
   auto classesWithNonStaticDataMembers = 0;
-  if (declares_data_for_standard_layout(cls, rule))
+  if (declares_data_for_standard_layout(traits, cls, rule))
     classesWithNonStaticDataMembers = 1;
   for (auto base : cls->baseClasses()) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
@@ -4046,14 +4038,13 @@ class LayoutCompatible {
   TypeTraits& traits_;
   std::vector<Result> results_;
 
-  static void appendFields(ClassSymbol* cls,
-                           std::vector<FieldSymbol*>& fields) {
+  void appendFields(ClassSymbol* cls, std::vector<FieldSymbol*>& fields) const {
     for (auto base : cls->baseClasses()) {
       if (auto baseClass = resolved_base_class(base))
         appendFields(baseClass, fields);
     }
     for (auto field : cls->members() | views::non_static_fields) {
-      if (cls->isUnion() && field->isBitField() && !field->name()) continue;
+      if (cls->isUnion() && !traits_.is_nonstatic_data_member(field)) continue;
       fields.push_back(field);
     }
   }
@@ -4153,7 +4144,7 @@ class LiteralTypes {
     auto hasVariant = false;
     auto hasLiteralVariant = false;
     for (auto field : cls->members() | views::non_static_fields) {
-      if (field->isBitField() && !field->name()) continue;
+      if (!traits_.is_nonstatic_data_member(field)) continue;
       hasVariant = true;
       if (traits_.is_volatile(field->type())) {
         if (!cls->isUnion()) return false;
@@ -4216,7 +4207,7 @@ class StructuralTypes {
       if (!baseClass || !test(baseClass->type())) return false;
     }
     for (auto field : cls->members() | views::non_static_fields) {
-      if (field->isBitField() && !field->name()) continue;
+      if (!traits_.is_nonstatic_data_member(field)) continue;
       if (field->accessSpecifier() != AccessSpecifier::kPublic) return false;
       if (field->isMutable()) return false;
       if (!test(traits_.remove_all_extents(field->type()))) return false;
@@ -4399,8 +4390,7 @@ auto TypeTraits::aggregate_elements(ClassSymbol* classSymbol) const
   std::vector<Symbol*> elements;
   for (auto base : classSymbol->baseClasses()) elements.push_back(base);
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
-    if (field->isBitField() && !field->name()) continue;
-    elements.push_back(field);
+    if (is_nonstatic_data_member(field)) elements.push_back(field);
   }
   return elements;
 }
@@ -4419,7 +4409,7 @@ auto TypeTraits::is_aggregate(const Type* type) -> bool {
   if (cls->hasVirtualBaseSubobjects()) return false;
   if (cls->hasUserDeclaredConstructors()) return false;
   for (auto field : cls->members() | views::non_static_fields) {
-    if (field->isBitField() && !field->name()) continue;
+    if (!is_nonstatic_data_member(field)) continue;
     if (field->accessSpecifier() != AccessSpecifier::kPublic) return false;
   }
   for (auto base : cls->baseClasses()) {
@@ -4655,8 +4645,8 @@ auto TypeTraits::default_initialization_invokes_user_provided_constructor(
 auto TypeTraits::has_const_default_constructible_subobjects(
     ClassSymbol* classSymbol) -> bool {
   auto members = views::members(classSymbol) | views::non_static_fields |
-                 std::views::filter([](FieldSymbol* field) {
-                   return field->name() || !field->isBitField();
+                 std::views::filter([this](FieldSymbol* field) {
+                   return is_nonstatic_data_member(field);
                  });
 
   if (classSymbol->isUnion()) {
@@ -5241,7 +5231,7 @@ class UniqueObjectRepresentations {
 
     bool hasUnionMember = false;
     for (auto field : cls->members() | views::non_static_fields) {
-      if (field->isBitField() && !field->name()) continue;
+      if (!traits_.is_nonstatic_data_member(field)) continue;
       auto info = layout->getFieldInfo(field);
       if (!info) return false;
       if (!cls->isUnion()) {

@@ -2859,6 +2859,14 @@ void Binder::applyFunctionDefinitionKind(FunctionSymbol* functionSymbol,
   const auto isFirstDeclaration = functionSymbol->canonical() == functionSymbol;
 
   if (isFirstDeclaration) functionSymbol->setConstexpr(true);
+
+  if (std::ranges::any_of(functionSymbol->parameters(),
+                          &ParameterSymbol::hasDefaultArgument)) {
+    error(functionSymbol->location(),
+          "an explicitly-defaulted function shall not have default arguments");
+  }
+
+  checkDefaultedFunction(functionSymbol);
 }
 
 namespace {

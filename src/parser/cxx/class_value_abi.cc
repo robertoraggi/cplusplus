@@ -164,11 +164,12 @@ auto ClassValueAbiRules::forEachClassSubobject(
     if (field->isStatic()) continue;
 
     if (field->isBitField()) {
-      if (!visit({.type = field->type(),
-                  .offset = offset + info.offset,
-                  .size = info.allocUnitSizeBytes,
-                  .isBitField = true,
-                  .isUnnamedBitField = field->name() == nullptr}))
+      if (!visit(
+              {.type = field->type(),
+               .offset = offset + info.offset,
+               .size = info.allocUnitSizeBytes,
+               .isBitField = true,
+               .isUnnamedBitField = !traits.is_nonstatic_data_member(field)}))
         return false;
       continue;
     }
@@ -235,7 +236,7 @@ auto ClassValueAbiRules::isEmptyRecord(const Type* type) -> bool {
 }
 
 auto ClassValueAbiRules::isEmptyField(FieldSymbol* field) -> bool {
-  if (field->isBitField() && !field->name()) return true;
+  if (!traits.is_nonstatic_data_member(field)) return true;
 
   auto fieldType = traits.remove_cv(field->type());
 

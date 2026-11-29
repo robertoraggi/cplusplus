@@ -502,12 +502,14 @@ auto TypeChecker::isPotentiallyThrowing(ExpressionAST* expr,
 }
 
 struct SpliceableEntity {
+  const TypeTraits& traits;
+
   [[nodiscard]] auto operator()(FunctionSymbol* function) const -> bool {
     return !function->isConstructor() && !function->isDestructor();
   }
 
   [[nodiscard]] auto operator()(FieldSymbol* field) const -> bool {
-    return !field->isBitField() || field->name();
+    return field->isStatic() || traits.is_nonstatic_data_member(field);
   }
 
   [[nodiscard]] auto operator()(VariableSymbol*) const -> bool { return true; }
@@ -5812,7 +5814,7 @@ auto TypeChecker::Visitor::splicedConstruct(const Meta& meta)
   auto entity = std::get_if<const Symbol*>(&meta.value);
   if (!entity || !*entity) return nullptr;
   auto symbol = const_cast<Symbol*>(*entity);
-  if (!visit(SpliceableEntity{}, symbol)) return nullptr;
+  if (!visit(SpliceableEntity{traits}, symbol)) return nullptr;
   if (check.unit_->isPotentiallyEvaluated() &&
       has_intervening_lambda_scope(symbol, check.scope_))
     return nullptr;

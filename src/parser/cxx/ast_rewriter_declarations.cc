@@ -789,7 +789,11 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
         functionSymbol->setType(type);
       });
 
-  if (definesDefaultedFunction(ast)) functionSymbol->setDefaulted(true);
+  if (!definesExistingInstance && definesDefaultedFunction(ast)) {
+    functionSymbol->setDefaulted(true);
+    if (!functionSymbol->isTemplatePattern())
+      binder()->checkDefaultedFunction(functionSymbol);
+  }
   if (definesDeletedFunction(ast)) functionSymbol->setDeleted(true);
 
   if (ast->symbol) functionSymbol->setAbiTags(ast->symbol->abiTagList());
