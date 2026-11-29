@@ -44,8 +44,18 @@ void rejectTemporaries(double a, double b) {
   list({1, 2});
 }
 
+void rejectIndirect(double a, double b) {
+  auto function = &sum;
+  // expected-error@+1 {{invalid initializer list for parameter of type 'DeviceVector&'}}
+  function({a, b});
+}
+
 struct Ambiguous {
+  // expected-note@-1 {{candidate constructor 'void (const Ambiguous&)'}}
+  // expected-note@-2 {{candidate constructor 'void (Ambiguous&&)'}}
+  // expected-note@+1 {{candidate constructor 'void (short)'}}
   Ambiguous(short);
+  // expected-note@+1 {{candidate constructor 'void (unsigned short)'}}
   Ambiguous(unsigned short);
 };
 
@@ -55,7 +65,23 @@ struct Other {
 
 void choose(Ambiguous);  // expected-note {{candidate function}}
 void choose(Other);      // expected-note {{candidate function}}
+void chooseOnly(Ambiguous);
 
 void rejectAmbiguous() {
   choose({1});  // expected-error {{call to function is ambiguous}}
+  // expected-error@+1 {{call to constructor of 'Ambiguous' is ambiguous}}
+  chooseOnly({1});
+}
+
+struct Proxy {
+  operator short() const;
+  operator unsigned short() const;
+};
+
+void takesInt(int);
+
+void rejectAmbiguousElement(Proxy proxy) {
+  takesInt({proxy});  // expected-error {{conversion from 'Proxy' to 'int' is ambiguous}}
+  auto function = &takesInt;
+  function({proxy});  // expected-error {{conversion from 'Proxy' to 'int' is ambiguous}}
 }

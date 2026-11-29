@@ -2778,6 +2778,13 @@ void TypeChecker::Visitor::check_function_arguments(
         continue;
       }
 
+      if (seq.form == ConversionSequenceForm::kAmbiguous &&
+          seq.list.fromSingleElement) {
+        check.diagnoseAmbiguousConversion(
+            seq, singleInitializerClause(bracedInitList));
+        continue;
+      }
+
       check.initializeBracedArgument(it->value, targetType);
       check.applyImplicitConversion(seq, it->value);
       continue;
