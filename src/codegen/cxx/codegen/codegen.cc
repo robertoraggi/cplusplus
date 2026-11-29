@@ -4313,7 +4313,8 @@ auto Codegen::findOrCreateGuardVariable(Symbol* symbol, ir::Linkage linkage,
   auto insertionGuard = ir::InsertionGuard(emitter_);
   emitter_.setModuleInsertionPoint(true);
 
-  const bool threadLocal = has_thread_storage_duration(symbol);
+  const bool threadLocal =
+      unit_->typeTraits().has_thread_storage_duration(symbol);
   const bool inlineVariable = [&] {
     if (auto var = symbol_cast<VariableSymbol>(symbol)) return var->isInline();
     if (auto field = symbol_cast<FieldSymbol>(symbol)) return field->isInline();
@@ -5364,7 +5365,8 @@ void Codegen::emitGlobalVarDtorRegistration(Symbol* symbol, const Type* type,
                                             SourceLocation loc) {
   auto savedInsertionPoint = emitter_.saveInsertionPoint();
 
-  const bool threadLocal = has_thread_storage_duration(symbol);
+  const bool threadLocal =
+      unit_->typeTraits().has_thread_storage_duration(symbol);
 
   auto i8Type = emitter_.integerType(8);
   auto i8PtrType = emitter_.pointerType(i8Type);

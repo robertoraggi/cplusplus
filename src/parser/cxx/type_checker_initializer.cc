@@ -499,7 +499,8 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
     auto function = var->enclosingFunction();
     auto constantContext = ctx.unit->isImmediateFunctionContext() ||
                            (function && function->isConstexpr());
-    if (has_static_storage_duration(var) || has_thread_storage_duration(var))
+    if (ctx.traits.has_static_storage_duration(var) ||
+        ctx.traits.has_thread_storage_duration(var))
       constantContext = false;
     if (!constantContext)
       ctx.error(
@@ -584,8 +585,8 @@ void InitDeclaratorChecker::evaluateFieldConstValue(FieldSymbol* field) {
 
 void InitDeclaratorChecker::evaluateConstValue(VariableSymbol* var,
                                                ExpressionAST*& initializer) {
-  const auto hasStaticStorage =
-      has_static_storage_duration(var) || has_thread_storage_duration(var);
+  const auto hasStaticStorage = ctx.traits.has_static_storage_duration(var) ||
+                                ctx.traits.has_thread_storage_duration(var);
   auto interp = ASTInterpreter{ctx.unit, ctx.checker.scope()};
   var->setConstValue(
       interp.initializationValue(var, var->constructor(), var->initializer()));

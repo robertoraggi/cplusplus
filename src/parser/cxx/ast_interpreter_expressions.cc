@@ -1980,8 +1980,8 @@ auto ASTInterpreter::extendedReferenceBinding(const Type* referenceType,
   variable->setLifetimeExtendingDeclaration(extendingVariable);
   variable->setConstexpr(traits.is_const(temporaryType));
   variable->setStatic(!extendingVariable ||
-                      has_static_storage_duration(extendingVariable));
-  if (has_thread_storage_duration(extendingVariable))
+                      traits.has_static_storage_duration(extendingVariable));
+  if (traits.has_thread_storage_duration(extendingVariable))
     variable->setThreadLocalKind(ThreadLocalKind::Cxx);
   const auto automatic =
       !frames_.empty() && !variable->isStatic() && !variable->isThreadLocal();
@@ -2219,7 +2219,8 @@ auto ASTInterpreter::restoreConstantAddress(
                              hasObjectIdentity(initializer) &&
                              *ownerValue == initializer;
   if (ownsTemporary && destination && !frames_.empty()) {
-    if (has_static_storage_duration(root) || has_thread_storage_duration(root))
+    if (traits.has_static_storage_duration(root) ||
+        traits.has_thread_storage_duration(root))
       return true;
     auto& storage = frames_.back().locals[variable];
     if (!storage || storage->lifetimeEnded()) {
@@ -2241,7 +2242,8 @@ auto ASTInterpreter::restoreConstantAddress(
   }
   if (!destination || !original || !hasObjectIdentity(initializer) ||
       *original != initializer) {
-    if (has_static_storage_duration(root) || has_thread_storage_duration(root))
+    if (traits.has_static_storage_duration(root) ||
+        traits.has_thread_storage_duration(root))
       return true;
     if (auto storage = lookupLocalStorage(root)) {
       (*address)->setStorage(std::move(storage));

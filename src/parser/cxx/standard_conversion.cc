@@ -421,7 +421,8 @@ void StandardConversion::foldConstantReference(ExpressionAST*& expression) {
   if (!id) return;
   auto variable = symbol_cast<VariableSymbol>(id->symbol);
   if (!variable || !traits.is_reference(variable->type())) return;
-  if (!variable->constValue() || has_static_storage_duration(variable)) return;
+  if (!variable->constValue() || traits.has_static_storage_duration(variable))
+    return;
 
   auto scope = accessingScope();
   auto function = scope ? scope->enclosingFunctionOrSelf() : nullptr;

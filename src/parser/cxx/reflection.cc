@@ -527,7 +527,7 @@ struct Reflect {
   if (!address || address->isNull() || address->lifetimeEnded())
     return std::nullopt;
   auto root = address->root() ? address->root() : address->symbol();
-  if (!has_static_storage_duration(root)) return std::nullopt;
+  if (!traits.has_static_storage_duration(root)) return std::nullopt;
   auto type = address->objectType(traits);
   if (!type || !traits.is_object(type)) return std::nullopt;
   return std::make_shared<Meta>(address);
@@ -870,9 +870,11 @@ struct DesignatedAccess {
     case WellKnownName::T_IS_EXPLICIT:
       return traits.is_explicit(symbol);
     case WellKnownName::T_HAS_STATIC_STORAGE_DURATION:
-      return traits.has_static_storage_duration(symbol);
+      return traits.is_variable(symbol) &&
+             traits.has_static_storage_duration(symbol);
     case WellKnownName::T_HAS_THREAD_STORAGE_DURATION:
-      return traits.has_thread_storage_duration(symbol);
+      return traits.is_variable(symbol) &&
+             traits.has_thread_storage_duration(symbol);
     case WellKnownName::T_HAS_AUTOMATIC_STORAGE_DURATION:
       return traits.has_automatic_storage_duration(symbol);
     case WellKnownName::T_IS_CONVERSION_FUNCTION:

@@ -564,20 +564,27 @@ auto TypeTraits::is_explicit(Symbol* symbol) const -> bool {
 }
 
 auto TypeTraits::has_static_storage_duration(Symbol* symbol) const -> bool {
-  if (!plainVariable(symbol) && !symbol_cast<FieldSymbol>(symbol)) return false;
-  return cxx::has_static_storage_duration(symbol);
+  if (auto field = symbol_cast<FieldSymbol>(symbol))
+    return field->isStatic() && !field->isThreadLocal();
+  auto variable = symbol_cast<VariableSymbol>(symbol);
+  if (!variable || variable->isThreadLocal()) return false;
+  if (variable->isStatic() || variable->isExtern()) return true;
+  return !is_block_variable(variable);
 }
 
 auto TypeTraits::has_thread_storage_duration(Symbol* symbol) const -> bool {
-  if (!plainVariable(symbol) && !symbol_cast<FieldSymbol>(symbol)) return false;
-  return cxx::has_thread_storage_duration(symbol);
+  if (auto variable = symbol_cast<VariableSymbol>(symbol))
+    return variable->isThreadLocal();
+  if (auto field = symbol_cast<FieldSymbol>(symbol))
+    return field->isThreadLocal();
+  return false;
 }
 
 auto TypeTraits::has_automatic_storage_duration(Symbol* symbol) const -> bool {
   if (symbol_cast<ParameterSymbol>(symbol)) return true;
   if (!plainVariable(symbol) || !is_block_variable(symbol)) return false;
-  return !cxx::has_static_storage_duration(symbol) &&
-         !cxx::has_thread_storage_duration(symbol);
+  return !has_static_storage_duration(symbol) &&
+         !has_thread_storage_duration(symbol);
 }
 
 auto TypeTraits::is_conversion_function(Symbol* symbol) const -> bool {
