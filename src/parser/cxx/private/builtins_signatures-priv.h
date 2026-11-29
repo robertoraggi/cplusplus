@@ -241,52 +241,52 @@ inline constexpr std::uint8_t kBuiltinSignatureOps[] = {
     2,  5,  10, 15, 0,  24, 24, 0,  23, 23, 0,  25, 25, 0,  24, 24, 0,  24, 24,
     0,  23, 23, 0,  25, 25, 0,  23, 23, 0,  25, 25, 0,  9,  15, 15, 2,  15, 0,
     9,  17, 17, 2,  17, 0,  9,  19, 19, 2,  19, 0,  24, 24, 17, 0,  23, 23, 17,
-    0,  25, 25, 17, 0,  24, 24, 15, 0,  23, 23, 15, 0,  25, 25, 15, 0,  9,  23,
-    0,  9,  24, 0,  9,  25, 0,  24, 24, 0,  8,  24, 2,  24, 2,  24, 0,  8,  23,
-    2,  23, 2,  23, 0,  8,  25, 2,  25, 2,  25, 0,  23, 23, 0,  24, 24, 0,  23,
-    23, 0,  25, 25, 0,  25, 25, 0,  9,  15, 15, 2,  15, 0,  9,  17, 17, 2,  17,
-    0,  9,  19, 19, 2,  19, 0,  2,  5,  8,  0,  24, 24, 0,  23, 23, 0,  25, 25,
-    0,  9,  15, 15, 2,  15, 0,  9,  17, 17, 2,  17, 0,  9,  19, 19, 2,  19, 0,
-    2,  10, 2,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,  10, 35, 0,  15, 2,
-    5,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10,
-    15, 0,  15, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,  10, 0,  35,
-    2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10, 0,  2,  10, 15, 0,  35, 2,
-    10, 2,  5,  10, 35, 0,  35, 2,  10, 2,  5,  10, 35, 0,  35, 2,  5,  10, 0,
-    15, 2,  5,  10, 2,  5,  10, 35, 0,  2,  10, 2,  10, 2,  5,  10, 35, 0,  15,
-    2,  5,  10, 2,  5,  10, 35, 0,  2,  10, 2,  10, 2,  5,  10, 35, 0,  2,  10,
-    2,  5,  10, 35, 0,  2,  10, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10,
-    15, 0,  35, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10, 2,  5,  10, 0,
-    24, 2,  5,  10, 2,  2,  10, 0,  23, 2,  5,  10, 2,  2,  10, 0,  2,  10, 2,
-    10, 2,  5,  10, 0,  17, 2,  5,  10, 2,  2,  10, 15, 0,  25, 2,  5,  10, 2,
-    2,  10, 0,  19, 2,  5,  10, 2,  2,  10, 15, 0,  18, 2,  5,  10, 2,  2,  10,
-    15, 0,  20, 2,  5,  10, 2,  2,  10, 15, 0,  35, 2,  10, 2,  5,  10, 35, 0,
-    9,  1,  0,  16, 16, 16, 16, 2,  16, 0,  12, 12, 12, 12, 2,  12, 0,  18, 18,
-    18, 18, 2,  18, 0,  20, 20, 20, 20, 2,  20, 0,  14, 14, 14, 14, 2,  14, 0,
-    24, 24, 0,  23, 23, 0,  24, 24, 0,  23, 23, 0,  25, 25, 0,  25, 25, 0,  24,
-    24, 0,  23, 23, 0,  25, 25, 0,  2,  8,  0,  15, 15, 0,  15, 15, 0,  8,  0,
-    24, 24, 0,  23, 23, 0,  25, 25, 0,  9,  16, 16, 2,  16, 0,  9,  18, 18, 2,
-    18, 0,  9,  20, 20, 2,  20, 0,  9,  16, 16, 2,  16, 0,  9,  18, 18, 2,  18,
-    0,  9,  20, 20, 2,  20, 0,  8,  0,  9,  16, 16, 2,  16, 0,  9,  18, 18, 2,
-    18, 0,  9,  20, 20, 2,  20, 0,  8,  37, 37, 0,  8,  37, 0,  8,  37, 1,  0,
-    15, 2,  10, 35, 2,  5,  10, 36, 0,  2,  29, 2,  5,  29, 29, 0,  15, 2,  5,
-    29, 2,  5,  29, 0,  35, 2,  5,  29, 0,  15, 2,  5,  29, 2,  5,  29, 35, 0,
-    2,  29, 2,  5,  29, 29, 35, 0,  15, 2,  5,  29, 2,  5,  29, 35, 0,  2,  29,
-    2,  29, 2,  5,  29, 35, 0,  2,  29, 2,  29, 2,  5,  29, 35, 0,  15, 2,  6,
-    8,  2,  8,  19, 15, 15, 0,  15, 2,  6,  8,  2,  8,  19, 15, 15, 0,  19, 2,
-    6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,
-    19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,  19,
-    15, 0,  19, 2,  6,  8,  19, 15, 0,  8,  2,  6,  8,  19, 0,  9,  35, 0,  19,
-    2,  6,  8,  15, 0,  8,  15, 0,  8,  2,  6,  8,  19, 15, 0,  8,  15, 0,  19,
-    2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  9,  2,  6,  8,  19, 19,
-    1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,
-    8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19,
-    2,  6,  8,  19, 1,  0,  8,  2,  6,  8,  1,  0,  19, 2,  6,  8,  19, 1,  0,
+    0,  25, 25, 17, 0,  24, 24, 15, 0,  23, 23, 15, 0,  25, 25, 15, 0,  15, 1,
+    0,  9,  23, 0,  9,  24, 0,  9,  25, 0,  24, 24, 0,  8,  24, 2,  24, 2,  24,
+    0,  8,  23, 2,  23, 2,  23, 0,  8,  25, 2,  25, 2,  25, 0,  23, 23, 0,  24,
+    24, 0,  23, 23, 0,  25, 25, 0,  25, 25, 0,  9,  15, 15, 2,  15, 0,  9,  17,
+    17, 2,  17, 0,  9,  19, 19, 2,  19, 0,  2,  5,  8,  0,  24, 24, 0,  23, 23,
+    0,  25, 25, 0,  9,  15, 15, 2,  15, 0,  9,  17, 17, 2,  17, 0,  9,  19, 19,
+    2,  19, 0,  2,  10, 2,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,  10, 35,
+    0,  15, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,  10, 0,  2,  10,
+    2,  5,  10, 15, 0,  15, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  10, 2,  5,
+    10, 0,  35, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10, 0,  2,  10, 15,
+    0,  35, 2,  10, 2,  5,  10, 35, 0,  35, 2,  10, 2,  5,  10, 35, 0,  35, 2,
+    5,  10, 0,  15, 2,  5,  10, 2,  5,  10, 35, 0,  2,  10, 2,  10, 2,  5,  10,
+    35, 0,  15, 2,  5,  10, 2,  5,  10, 35, 0,  2,  10, 2,  10, 2,  5,  10, 35,
+    0,  2,  10, 2,  5,  10, 35, 0,  2,  10, 2,  5,  10, 2,  5,  10, 0,  2,  10,
+    2,  5,  10, 15, 0,  35, 2,  5,  10, 2,  5,  10, 0,  2,  10, 2,  5,  10, 2,
+    5,  10, 0,  24, 2,  5,  10, 2,  2,  10, 0,  23, 2,  5,  10, 2,  2,  10, 0,
+    2,  10, 2,  10, 2,  5,  10, 0,  17, 2,  5,  10, 2,  2,  10, 15, 0,  25, 2,
+    5,  10, 2,  2,  10, 0,  19, 2,  5,  10, 2,  2,  10, 15, 0,  18, 2,  5,  10,
+    2,  2,  10, 15, 0,  20, 2,  5,  10, 2,  2,  10, 15, 0,  35, 2,  10, 2,  5,
+    10, 35, 0,  9,  1,  0,  16, 16, 16, 16, 2,  16, 0,  12, 12, 12, 12, 2,  12,
+    0,  18, 18, 18, 18, 2,  18, 0,  20, 20, 20, 20, 2,  20, 0,  14, 14, 14, 14,
+    2,  14, 0,  24, 24, 0,  23, 23, 0,  24, 24, 0,  23, 23, 0,  25, 25, 0,  25,
+    25, 0,  24, 24, 0,  23, 23, 0,  25, 25, 0,  2,  8,  0,  15, 15, 0,  15, 15,
+    0,  8,  0,  24, 24, 0,  23, 23, 0,  25, 25, 0,  9,  16, 16, 2,  16, 0,  9,
+    18, 18, 2,  18, 0,  9,  20, 20, 2,  20, 0,  9,  16, 16, 2,  16, 0,  9,  18,
+    18, 2,  18, 0,  9,  20, 20, 2,  20, 0,  8,  0,  9,  16, 16, 2,  16, 0,  9,
+    18, 18, 2,  18, 0,  9,  20, 20, 2,  20, 0,  8,  37, 37, 0,  8,  37, 0,  8,
+    37, 1,  0,  15, 2,  10, 35, 2,  5,  10, 36, 0,  2,  29, 2,  5,  29, 29, 0,
+    15, 2,  5,  29, 2,  5,  29, 0,  35, 2,  5,  29, 0,  15, 2,  5,  29, 2,  5,
+    29, 35, 0,  2,  29, 2,  5,  29, 29, 35, 0,  15, 2,  5,  29, 2,  5,  29, 35,
+    0,  2,  29, 2,  29, 2,  5,  29, 35, 0,  2,  29, 2,  29, 2,  5,  29, 35, 0,
+    15, 2,  6,  8,  2,  8,  19, 15, 15, 0,  15, 2,  6,  8,  2,  8,  19, 15, 15,
+    0,  19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,
+    19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  19, 2,
+    6,  8,  19, 15, 0,  19, 2,  6,  8,  19, 15, 0,  8,  2,  6,  8,  19, 0,  9,
+    35, 0,  19, 2,  6,  8,  15, 0,  8,  15, 0,  8,  2,  6,  8,  19, 15, 0,  8,
+    15, 0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  9,  2,  6,
+    8,  19, 19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,
     19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19,
-    1,  0,  8,  0,  19, 2,  6,  8,  19, 19, 1,  0,  19, 2,  6,  8,  19, 1,  0,
-    2,  8,  35, 0,  2,  8,  35, 39, 0,  2,  8,  35, 0,  2,  8,  35, 39, 0,  8,
-    2,  8,  0,  8,  2,  8,  35, 0,  8,  2,  8,  39, 0,  8,  2,  8,  35, 39, 0,
-    8,  2,  8,  0,  8,  2,  8,  35, 0,  8,  2,  8,  39, 0,  8,  2,  8,  35, 39,
-    0,
+    1,  0,  19, 2,  6,  8,  19, 1,  0,  8,  2,  6,  8,  1,  0,  19, 2,  6,  8,
+    19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,  6,  8,  19, 1,  0,  19, 2,
+    6,  8,  19, 1,  0,  8,  0,  19, 2,  6,  8,  19, 19, 1,  0,  19, 2,  6,  8,
+    19, 1,  0,  2,  8,  35, 0,  2,  8,  35, 39, 0,  2,  8,  35, 0,  2,  8,  35,
+    39, 0,  8,  2,  8,  0,  8,  2,  8,  35, 0,  8,  2,  8,  39, 0,  8,  2,  8,
+    35, 39, 0,  8,  2,  8,  0,  8,  2,  8,  35, 0,  8,  2,  8,  39, 0,  8,  2,
+    8,  35, 39, 0,
 };
 
 inline constexpr BuiltinSignature kBuiltinSignatures[] = {
@@ -979,226 +979,227 @@ inline constexpr BuiltinSignature kBuiltinSignatures[] = {
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_scalbnf
     {1818, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_scalbnl
-    {1822, 3,
+    {1822, 1, BuiltinFlags::kNoexcept},  // __builtin_shufflevector
+    {1825, 3,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_signbit
-    {1831, 1,
+    {1834, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sin
-    {1834, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincos
-    {1841, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincosf
-    {1848, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincosl
-    {1855, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinf
+    {1837, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincos
+    {1844, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincosf
+    {1851, 1, BuiltinFlags::kNoexcept},                    // __builtin_sincosl
     {1858, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinh
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinf
     {1861, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinhf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinh
     {1864, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinhl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinhf
     {1867, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinhl
     {1870, 1,
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sinl
+    {1873, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_smul_overflow
-    {1876, 1,
+    {1879, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_smull_overflow
-    {1882, 1,
+    {1885, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_smulll_overflow
-    {1888, 1,
+    {1891, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kConsteval |
          BuiltinFlags::kNoexcept},  // __builtin_source_location
-    {1892, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrt
     {1895, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrtf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrt
     {1898, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrtl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrtf
     {1901, 1,
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_sqrtl
+    {1904, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_ssub_overflow
-    {1907, 1,
+    {1910, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_ssubl_overflow
-    {1913, 1,
+    {1916, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},        // __builtin_ssubll_overflow
-    {1919, 1, BuiltinFlags::kNoexcept},   // __builtin_stpcpy
-    {1927, 1, BuiltinFlags::kNoexcept},   // __builtin_stpncpy
-    {1936, 1, BuiltinFlags::kConstexpr},  // __builtin_strcasecmp
-    {1944, 1, BuiltinFlags::kNoexcept},   // __builtin_strcat
-    {1952, 1,
+    {1922, 1, BuiltinFlags::kNoexcept},   // __builtin_stpcpy
+    {1930, 1, BuiltinFlags::kNoexcept},   // __builtin_stpncpy
+    {1939, 1, BuiltinFlags::kConstexpr},  // __builtin_strcasecmp
+    {1947, 1, BuiltinFlags::kNoexcept},   // __builtin_strcat
+    {1955, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strchr
-    {1959, 1,
+    {1962, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strcmp
-    {1967, 1, BuiltinFlags::kNoexcept},                    // __builtin_strcpy
-    {1975, 1,
+    {1970, 1, BuiltinFlags::kNoexcept},                    // __builtin_strcpy
+    {1978, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strcspn
-    {1983, 1, BuiltinFlags::kNoexcept},                    // __builtin_strdup
-    {1989, 1, BuiltinFlags::kNone},                        // __builtin_strerror
-    {1993, 1, BuiltinFlags::kNone},                        // __builtin_strlcat
-    {2001, 1, BuiltinFlags::kNone},                        // __builtin_strlcpy
-    {2009, 1,
+    {1986, 1, BuiltinFlags::kNoexcept},                    // __builtin_strdup
+    {1992, 1, BuiltinFlags::kNone},                        // __builtin_strerror
+    {1996, 1, BuiltinFlags::kNone},                        // __builtin_strlcat
+    {2004, 1, BuiltinFlags::kNone},                        // __builtin_strlcpy
+    {2012, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strlen
-    {2014, 1, BuiltinFlags::kConstexpr},  // __builtin_strncasecmp
-    {2023, 1, BuiltinFlags::kNoexcept},   // __builtin_strncat
-    {2032, 1,
+    {2017, 1, BuiltinFlags::kConstexpr},  // __builtin_strncasecmp
+    {2026, 1, BuiltinFlags::kNoexcept},   // __builtin_strncat
+    {2035, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strncmp
-    {2041, 1, BuiltinFlags::kNoexcept},                    // __builtin_strncpy
-    {2050, 1, BuiltinFlags::kNoexcept},                    // __builtin_strndup
-    {2057, 1,
+    {2044, 1, BuiltinFlags::kNoexcept},                    // __builtin_strncpy
+    {2053, 1, BuiltinFlags::kNoexcept},                    // __builtin_strndup
+    {2060, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strpbrk
-    {2066, 1,
+    {2069, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strrchr
-    {2073, 1,
+    {2076, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strspn
-    {2081, 1,
+    {2084, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_strstr
-    {2090, 1, BuiltinFlags::kNone},                        // __builtin_strtod
-    {2098, 1, BuiltinFlags::kNone},                        // __builtin_strtof
-    {2106, 1, BuiltinFlags::kNone},                        // __builtin_strtok
-    {2114, 1, BuiltinFlags::kNone},                        // __builtin_strtol
-    {2123, 1, BuiltinFlags::kNone},                        // __builtin_strtold
-    {2131, 1, BuiltinFlags::kNone},                        // __builtin_strtoll
-    {2140, 1, BuiltinFlags::kNone},                        // __builtin_strtoul
-    {2149, 1, BuiltinFlags::kNone},                        // __builtin_strtoull
-    {2158, 1, BuiltinFlags::kNone},                        // __builtin_strxfrm
-    {2166, 1,
+    {2093, 1, BuiltinFlags::kNone},                        // __builtin_strtod
+    {2101, 1, BuiltinFlags::kNone},                        // __builtin_strtof
+    {2109, 1, BuiltinFlags::kNone},                        // __builtin_strtok
+    {2117, 1, BuiltinFlags::kNone},                        // __builtin_strtol
+    {2126, 1, BuiltinFlags::kNone},                        // __builtin_strtold
+    {2134, 1, BuiltinFlags::kNone},                        // __builtin_strtoll
+    {2143, 1, BuiltinFlags::kNone},                        // __builtin_strtoul
+    {2152, 1, BuiltinFlags::kNone},                        // __builtin_strtoull
+    {2161, 1, BuiltinFlags::kNone},                        // __builtin_strxfrm
+    {2169, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_sub_overflow
-    {2169, 1,
+    {2172, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_subc
-    {2176, 1,
+    {2179, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_subcb
-    {2183, 1,
+    {2186, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_subcl
-    {2190, 1,
+    {2193, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_subcll
-    {2197, 1,
+    {2200, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_subcs
-    {2204, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tan
     {2207, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tan
     {2210, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanh
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanf
     {2213, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanhf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanh
     {2216, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanhl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanhf
     {2219, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanhl
     {2222, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tgamma
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tanl
     {2225, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tgammaf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tgamma
     {2228, 1,
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tgammaf
+    {2231, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_tgammal
-    {2231, 1, BuiltinFlags::kNoexcept},  // __builtin_thread_pointer
-    {2234, 1, BuiltinFlags::kNoexcept},  // __builtin_tolower
-    {2237, 1, BuiltinFlags::kNoexcept},  // __builtin_toupper
-    {2240, 1,
+    {2234, 1, BuiltinFlags::kNoexcept},  // __builtin_thread_pointer
+    {2237, 1, BuiltinFlags::kNoexcept},  // __builtin_tolower
+    {2240, 1, BuiltinFlags::kNoexcept},  // __builtin_toupper
+    {2243, 1,
      BuiltinFlags::kNoexcept | BuiltinFlags::kNoReturn},  // __builtin_trap
-    {2242, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_trunc
     {2245, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_truncf
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_trunc
     {2248, 1,
-     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_truncl
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_truncf
     {2251, 1,
+     BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_truncl
+    {2254, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_uadd_overflow
-    {2257, 1,
+    {2260, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_uaddl_overflow
-    {2263, 1,
+    {2266, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_uaddll_overflow
-    {2269, 1,
+    {2272, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_umul_overflow
-    {2275, 1,
+    {2278, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_umull_overflow
-    {2281, 1,
+    {2284, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_umulll_overflow
-    {2287, 1,
+    {2290, 1,
      BuiltinFlags::kNoexcept |
          BuiltinFlags::kNoReturn},  // __builtin_unreachable
-    {2289, 1,
+    {2292, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_usub_overflow
-    {2295, 1,
+    {2298, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},  // __builtin_usubl_overflow
-    {2301, 1,
+    {2304, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},       // __builtin_usubll_overflow
-    {2307, 1, BuiltinFlags::kNoexcept},  // __builtin_va_copy
-    {2311, 1, BuiltinFlags::kNoexcept},  // __builtin_va_end
-    {2314, 1, BuiltinFlags::kNoexcept},  // __builtin_va_start
-    {2318, 1, BuiltinFlags::kNoexcept},  // __builtin_vsnprintf
-    {2327, 1,
+    {2310, 1, BuiltinFlags::kNoexcept},  // __builtin_va_copy
+    {2314, 1, BuiltinFlags::kNoexcept},  // __builtin_va_end
+    {2317, 1, BuiltinFlags::kNoexcept},  // __builtin_va_start
+    {2321, 1, BuiltinFlags::kNoexcept},  // __builtin_vsnprintf
+    {2330, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wcschr
-    {2334, 1,
+    {2337, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wcscmp
-    {2342, 1,
+    {2345, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wcslen
-    {2347, 1,
+    {2350, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wcsncmp
-    {2356, 1,
+    {2359, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wmemchr
-    {2364, 1,
+    {2367, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wmemcmp
-    {2373, 1,
+    {2376, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wmemcpy
-    {2382, 1,
+    {2385, 1,
      BuiltinFlags::kConstexpr | BuiltinFlags::kNoexcept},  // __builtin_wmemmove
-    {2391, 1, BuiltinFlags::kNone},  // __c11_atomic_compare_exchange_strong
-    {2401, 1, BuiltinFlags::kNone},  // __c11_atomic_compare_exchange_weak
-    {2411, 1, BuiltinFlags::kNone},  // __c11_atomic_exchange
-    {2418, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_add
-    {2425, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_and
-    {2432, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_nand
-    {2439, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_or
-    {2446, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_sub
-    {2453, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_xor
-    {2460, 1, BuiltinFlags::kNone},  // __c11_atomic_init
-    {2466, 1,
+    {2394, 1, BuiltinFlags::kNone},  // __c11_atomic_compare_exchange_strong
+    {2404, 1, BuiltinFlags::kNone},  // __c11_atomic_compare_exchange_weak
+    {2414, 1, BuiltinFlags::kNone},  // __c11_atomic_exchange
+    {2421, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_add
+    {2428, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_and
+    {2435, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_nand
+    {2442, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_or
+    {2449, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_sub
+    {2456, 1, BuiltinFlags::kNone},  // __c11_atomic_fetch_xor
+    {2463, 1, BuiltinFlags::kNone},  // __c11_atomic_init
+    {2469, 1,
      BuiltinFlags::kConstexpr |
          BuiltinFlags::kNoexcept},       // __c11_atomic_is_lock_free
-    {2469, 1, BuiltinFlags::kNone},      // __c11_atomic_load
-    {2475, 1, BuiltinFlags::kNoexcept},  // __c11_atomic_signal_fence
-    {2478, 1, BuiltinFlags::kNone},      // __c11_atomic_store
-    {2485, 1, BuiltinFlags::kNoexcept},  // __c11_atomic_thread_fence
-    {2488, 1, BuiltinFlags::kNone},      // __sync_add_and_fetch
-    {2495, 1, BuiltinFlags::kNone},      // __sync_and_and_fetch
-    {2502, 1, BuiltinFlags::kNone},      // __sync_bool_compare_and_swap
-    {2510, 1, BuiltinFlags::kNone},      // __sync_fetch_and_add
-    {2517, 1, BuiltinFlags::kNone},      // __sync_fetch_and_and
-    {2524, 1, BuiltinFlags::kNone},      // __sync_fetch_and_nand
-    {2531, 1, BuiltinFlags::kNone},      // __sync_fetch_and_or
-    {2538, 1, BuiltinFlags::kNone},      // __sync_fetch_and_sub
-    {2545, 1, BuiltinFlags::kNone},      // __sync_fetch_and_xor
-    {2552, 1, BuiltinFlags::kNone},      // __sync_lock_release
-    {2558, 1, BuiltinFlags::kNone},      // __sync_lock_test_and_set
-    {2565, 1, BuiltinFlags::kNone},      // __sync_nand_and_fetch
-    {2572, 1, BuiltinFlags::kNone},      // __sync_or_and_fetch
-    {2579, 1, BuiltinFlags::kNone},      // __sync_sub_and_fetch
-    {2586, 1, BuiltinFlags::kNoexcept},  // __sync_synchronize
-    {2588, 1, BuiltinFlags::kNone},      // __sync_val_compare_and_swap
-    {2596, 1, BuiltinFlags::kNone},      // __sync_xor_and_fetch
+    {2472, 1, BuiltinFlags::kNone},      // __c11_atomic_load
+    {2478, 1, BuiltinFlags::kNoexcept},  // __c11_atomic_signal_fence
+    {2481, 1, BuiltinFlags::kNone},      // __c11_atomic_store
+    {2488, 1, BuiltinFlags::kNoexcept},  // __c11_atomic_thread_fence
+    {2491, 1, BuiltinFlags::kNone},      // __sync_add_and_fetch
+    {2498, 1, BuiltinFlags::kNone},      // __sync_and_and_fetch
+    {2505, 1, BuiltinFlags::kNone},      // __sync_bool_compare_and_swap
+    {2513, 1, BuiltinFlags::kNone},      // __sync_fetch_and_add
+    {2520, 1, BuiltinFlags::kNone},      // __sync_fetch_and_and
+    {2527, 1, BuiltinFlags::kNone},      // __sync_fetch_and_nand
+    {2534, 1, BuiltinFlags::kNone},      // __sync_fetch_and_or
+    {2541, 1, BuiltinFlags::kNone},      // __sync_fetch_and_sub
+    {2548, 1, BuiltinFlags::kNone},      // __sync_fetch_and_xor
+    {2555, 1, BuiltinFlags::kNone},      // __sync_lock_release
+    {2561, 1, BuiltinFlags::kNone},      // __sync_lock_test_and_set
+    {2568, 1, BuiltinFlags::kNone},      // __sync_nand_and_fetch
+    {2575, 1, BuiltinFlags::kNone},      // __sync_or_and_fetch
+    {2582, 1, BuiltinFlags::kNone},      // __sync_sub_and_fetch
+    {2589, 1, BuiltinFlags::kNoexcept},  // __sync_synchronize
+    {2591, 1, BuiltinFlags::kNone},      // __sync_val_compare_and_swap
+    {2599, 1, BuiltinFlags::kNone},      // __sync_xor_and_fetch
 };
 
 inline constexpr ImplicitDeclarationSignature kImplicitDeclarationSignatures[] =
     {
-        {TokenKind::T_NEW, {2603, 2, BuiltinFlags::kCplusplus}},
-        {TokenKind::T_NEW_ARRAY, {2612, 2, BuiltinFlags::kCplusplus}},
+        {TokenKind::T_NEW, {2606, 2, BuiltinFlags::kCplusplus}},
+        {TokenKind::T_NEW_ARRAY, {2615, 2, BuiltinFlags::kCplusplus}},
         {TokenKind::T_DELETE,
-         {2621, 4, BuiltinFlags::kNoexcept | BuiltinFlags::kCplusplus}},
+         {2624, 4, BuiltinFlags::kNoexcept | BuiltinFlags::kCplusplus}},
         {TokenKind::T_DELETE_ARRAY,
-         {2641, 4, BuiltinFlags::kNoexcept | BuiltinFlags::kCplusplus}},
+         {2644, 4, BuiltinFlags::kNoexcept | BuiltinFlags::kCplusplus}},
 };
 
 static_assert(

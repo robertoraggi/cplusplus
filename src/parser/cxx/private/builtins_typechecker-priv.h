@@ -519,6 +519,9 @@ auto cxx::TypeChecker::Visitor::typeCheckBuiltinDispatch(
     case BuiltinFunctionKind::T___BUILTIN_REDUCE_XOR:
       return checkBuiltinVectorReduce(ast);
 
+    case BuiltinFunctionKind::T___BUILTIN_SHUFFLEVECTOR:
+      return checkBuiltinShuffleVector(ast);
+
     case BuiltinFunctionKind::T___SYNC_FETCH_AND_ADD:
       return checkBuiltinAtomic(ast);
 

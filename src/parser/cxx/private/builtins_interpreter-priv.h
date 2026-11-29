@@ -134,6 +134,7 @@ auto cxx::ASTInterpreter::builtinEvaluatesItsOwnArguments(
     case BuiltinFunctionKind::T___BUILTIN_SUBC:
     case BuiltinFunctionKind::T___BUILTIN_SUBCL:
     case BuiltinFunctionKind::T___BUILTIN_SUBCLL:
+    case BuiltinFunctionKind::T___BUILTIN_SHUFFLEVECTOR:
       return true;
     default:
       return false;
@@ -423,6 +424,9 @@ auto cxx::ASTInterpreter::evaluateBuiltinCall(cxx::BuiltinFunctionKind kind,
 
     case BuiltinFunctionKind::T___BUILTIN_SUBCLL:
       return evaluateBuiltinCarryArithmetic(ast);
+
+    case BuiltinFunctionKind::T___BUILTIN_SHUFFLEVECTOR:
+      return evaluateBuiltinShuffleVector(ast);
 
     case BuiltinFunctionKind::T___BUILTIN_IS_CONSTANT_EVALUATED:
       return ConstValue{std::intmax_t(1)};

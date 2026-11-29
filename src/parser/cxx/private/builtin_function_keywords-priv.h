@@ -5061,6 +5061,31 @@ static inline auto classifyBuiltinFunction23(const char* s)
                               }
                             }
                           }
+                        } else if (s[11] == 'h') {
+                          if (s[12] == 'u') {
+                            if (s[13] == 'f') {
+                              if (s[14] == 'f') {
+                                if (s[15] == 'l') {
+                                  if (s[16] == 'e') {
+                                    if (s[17] == 'v') {
+                                      if (s[18] == 'e') {
+                                        if (s[19] == 'c') {
+                                          if (s[20] == 't') {
+                                            if (s[21] == 'o') {
+                                              if (s[22] == 'r') {
+                                                return cxx::BuiltinFunctionKind::
+                                                    T___BUILTIN_SHUFFLEVECTOR;
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
                         } else if (s[11] == 'm') {
                           if (s[12] == 'u') {
                             if (s[13] == 'l') {
