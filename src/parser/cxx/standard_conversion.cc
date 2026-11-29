@@ -1656,7 +1656,8 @@ auto StandardConversion::overloadSetConversionSequence(ExpressionAST* expr,
   FunctionSymbol* resolved = nullptr;
   if (target) {
     if (target->isMemberPointer && !sourceIsAddressOfOverloadSet) return seq;
-    if (traits.is_reference(targetType) && sourceIsAddressOfOverloadSet)
+    if (traits.is_function(traits.remove_reference(targetType)) &&
+        sourceIsAddressOfOverloadSet)
       return seq;
     resolved = resolveOverloadSet(expr, targetType);
     if (!resolved) return seq;
