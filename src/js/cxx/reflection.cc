@@ -708,7 +708,7 @@ constexpr int SymbolSlotBase = 0;
 
 constexpr int ScopeSymbolSlotBase = SymbolSlotBase + 58;
 
-constexpr int NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 4;
+constexpr int NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 5;
 
 constexpr int ConceptSymbolSlotBase = NamespaceSymbolSlotBase + 4;
 
@@ -7422,7 +7422,12 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->empty());
     }
-    case ScopeSymbolSlotBase + 3: {
+    case ScopeSymbolSlotBase + 1: {
+      auto self = static_cast<const ::cxx::ScopeSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->hasAnonymousObjectMembers());
+    }
+    case ScopeSymbolSlotBase + 4: {
       auto self = static_cast<const ::cxx::ScopeSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->isTransparent());
@@ -8965,7 +8970,7 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
         });
       });
     }
-    case ScopeSymbolSlotBase + 2: {
+    case ScopeSymbolSlotBase + 3: {
       auto self = static_cast<const ::cxx::ScopeSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return arrayValue(self->usingDirectives(), [&](const auto& item) {
@@ -10446,7 +10451,7 @@ auto readSymbolSize(std::intptr_t handle, std::intptr_t unit, int slot) -> int {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
       return static_cast<int>(std::size(self->abiTags()));
     }
-    case ScopeSymbolSlotBase + 1: {
+    case ScopeSymbolSlotBase + 2: {
       auto self = static_cast<const ::cxx::ScopeSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(self->members()));
@@ -10764,7 +10769,7 @@ auto readSymbolItem(std::intptr_t handle, std::intptr_t unit, int slot,
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Name*>(item)));
     }
-    case ScopeSymbolSlotBase + 1: {
+    case ScopeSymbolSlotBase + 2: {
       auto self = static_cast<const ::cxx::ScopeSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->members();

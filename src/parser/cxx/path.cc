@@ -86,7 +86,20 @@ auto FileIdentities::canonicalDirectory(const path& directory) -> const path& {
   auto key = directory.string();
   if (auto it = directories_.find(key); it != directories_.end())
     return it->second;
-  auto canonical = weaklyCanonical(directory);
+  auto parent = directory.parent_path();
+  auto name = directory.filename();
+  path canonical;
+  if (name.empty() || parent == directory) {
+    canonical = weaklyCanonical(directory);
+  } else {
+    auto candidate = canonicalDirectory(parent) / name;
+    std::error_code ec;
+    if (!std::filesystem::is_symlink(candidate, ec)) {
+      canonical = std::move(candidate);
+    } else {
+      canonical = weaklyCanonical(candidate);
+    }
+  }
   return directories_.emplace(std::move(key), std::move(canonical))
       .first->second;
 }

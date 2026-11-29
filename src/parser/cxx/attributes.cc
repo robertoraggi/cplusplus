@@ -200,8 +200,17 @@ void addAttribute(AttributeMap& map, Attribute attribute) {
   if (it->arguments.empty()) it->arguments = std::move(attribute.arguments);
 }
 
-[[nodiscard]] auto specifierAttributes(TranslationUnit* unit,
-                                       AttributeSpecifierAST* specifier)
+void addSpecifierAttributes(TranslationUnit* unit, AttributeMap& map,
+                            AttributeSpecifierAST* specifier) {
+  auto attributes = specifierAttributes(unit, specifier);
+  if (!attributes) return;
+  for (const auto& attribute : *attributes) addAttribute(map, attribute);
+}
+
+}  // namespace
+
+auto specifierAttributes(TranslationUnit* unit,
+                         AttributeSpecifierAST* specifier)
     -> const AttributeMap* {
   if (specifier->attributes) return specifier->attributes;
 
@@ -259,15 +268,6 @@ void addAttribute(AttributeMap& map, Attribute attribute) {
   specifier->attributes = control->getAttributes(collected);
   return specifier->attributes;
 }
-
-void addSpecifierAttributes(TranslationUnit* unit, AttributeMap& map,
-                            AttributeSpecifierAST* specifier) {
-  auto attributes = specifierAttributes(unit, specifier);
-  if (!attributes) return;
-  for (const auto& attribute : *attributes) addAttribute(map, attribute);
-}
-
-}  // namespace
 
 auto collectAttributes(TranslationUnit* unit,
                        List<AttributeSpecifierAST*>* attributes)

@@ -640,7 +640,9 @@ class Parser final {
   [[nodiscard]] auto parse_simple_type_specifier(
       SpecifierAST*& yyast, DeclSpecs& specs,
       TypeNameContext context = TypeNameContext::kGeneral) -> bool;
-  [[nodiscard]] auto rejects_plain_type_name(TypeNameContext context) -> bool;
+  [[nodiscard]] auto rejects_plain_type_name(TypeNameContext context,
+                                             Symbol** resolvedType = nullptr)
+      -> bool;
   [[nodiscard]] auto parse_named_type_specifier(
       SpecifierAST*& yyast, DeclSpecs& specs,
       TypeNameContext context = TypeNameContext::kGeneral) -> bool;
@@ -1345,26 +1347,40 @@ class Parser final {
 
     CachedAST() = default;
 
+    [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
+
     [[nodiscard]] auto get(SourceLocation loc) const -> const Entry* {
-      auto it = entries_.find(loc);
-      if (it == entries_.end()) return nullptr;
-      return &it->second;
+      for (const auto& [key, entry] : entries_) {
+        if (key == loc) return &entry;
+      }
+      return nullptr;
     }
 
-    void erase(SourceLocation loc) { entries_.erase(loc); }
+    void erase(SourceLocation loc) {
+      std::erase_if(entries_,
+                    [loc](const auto& item) { return item.first == loc; });
+    }
 
     void eraseBefore(SourceLocation loc) {
-      entries_.erase(entries_.begin(), entries_.lower_bound(loc));
+      if (entries_.empty()) return;
+      std::erase_if(entries_,
+                    [loc](const auto& item) { return item.first < loc; });
     }
 
     void set(SourceLocation startLoc, SourceLocation endLoc, T* ast,
              bool parsed, std::vector<Diagnostic> diagnostics) {
-      entries_.insert_or_assign(
-          startLoc, Entry{endLoc, ast, parsed, std::move(diagnostics)});
+      for (auto& [key, entry] : entries_) {
+        if (key == startLoc) {
+          entry = Entry{endLoc, ast, parsed, std::move(diagnostics)};
+          return;
+        }
+      }
+      entries_.emplace_back(startLoc,
+                            Entry{endLoc, ast, parsed, std::move(diagnostics)});
     }
 
    private:
-    std::map<SourceLocation, Entry> entries_;
+    std::vector<std::pair<SourceLocation, Entry>> entries_;
   };
 
   void forgetParsesBeforeCursor();

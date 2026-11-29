@@ -2156,6 +2156,7 @@ auto ScopeSymbol::members() const -> ScopeMembers {
 void ScopeSymbol::reset() {
   truncate(0);
   usingDirectives_.clear();
+  hasAnonymousObjectMembers_ = false;
 }
 
 void ScopeSymbol::truncate(std::size_t count) {
@@ -2165,10 +2166,12 @@ void ScopeSymbol::truncate(std::size_t count) {
     members_[i]->setParent(nullptr);
   }
   members_.resize(count);
-  if (members_.empty())
+  if (members_.empty()) {
     buckets_.clear();
-  else
+    hasAnonymousObjectMembers_ = false;
+  } else {
     rehash();
+  }
 }
 
 auto ScopeSymbol::isTransparent() const -> bool {
@@ -2199,6 +2202,9 @@ void ScopeSymbol::addMember(Symbol* symbol) {
     symbol->setParent(this);
   }
 
+  if (!symbol->name() && (symbol->isField() || symbol->isVariable()))
+    hasAnonymousObjectMembers_ = true;
+
   members_.push_back(symbol);
 }
 
@@ -2228,8 +2234,11 @@ void ScopeSymbol::rehash() {
       std::max(std::size_t(8), std::bit_ceil(members_.size() * 2));
 
   buckets_.assign(newSize, nullptr);
+  hasAnonymousObjectMembers_ = false;
 
   for (auto symbol : members_) {
+    if (!symbol->name() && (symbol->isField() || symbol->isVariable()))
+      hasAnonymousObjectMembers_ = true;
     if (symbol->isBlock()) continue;
     const auto h = bucketOf(symbol);
     symbol->link_ = buckets_[h];

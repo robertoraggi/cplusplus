@@ -66,6 +66,35 @@ namespace detail {
 }
 
 template <typename Predicate>
+[[nodiscard]] auto searchScopeMembers(ScopeSymbol* scope, const Name* name,
+                                      Predicate accept) -> Symbol* {
+  Symbol* classOrEnumDeclaration = nullptr;
+
+  auto consider = [&](Symbol* candidate) -> Symbol* {
+    if (!std::invoke(accept, candidate)) return nullptr;
+    if (!is_class_or_enum_declaration(candidate)) return candidate;
+    if (!classOrEnumDeclaration) classOrEnumDeclaration = candidate;
+    return nullptr;
+  };
+
+  for (auto symbol : scope->find(name)) {
+    if (symbol->isHidden()) continue;
+    if ((symbol->isFunction() || symbol->isOverloadSet()) && !bindsName(symbol))
+      continue;
+
+    if (auto u = symbol_cast<UsingDeclarationSymbol>(symbol);
+        u && u->target()) {
+      if (auto found = consider(resolve_using_declaration(symbol)))
+        return found;
+    }
+
+    if (auto found = consider(symbol)) return found;
+  }
+
+  return classOrEnumDeclaration;
+}
+
+template <typename Predicate>
 [[nodiscard]] auto searchScope(ScopeSymbol* scope, const Name* name,
                                VisitedScopes& visited, Predicate accept,
                                bool followUsingDirectives = true,
@@ -79,36 +108,16 @@ template <typename Predicate>
                          searchBaseClasses);
   }
 
-  Symbol* classOrEnumDeclaration = nullptr;
+  if (auto found = searchScopeMembers(scope, name, accept)) return found;
 
-  auto consider = [&](Symbol* candidate) -> Symbol* {
-    if (!std::invoke(accept, candidate)) return nullptr;
-    if (!is_class_or_enum_declaration(candidate)) return candidate;
-    if (!classOrEnumDeclaration) classOrEnumDeclaration = candidate;
-    return nullptr;
-  };
-
-  for (auto symbol : scope->find(name)) {
-    if (symbol->isHidden()) continue;
-    if (!bindsName(symbol)) continue;
-
-    if (auto u = symbol_cast<UsingDeclarationSymbol>(symbol);
-        u && u->target()) {
-      if (auto found = consider(resolve_using_declaration(symbol)))
+  if (scope->hasAnonymousObjectMembers()) {
+    for (auto object : scope->find(nullptr)) {
+      auto anonymous = anonymous_member_class(object);
+      if (!anonymous) continue;
+      if (auto found = searchScope(anonymous, name, visited, accept,
+                                   followUsingDirectives))
         return found;
     }
-
-    if (auto found = consider(symbol)) return found;
-  }
-
-  if (classOrEnumDeclaration) return classOrEnumDeclaration;
-
-  for (auto object : scope->find(nullptr)) {
-    auto anonymous = anonymous_member_class(object);
-    if (!anonymous) continue;
-    if (auto found = searchScope(anonymous, name, visited, accept,
-                                 followUsingDirectives))
-      return found;
   }
 
   if (auto classSymbol = symbol_cast<ClassSymbol>(scope)) {

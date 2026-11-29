@@ -3166,6 +3166,7 @@ auto ASTInterpreter::ExpressionVisitor::operator()(IdExpressionAST* ast)
   if (auto conceptSymbol = symbol_cast<ConceptSymbol>(ast->symbol)) {
     auto templateId = ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId);
     if (!templateId) return std::nullopt;
+    if (hasDependentTemplateArguments(unit(), templateId)) return std::nullopt;
     auto satisfied = ASTRewriter::evaluateConcept(
         unit(), conceptSymbol, templateId->templateArgumentList);
     if (!satisfied.has_value()) return std::nullopt;
