@@ -864,6 +864,7 @@ struct TypeChecker::Visitor {
   void check_member_pointer_access(BinaryExpressionAST* ast);
   [[nodiscard]] auto checkBuiltinAtomic(CallExpressionAST* ast) -> bool;
   void resolveBuiltinLibcall(CallExpressionAST* ast);
+  void report_invalid_c_style_cast(CastExpressionAST* ast);
   [[nodiscard]] auto check_c_style_cast(ExpressionAST*& expr,
                                         const Type* targetType,
                                         ValueCategory targetVC) -> bool;
@@ -4710,6 +4711,13 @@ auto TypeChecker::Visitor::CheckStaticCast::castsToPrvalue() -> bool {
 }
 
 auto TypeChecker::Visitor::CheckStaticCast::castsBetweenScalars() -> bool {
+  if (traits.is_complex(sourceType) && traits.is_arithmetic(targetType) &&
+      !traits.is_complex(targetType)) {
+    visitor.emit_implicit_cast(expression, source, targetType,
+                               ImplicitCastKind::kComplexToRealConversion);
+    return true;
+  }
+
   if (traits.is_scoped_enum(sourceType) &&
       (traits.is_integral(targetType) ||
        traits.is_floating_point(targetType))) {
@@ -5973,7 +5981,13 @@ void TypeChecker::Visitor::operator()(UnaryExpressionAST* ast) {
         ast->valueCategory = ValueCategory::kPrValue;
         break;
       }
-      (void)contextual_conversion_to_bool(ast->expression);
+      if (!contextual_conversion_to_bool(ast->expression) &&
+          !isDependent(check.unit_, ast->expression)) {
+        error(ast->firstSourceLocation(),
+              std::format("invalid argument type '{}' to unary expression",
+                          to_diag_string(ast->expression->type, "",
+                                         check.diagnosticPrintOptions())));
+      }
       ast->type = control()->getBoolType();
       ast->valueCategory = ValueCategory::kPrValue;
       break;
@@ -6596,8 +6610,24 @@ void TypeChecker::Visitor::operator()(CastExpressionAST* ast) {
   auto expr = ast->expression;
   if (check_c_style_cast(expr, ast->type, ast->valueCategory))
     ast->expression = expr;
+  else
+    report_invalid_c_style_cast(ast);
 
   adjust_result_type(ast);
+}
+
+void TypeChecker::Visitor::report_invalid_c_style_cast(CastExpressionAST* ast) {
+  auto expression = ast->expression;
+  if (!expression || !expression->type || !ast->type) return;
+  if (is_dependent_type(ast->type) || is_dependent_type(expression->type))
+    return;
+  if (isDependent(check.unit_, expression)) return;
+  error(
+      ast->lparenLoc,
+      std::format(
+          "invalid C-style cast of '{}' to '{}'",
+          to_diag_string(expression->type, "", check.diagnosticPrintOptions()),
+          to_diag_string(ast->type, "", check.diagnosticPrintOptions())));
 }
 
 auto TypeChecker::Visitor::check_reinterpret_cast_permissive(
