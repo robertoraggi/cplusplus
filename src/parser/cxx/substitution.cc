@@ -1281,6 +1281,7 @@ auto Substitution::normalizeNonTypeArgument(
   normalized.type = targetType;
 
   convertNonTypeArgument(normalized, targetType);
+  if (hadError_) return nullptr;
 
   if (normalized.value) {
     auto valid = unit_->typeTraits().is_constant_template_argument(
@@ -1424,6 +1425,8 @@ void Substitution::convertNonTypeArgument(NonTypeArgumentValue& argument,
 
   if (traits.is_reference(targetType)) {
     bindReferenceArgument(argument, targetType);
+    if (!argument.value)
+      maybeReportInvalidConstantExpression(expression->firstSourceLocation());
     return;
   }
 

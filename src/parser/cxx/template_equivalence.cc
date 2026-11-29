@@ -40,17 +40,6 @@ namespace cxx {
 
 namespace {
 
-[[nodiscard]] auto soleTypeSpecifier(ParameterDeclarationAST* decl)
-    -> SpecifierAST* {
-  if (!decl) return nullptr;
-  SpecifierAST* found = nullptr;
-  for (auto spec : ListView{decl->typeSpecifierList}) {
-    if (found) return nullptr;
-    found = spec;
-  }
-  return found;
-}
-
 [[nodiscard]] auto parameterCountOf(TemplateDeclarationAST* templateDecl)
     -> int {
   int count = 0;
@@ -182,28 +171,6 @@ auto TemplateEquivalence::sameQualifiedName(NestedNameSpecifierAST* aQualifier,
   auto aNameId = ast_cast<NameIdAST>(aName);
   auto bNameId = ast_cast<NameIdAST>(bName);
   return aNameId && bNameId && aNameId->identifier == bNameId->identifier;
-}
-
-auto TemplateEquivalence::same(NamedTypeSpecifierAST* a,
-                               NamedTypeSpecifierAST* b) const -> bool {
-  if (!a || !b) return false;
-
-  auto aTemplateId = ast_cast<SimpleTemplateIdAST>(a->unqualifiedId);
-  auto bTemplateId = ast_cast<SimpleTemplateIdAST>(b->unqualifiedId);
-
-  if (aTemplateId || bTemplateId) {
-    return sameTemplateId(a->nestedNameSpecifier, aTemplateId,
-                          b->nestedNameSpecifier, bTemplateId);
-  }
-
-  if (!same(a->nestedNameSpecifier, b->nestedNameSpecifier)) return false;
-
-  if (!ast_cast<NameIdAST>(a->unqualifiedId) ||
-      !ast_cast<NameIdAST>(b->unqualifiedId))
-    return false;
-
-  return same(a->symbol ? a->symbol->type() : nullptr,
-              b->symbol ? b->symbol->type() : nullptr);
 }
 
 auto TemplateEquivalence::sameWritten(NamedTypeSpecifierAST* a,
@@ -942,23 +909,7 @@ auto TemplateEquivalence::same(TypeConstraintAST* a, TypeConstraintAST* b) const
 auto TemplateEquivalence::same(NonTypeTemplateParameterAST* a,
                                NonTypeTemplateParameterAST* b) const -> bool {
   if (!a || !b || !a->declaration || !b->declaration) return false;
-
-  if (a->declaration->type && b->declaration->type &&
-      !isDependent(unit_, a->declaration->type)) {
-    return unit_->typeTraits().is_same(a->declaration->type,
-                                       b->declaration->type);
-  }
-
-  auto aSpec = soleTypeSpecifier(a->declaration);
-  auto bSpec = soleTypeSpecifier(b->declaration);
-
-  if (auto aNamed = ast_cast<NamedTypeSpecifierAST>(aSpec))
-    return same(aNamed, ast_cast<NamedTypeSpecifierAST>(bSpec));
-
-  if (auto aTypename = ast_cast<TypenameSpecifierAST>(aSpec))
-    return same(aTypename, ast_cast<TypenameSpecifierAST>(bSpec));
-
-  return false;
+  return same(a->declaration->type, b->declaration->type);
 }
 
 auto TemplateEquivalence::corresponds(

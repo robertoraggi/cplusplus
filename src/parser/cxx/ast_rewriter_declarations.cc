@@ -705,6 +705,10 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   const auto isOutOfClassMemberDef =
       declaratorScope && declaratorScope->isClass();
   if (declaratorScope) binder()->setScope(declaratorScope);
+  if (isOutOfClassMemberDef)
+    binder()->resolveTemplateParameterTypes(
+        functionTemplateHead,
+        binder()->currentInstantiationOf(declaratorScope));
 
   const bool isFunctionTemplateSpecialization =
       rewrite.instantiatingFunctionTemplateSpecialization_;
