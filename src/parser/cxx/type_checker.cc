@@ -7738,6 +7738,9 @@ void TypeChecker::Visitor::CheckConditionalExpression::convertClassOperands() {
                                  traits.remove_cv(source->type))) {
       targetType = traits.add_cv(traits.remove_cv(targetType),
                                  cv_qualifiers(source->type));
+    } else if (traits.is_base_of(traits.remove_cv(source->type),
+                                 traits.remove_cv(targetType))) {
+      return ImplicitConversionSequence{};
     } else {
       targetType = traits.decay(targetType);
     }
