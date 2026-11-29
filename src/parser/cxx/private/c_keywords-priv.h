@@ -138,7 +138,7 @@ static inline auto classifyC4(const char* s, int& value) -> cxx::TokenKind {
     if (s[1] == 'a') {
       if (s[2] == 's') {
         if (s[3] == 'm') {
-          value = 21;
+          value = 20;
           return cxx::TokenKind::T__ASM;
         }
       }
@@ -230,7 +230,7 @@ static inline auto classifyC5(const char* s, int& value) -> cxx::TokenKind {
       if (s[2] == 'o') {
         if (s[3] == 'o') {
           if (s[4] == 'l') {
-            value = 22;
+            value = 21;
             return cxx::TokenKind::T__BOOL;
           }
         }
@@ -558,7 +558,26 @@ static inline auto classifyC8(const char* s, int& value) -> cxx::TokenKind {
       }
     }
   } else if (s[0] == '_') {
-    if (s[1] == 'C') {
+    if (s[1] == 'A') {
+      if (s[2] == 'l') {
+        if (s[3] == 'i') {
+          if (s[4] == 'g') {
+            if (s[5] == 'n') {
+              if (s[6] == 'a') {
+                if (s[7] == 's') {
+                  return cxx::TokenKind::T__ALIGNAS;
+                }
+              } else if (s[6] == 'o') {
+                if (s[7] == 'f') {
+                  value = 19;
+                  return cxx::TokenKind::T__ALIGNOF;
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (s[1] == 'C') {
       if (s[2] == 'o') {
         if (s[3] == 'm') {
           if (s[4] == 'p') {
@@ -675,26 +694,6 @@ static inline auto classifyC8(const char* s, int& value) -> cxx::TokenKind {
               if (s[6] == '1') {
                 if (s[7] == '6') {
                   return cxx::TokenKind::T__FLOAT16;
-                }
-              }
-            }
-          }
-        }
-      }
-    } else if (s[1] == 'A') {
-      if (s[2] == 'l') {
-        if (s[3] == 'i') {
-          if (s[4] == 'g') {
-            if (s[5] == 'n') {
-              if (s[6] == 'a') {
-                if (s[7] == 's') {
-                  value = 19;
-                  return cxx::TokenKind::T__ALIGNAS;
-                }
-              } else if (s[6] == 'o') {
-                if (s[7] == 'f') {
-                  value = 20;
-                  return cxx::TokenKind::T__ALIGNOF;
                 }
               }
             }
@@ -1282,7 +1281,7 @@ static inline auto classifyC13(const char* s, int& value) -> cxx::TokenKind {
                       if (s[10] == 'c') {
                         if (s[11] == 'a') {
                           if (s[12] == 'l') {
-                            value = 24;
+                            value = 23;
                             return cxx::TokenKind::T__THREAD_LOCAL;
                           }
                         }
@@ -1315,7 +1314,7 @@ static inline auto classifyC14(const char* s, int& value) -> cxx::TokenKind {
                         if (s[11] == 'e') {
                           if (s[12] == 'r') {
                             if (s[13] == 't') {
-                              value = 23;
+                              value = 22;
                               return cxx::TokenKind::T__STATIC_ASSERT;
                             }
                           }

@@ -615,6 +615,9 @@ class Parser final {
       List<SpecifierAST*>*& yyast, DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_decl_specifier_seq_no_typespecs(
       List<SpecifierAST*>*& yyast) -> bool;
+  [[nodiscard]] auto parse_decl_specifiers(List<SpecifierAST*>*& yyast,
+                                           DeclSpecs& specs,
+                                           TypeNameContext context) -> bool;
   [[nodiscard]] auto parse_storage_class_specifier(SpecifierAST*& yyast,
                                                    DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_function_specifier(SpecifierAST*& yyast,
@@ -843,6 +846,13 @@ class Parser final {
   [[nodiscard]] auto parse_skip_balanced() -> bool;
   [[nodiscard]] auto parse_alignment_specifier(AttributeSpecifierAST*& yyast)
       -> bool;
+  [[nodiscard]] auto isAlignmentAttributeKeyword(const Token& token) const
+      -> bool;
+  [[nodiscard]] auto lookat_declaration_alignment_specifier() const -> bool;
+  [[nodiscard]] auto parse_declaration_alignment_specifier(DeclSpecs& specs)
+      -> bool;
+  [[nodiscard]] auto parse_alignment_specifier_clause(
+      AttributeSpecifierAST*& yyast) -> bool;
   [[nodiscard]] auto parse_attribute_using_prefix(
       AttributeUsingPrefixAST*& yyast) -> bool;
   [[nodiscard]] auto parse_attribute_list(List<AttributeAST*>*& yyast,

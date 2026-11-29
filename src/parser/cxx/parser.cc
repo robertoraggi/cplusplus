@@ -6523,28 +6523,9 @@ void Parser::parse_optional_declaration_attributes(DeclSpecs& specs) {
 auto Parser::parse_decl_specifier_seq(List<SpecifierAST*>*& yyast,
                                       DeclSpecs& specs, TypeNameContext context)
     -> bool {
-  auto it = &yyast;
-
   specs.no_typespecs = false;
 
-  SpecifierAST* specifier = nullptr;
-  if (!parse_decl_specifier(specifier, specs, context)) return false;
-
-  parse_optional_declaration_attributes(specs);
-
-  *it = make_list_node(pool_, specifier);
-  it = &(*it)->next;
-
-  specifier = nullptr;
-
-  while (parse_decl_specifier(specifier, specs, context)) {
-    parse_optional_declaration_attributes(specs);
-
-    *it = make_list_node(pool_, specifier);
-    it = &(*it)->next;
-
-    specifier = nullptr;
-  }
+  if (!parse_decl_specifiers(yyast, specs, context)) return false;
 
   specs.finish();
 
@@ -6553,31 +6534,31 @@ auto Parser::parse_decl_specifier_seq(List<SpecifierAST*>*& yyast,
 
 auto Parser::parse_decl_specifier_seq_no_typespecs(List<SpecifierAST*>*& yyast,
                                                    DeclSpecs& specs) -> bool {
-  auto it = &yyast;
-
   specs.no_typespecs = true;
 
-  SpecifierAST* specifier = nullptr;
+  return parse_decl_specifiers(yyast, specs, TypeNameContext::kGeneral);
+}
 
-  if (!parse_decl_specifier(specifier, specs)) return false;
+auto Parser::parse_decl_specifiers(List<SpecifierAST*>*& yyast,
+                                   DeclSpecs& specs, TypeNameContext context)
+    -> bool {
+  auto it = &yyast;
+  auto parsedSpecifier = false;
 
-  parse_optional_declaration_attributes(specs);
+  for (;;) {
+    if (parse_declaration_alignment_specifier(specs)) continue;
 
-  *it = make_list_node(pool_, specifier);
-  it = &(*it)->next;
+    SpecifierAST* specifier = nullptr;
+    if (!parse_decl_specifier(specifier, specs, context)) break;
 
-  specifier = nullptr;
-
-  while (parse_decl_specifier(specifier, specs)) {
     parse_optional_declaration_attributes(specs);
 
     *it = make_list_node(pool_, specifier);
     it = &(*it)->next;
-
-    specifier = nullptr;
+    parsedSpecifier = true;
   }
 
-  return true;
+  return parsedSpecifier;
 }
 
 auto Parser::parse_storage_class_specifier(SpecifierAST*& yyast,
@@ -10038,7 +10019,7 @@ auto Parser::attributeSpecifierSeqEnd(int offset) const -> int {
         LA(offset + 1).is(TokenKind::T_LBRACKET)) {
       offset = balancedTokensEnd(offset);
     } else if ((token.is(TokenKind::T___ATTRIBUTE__) ||
-                token.is(TokenKind::T_ALIGNAS)) &&
+                isAlignmentAttributeKeyword(token)) &&
                LA(offset + 1).is(TokenKind::T_LPAREN)) {
       offset = balancedTokensEnd(offset + 1);
     } else {
@@ -10104,9 +10085,36 @@ auto Parser::parse_skip_balanced() -> bool {
   return true;
 }
 
+auto Parser::isAlignmentAttributeKeyword(const Token& token) const -> bool {
+  return token.is(TokenKind::T_ALIGNAS) && !isC();
+}
+
+auto Parser::lookat_declaration_alignment_specifier() const -> bool {
+  if (LA().is(TokenKind::T__ALIGNAS)) return true;
+  return LA().is(TokenKind::T_ALIGNAS) && isC();
+}
+
 auto Parser::parse_alignment_specifier(AttributeSpecifierAST*& yyast) -> bool {
-  SourceLocation alignasLoc;
-  if (!match(TokenKind::T_ALIGNAS, alignasLoc)) return false;
+  if (!isAlignmentAttributeKeyword(LA())) return false;
+  return parse_alignment_specifier_clause(yyast);
+}
+
+auto Parser::parse_declaration_alignment_specifier(DeclSpecs& specs) -> bool {
+  if (!lookat_declaration_alignment_specifier()) return false;
+
+  AttributeSpecifierAST* specifier = nullptr;
+  if (!parse_alignment_specifier_clause(specifier)) return false;
+
+  auto node = make_list_node(pool_, specifier);
+  node->next = specs.attributeList;
+  specs.attributeList = node;
+
+  return true;
+}
+
+auto Parser::parse_alignment_specifier_clause(AttributeSpecifierAST*& yyast)
+    -> bool {
+  const auto alignasLoc = consumeToken();
 
   auto lookat_type_id = [&] {
     LookaheadParser lookahead{this};

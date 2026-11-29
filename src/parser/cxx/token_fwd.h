@@ -107,6 +107,7 @@ class Token;
   V(TILDE, "~")
 
 #define FOR_EACH_KEYWORD(V)                             \
+  V(_ALIGNAS, "_Alignas")                               \
   V(_ATOMIC, "_Atomic")                                 \
   V(_BITINT, "_BitInt")                                 \
   V(_COMPLEX, "_Complex")                               \
@@ -1176,7 +1177,6 @@ class Token;
   V(__TYPEOF, TYPEOF)              \
   V(__VOLATILE__, VOLATILE)        \
   V(__VOLATILE, VOLATILE)          \
-  V(_ALIGNAS, ALIGNAS)             \
   V(_ALIGNOF, ALIGNOF)             \
   V(_ASM, ASM)                     \
   V(_BOOL, BOOL)                   \
@@ -1213,7 +1213,6 @@ class Token;
   V("__typeof")                          \
   V("__volatile__")                      \
   V("__volatile")                        \
-  V("_Alignas")                          \
   V("_Alignof")                          \
   V("_asm")                              \
   V("_Bool")                             \
@@ -1242,7 +1241,6 @@ class Token;
   V(SIGNED)                       \
   V(TYPEOF)                       \
   V(VOLATILE)                     \
-  V(ALIGNAS)                      \
   V(BOOL)                         \
   V(STATIC_ASSERT)                \
   V(THREAD_LOCAL)                 \
@@ -1319,7 +1317,7 @@ enum class WellKnownName {
 // clang-format on
 
 [[nodiscard]] inline auto is_keyword(TokenKind tk) -> bool {
-  return tk >= TokenKind::T__ATOMIC && tk <= TokenKind::T_WHILE;
+  return tk >= TokenKind::T__ALIGNAS && tk <= TokenKind::T_WHILE;
 }
 
 [[nodiscard]] inline auto get_underlying_binary_op(TokenKind op) -> TokenKind {
