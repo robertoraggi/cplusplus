@@ -3562,23 +3562,37 @@ auto OverloadSetSymbol::functionsWithin(std::size_t functionCount,
   std::vector<FunctionSymbol*> result(localMembers.begin(), localMembers.end());
   if (!usingDeclarationCount) return result;
 
-  std::vector<FunctionSymbol*> canonicals(result.size());
-  std::ranges::transform(result, canonicals.begin(),
-                         &FunctionSymbol::canonical);
+  std::vector<FunctionSymbol*> canonicals;
+  canonicals.reserve(result.size());
+  std::vector<FunctionSymbol*> declaredLocalMembers;
+  declaredLocalMembers.reserve(localMembers.size());
+  for (auto member : localMembers) {
+    if (auto origin = member->inheritedConstructorOrigin()) {
+      if (!origin->isSpecialization())
+        canonicals.push_back(origin->canonical());
+      continue;
+    }
+    canonicals.push_back(member->canonical());
+    if (!member->isSpecialization()) declaredLocalMembers.push_back(member);
+  }
   InsertionOrderedSet<FunctionSymbol*> found{std::move(canonicals)};
 
-  ParameterTypeListIndex hiding{localMembers};
+  ParameterTypeListIndex hiding{declaredLocalMembers};
   const auto hidesIntroducedMembers = parent()->isClass();
   auto inheritingClass = symbol_cast<ClassSymbol>(parent());
 
   for (std::size_t i = 0; i < usingDeclarationCount; ++i) {
     for (auto introduced : usingDeclarations_[i]->introducedFunctions()) {
-      if (found.contains(introduced->canonical())) continue;
+      if (introduced->isSpecialization()) continue;
+      auto origin = introduced->inheritedConstructorOrigin();
+      if (origin && origin->isSpecialization()) continue;
+      auto key = origin ? origin->canonical() : introduced->canonical();
+      if (found.contains(key)) continue;
       if (hidesIntroducedMembers && hiding.containsEquivalent(introduced))
         continue;
       if (inheritingClass && excludesWhenInherited(inheritingClass, introduced))
         continue;
-      found.insert(introduced->canonical());
+      found.insert(key);
       result.push_back(introduced);
     }
   }

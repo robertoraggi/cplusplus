@@ -422,6 +422,10 @@ void ClassTemplateArgumentDeduction::collectGuides(ClassSymbol* primaryTemplate,
     int constructorIndex = -1;
     for (auto constructor : definition->constructors()) {
       ++constructorIndex;
+      if (constructor->isSpecialization()) continue;
+      if (auto origin = constructor->inheritedConstructorOrigin();
+          origin && origin->isSpecialization())
+        continue;
       hasConstructors = true;
       addConstructorGuide(primaryTemplate, constructor, constructorIndex,
                           scope);
