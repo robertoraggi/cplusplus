@@ -984,6 +984,10 @@ struct Preprocessor::Private {
       -> PreprocessingInteger;
   [[nodiscard]] auto unaryExpression(const Tok*& ts, const Tok* end)
       -> PreprocessingInteger;
+  [[nodiscard]] static auto isNonIntegralLiteral(TokenKind kind) -> bool;
+
+  void reportNonIntegralLiteral(const Tok& tk) const;
+
   [[nodiscard]] auto primaryExpression(const Tok*& ts, const Tok* end)
       -> PreprocessingInteger;
 
@@ -1741,6 +1745,30 @@ auto Preprocessor::Private::unaryExpression(const Tok*& ts, const Tok* end)
   return primaryExpression(ts, end);
 }
 
+auto Preprocessor::Private::isNonIntegralLiteral(TokenKind kind) -> bool {
+  switch (kind) {
+    case TokenKind::T_FLOATING_POINT_LITERAL:
+    case TokenKind::T_STRING_LITERAL:
+    case TokenKind::T_USER_DEFINED_STRING_LITERAL:
+    case TokenKind::T_UTF16_STRING_LITERAL:
+    case TokenKind::T_UTF32_STRING_LITERAL:
+    case TokenKind::T_UTF8_STRING_LITERAL:
+    case TokenKind::T_WIDE_STRING_LITERAL:
+      return true;
+    default:
+      return false;
+  }
+}
+
+void Preprocessor::Private::reportNonIntegralLiteral(const Tok& tk) const {
+  const auto* constantExpression = language_ == LanguageKind::kC
+                                       ? "an integer constant expression"
+                                       : "an integral constant expression";
+  error(&tk, std::format("the expression that controls conditional inclusion "
+                         "shall be {}",
+                         constantExpression));
+}
+
 auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
     -> PreprocessingInteger {
   if (ts >= end) return {};
@@ -1750,6 +1778,7 @@ auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
   if (tk.is(TokenKind::T_INTEGER_LITERAL)) {
     ++ts;
     const auto literal = IntegerLiteral::Components::from(text);
+    if (!literal.userSuffix.empty()) reportNonIntegralLiteral(tk);
     const auto value = static_cast<std::uintmax_t>(literal.value);
     const auto exceedsSigned =
         value >
@@ -1757,8 +1786,14 @@ auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
     return withSignedness(value, literal.isUnsigned || exceedsSigned);
   } else if (tk.is(TokenKind::T_CHARACTER_LITERAL)) {
     ++ts;
+    const auto literal = CharLiteral::Components::from(text);
+    if (!literal.userSuffix.empty()) reportNonIntegralLiteral(tk);
     return PreprocessingInteger::makeSigned(
-        static_cast<std::intmax_t>(CharLiteral::Components::from(text).value));
+        static_cast<std::intmax_t>(literal.value));
+  } else if (isNonIntegralLiteral(tk.kind)) {
+    ++ts;
+    reportNonIntegralLiteral(tk);
+    return {};
   } else if (tk.is(TokenKind::T_LPAREN)) {
     ++ts;
     auto result = conditionalExpression(ts, end);
