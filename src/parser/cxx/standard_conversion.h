@@ -68,6 +68,13 @@ enum class ConvertedConstantFailure {
 
 enum class OverloadSetUse { kSelection, kDeduction };
 
+enum class ClassOperandTarget {
+  kArithmeticOrPointer,
+  kModifiableArithmeticOrPointer,
+  kIntegralOrEnumeration,
+  kPointerToObject,
+};
+
 [[nodiscard]] auto isConvertedConstantSequence(ExpressionAST* converted,
                                                const TypeTraits& traits)
     -> bool;
@@ -180,14 +187,10 @@ class StandardConversion {
       ExpressionAST* expr, const std::vector<const Type*>& targets)
       -> const Type*;
 
-  [[nodiscard]] auto convertClassOperandToIntegralOrEnumeration(
-      ExpressionAST*& expr) -> bool;
-
-  [[nodiscard]] auto convertClassTargetForBuiltinCompoundAssignment(
-      ExpressionAST*& expr) -> bool;
-
-  [[nodiscard]] auto convertClassOperandForBuiltinOperator(
-      ExpressionAST*& expr, const Type* enumeration = nullptr) -> bool;
+  [[nodiscard]] auto convertClassOperand(ExpressionAST*& expr,
+                                         ClassOperandTarget target,
+                                         const Type* enumeration = nullptr)
+      -> bool;
 
   [[nodiscard]] auto isNullPointerConstant(ExpressionAST* expr) const -> bool;
 
