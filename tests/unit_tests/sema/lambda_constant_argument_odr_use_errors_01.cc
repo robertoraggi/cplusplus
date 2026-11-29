@@ -42,3 +42,29 @@ void templateArgumentRequiresCapture() {
     KeyValue<value> key;
   }();
 }
+
+struct ByValue {};
+struct ByReference {};
+
+template <int extent>
+constexpr int select(ByValue) {
+  return extent;
+}
+
+template <Key key>
+constexpr int select(ByReference) {
+  return key.value;
+}
+
+constexpr int selectedValue() {
+  constexpr int extent = 7;
+  return [] { return select<extent>(ByValue{}); }();
+}
+
+static_assert(selectedValue() == 7);
+
+int selectedReference() {
+  constexpr int extent = 7;
+  // expected-error@+1 {{variable 'extent' cannot be implicitly captured in a lambda with no capture-default specified}}
+  return [] { return select<extent>(ByReference{}); }();
+}
