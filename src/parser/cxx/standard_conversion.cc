@@ -1742,7 +1742,8 @@ auto StandardConversion::pointerConversionSequence(
     return sequence;
   auto sourceCv = cv_qualifiers(sourceElement);
   auto targetCv = cv_qualifiers(targetElement);
-  if (!is_at_least_as_cv_qualified(targetCv, sourceCv)) return sequence;
+  if (!isC_ && !is_at_least_as_cv_qualified(targetCv, sourceCv))
+    return sequence;
   auto sourceUnqualified = traits.remove_cv(sourceElement);
   auto targetUnqualified = traits.remove_cv(targetElement);
   sequence.pointeeUnqual = targetUnqualified;
@@ -2388,11 +2389,20 @@ namespace {
 
 }  // namespace
 
-void StandardConversion::warnPointerSignedness(ExpressionAST* expr,
+void StandardConversion::warnPointerConversion(ExpressionAST* expr,
                                                const Type* targetType) {
   auto source = unqualified_cast<PointerType>(expr->type);
   auto target = unqualified_cast<PointerType>(targetType);
   if (!source || !target) return;
+  if (!is_at_least_as_cv_qualified(cv_qualifiers(target->elementType()),
+                                   cv_qualifiers(source->elementType()))) {
+    unit_->warning(
+        expr->firstSourceLocation(),
+        std::format("converting '{}' to '{}' discards qualifiers of the "
+                    "pointed-to type",
+                    to_diag_string(expr->type), to_diag_string(targetType)));
+    return;
+  }
   if (!traits.differ_only_in_signedness(source->elementType(),
                                         target->elementType()))
     return;
@@ -2433,7 +2443,7 @@ void StandardConversion::applyStep(const ImplicitConversionSequence& sequence,
 
   if (isC_ && step.kind == ImplicitCastKind::kPointerConversion &&
       isCopyInitialization(sequence.initializationKind))
-    warnPointerSignedness(expr, step.type);
+    warnPointerConversion(expr, step.type);
 
   wrapWithImplicitCast(step.kind, step.type, expr);
 
