@@ -49,28 +49,6 @@ namespace cxx {
 namespace {
 using ReferenceBinding = ImplicitConversionSequence::ReferenceBinding;
 
-[[nodiscard]] auto isClassAdjustment(ImplicitCastKind castKind) -> bool {
-  return castKind == ImplicitCastKind::kDerivedToBaseConversion ||
-         castKind == ImplicitCastKind::kBaseToDerivedConversion;
-}
-
-[[nodiscard]] auto adjustsGlvalue(ImplicitCastKind castKind) -> bool {
-  return isClassAdjustment(castKind) ||
-         castKind == ImplicitCastKind::kAddressSpaceConversion;
-}
-
-[[nodiscard]] auto referenceBindingKind(ValueCategory sourceValueCategory)
-    -> ReferenceBinding::Kind {
-  switch (sourceValueCategory) {
-    case ValueCategory::kLValue:
-      return ReferenceBinding::Kind::kDirectToLvalue;
-    case ValueCategory::kPrValue:
-      return ReferenceBinding::Kind::kToTemporary;
-    default:
-      return ReferenceBinding::Kind::kDirectToXvalue;
-  }
-}
-
 void bindResultToReference(ImplicitConversionSequence& seq,
                            const Type* targetType,
                            ValueCategory sourceValueCategory) {
@@ -84,7 +62,17 @@ void bindResultToReference(ImplicitConversionSequence& seq,
 
   if (!referencedType) return;
 
-  seq.binding.kind = referenceBindingKind(sourceValueCategory);
+  switch (sourceValueCategory) {
+    case ValueCategory::kLValue:
+      seq.binding.kind = ReferenceBinding::Kind::kDirectToLvalue;
+      break;
+    case ValueCategory::kPrValue:
+      seq.binding.kind = ReferenceBinding::Kind::kToTemporary;
+      break;
+    default:
+      seq.binding.kind = ReferenceBinding::Kind::kDirectToXvalue;
+      break;
+  }
   seq.binding.referencedType = referencedType;
   seq.binding.cv = cv_qualifiers(referencedType);
   seq.binding.referencesFunctionType =
@@ -139,13 +127,6 @@ struct SelectedFunction {
   bool isTemplateSpecialization = false;
 };
 
-[[nodiscard]] auto matchesTargetFunctionType(TranslationUnit* unit,
-                                             const FunctionType* type,
-                                             const FunctionType* target)
-    -> bool {
-  return unit->typeTraits().is_reference_compatible(target, type);
-}
-
 [[nodiscard]] auto selectedFunctionFor(
     TranslationUnit* unit, FunctionSymbol* function,
     const std::optional<OverloadSetTarget>& target,
@@ -190,69 +171,11 @@ struct SelectedFunction {
   ASTRewriter::completeDeducedReturnType(unit, selected.function);
   auto type = type_cast<FunctionType>(selected.function->type());
   if (!type) return std::nullopt;
-  if (target && !matchesTargetFunctionType(unit, type, target->functionType))
+  if (target &&
+      !unit->typeTraits().is_reference_compatible(target->functionType, type))
     return std::nullopt;
 
   return selected;
-}
-
-[[nodiscard]] auto isEliminatedBy(TranslationUnit* unit,
-                                  const SelectedFunction& function,
-                                  const SelectedFunction& other) -> bool {
-  if (function.function == other.function) return false;
-  return compareCandidateOrdering(
-             unit, other.function, other.isTemplateSpecialization,
-             function.function, function.isTemplateSpecialization, true,
-             {}) > 0;
-}
-
-[[nodiscard]] auto isEliminated(TranslationUnit* unit,
-                                const SelectedFunction& function,
-                                const std::vector<SelectedFunction>& selected)
-    -> bool {
-  for (const auto& other : selected) {
-    if (isEliminatedBy(unit, function, other)) return true;
-  }
-  return false;
-}
-
-[[nodiscard]] auto resolveFunctionReference(
-    TranslationUnit* unit, Symbol* functions,
-    const std::optional<OverloadSetTarget>& target,
-    UnqualifiedIdAST* writtenTemplateId, SourceLocation loc)
-    -> OverloadSetResolution {
-  std::vector<SelectedFunction> selected;
-  for (auto function : views::each_function(functions)) {
-    if (!target && function->templateDeclaration()) {
-      if (!writtenTemplateId) return {};
-    }
-    auto candidate =
-        selectedFunctionFor(unit, function, target, writtenTemplateId, loc);
-    if (!candidate) continue;
-    if (!hasConstantTrueEnableIfConditions(unit, candidate->function)) continue;
-    if (std::ranges::contains(selected, candidate->function,
-                              &SelectedFunction::function))
-      continue;
-    if (!target && !selected.empty() &&
-        !unit->typeTraits().is_same(selected.front().function->type(),
-                                    candidate->function->type()))
-      return {};
-    selected.push_back(*candidate);
-  }
-
-  auto survivors = selected;
-  std::erase_if(survivors, [&](const SelectedFunction& function) {
-    return isEliminated(unit, function, selected);
-  });
-
-  if (survivors.size() != 1) return {};
-
-  auto match = survivors.front();
-  if (target)
-    ASTRewriter::instantiateSelectedSpecializationDefinition(
-        unit, match.function, match.deducedArguments);
-
-  return {.function = match.function, .isOverloaded = selected.size() > 1};
 }
 
 [[nodiscard]] auto stripNestedExpressions(ExpressionAST* expr)
@@ -841,26 +764,6 @@ template <class Select>
   return targets;
 }
 
-template <class Accepts>
-[[nodiscard]] auto convertedValue(TypeTraits& traits, Accepts accepts) {
-  return [&traits, accepts](const Type* declared) -> const Type* {
-    auto value = traits.decay(declared);
-    if (!accepts(value)) return nullptr;
-    return value;
-  };
-}
-
-[[nodiscard]] auto modifiableArithmeticOrPointerLvalue(TypeTraits& traits,
-                                                       const Type* declared)
-    -> const Type* {
-  auto reference = type_cast<LvalueReferenceType>(declared);
-  if (!reference || traits.is_const(reference->elementType())) return nullptr;
-  auto referred = traits.remove_cv(reference->elementType());
-  if (!traits.is_arithmetic(referred) && !traits.is_pointer(referred))
-    return nullptr;
-  return reference;
-}
-
 }  // namespace
 
 auto StandardConversion::bestConversionTarget(
@@ -897,16 +800,16 @@ auto StandardConversion::convertClassOperandForBuiltinOperator(
 
   traits.require_complete_class(classSymbol);
 
+  auto arithmeticOrPointer = [&](const Type* declared) -> const Type* {
+    auto value = traits.decay(declared);
+    if (traits.is_arithmetic_or_unscoped_enum(value)) return value;
+    if (traits.is_pointer(value)) return value;
+    return nullptr;
+  };
+
   auto target = bestConversionTarget(
       expr,
-      conversionTargets(
-          traits, classSymbol,
-          convertedValue(traits,
-                         [&](const Type* type) {
-                           return traits.is_arithmetic_or_unscoped_enum(type) ||
-                                  traits.is_pointer(type);
-                         }),
-          enumeration));
+      conversionTargets(traits, classSymbol, arithmeticOrPointer, enumeration));
 
   if (!target) return false;
 
@@ -923,13 +826,20 @@ auto StandardConversion::convertClassTargetForBuiltinCompoundAssignment(
   auto classSymbol = classType->symbol();
   traits.require_complete_class(classSymbol);
 
+  auto modifiableArithmeticOrPointer =
+      [&](const Type* declared) -> const Type* {
+    auto reference = type_cast<LvalueReferenceType>(declared);
+    if (!reference) return nullptr;
+    auto referred = reference->elementType();
+    if (traits.is_const(referred)) return nullptr;
+    if (traits.is_arithmetic(traits.remove_cv(referred))) return reference;
+    if (traits.is_pointer(traits.remove_cv(referred))) return reference;
+    return nullptr;
+  };
+
   auto target = bestConversionTarget(
-      expr, conversionTargets(
-                traits, classSymbol,
-                [&](const Type* declared) {
-                  return modifiableArithmeticOrPointerLvalue(traits, declared);
-                },
-                nullptr));
+      expr, conversionTargets(traits, classSymbol,
+                              modifiableArithmeticOrPointer, nullptr));
 
   if (!target) return false;
   return convertImplicitly(expr, target);
@@ -947,15 +857,15 @@ auto StandardConversion::convertClassOperandToIntegralOrEnumeration(
 
   traits.require_complete_class(classSymbol);
 
+  auto integralOrEnumeration = [&](const Type* declared) -> const Type* {
+    auto value = traits.decay(declared);
+    if (traits.is_integral_or_enum(value)) return value;
+    return nullptr;
+  };
+
   auto target = bestConversionTarget(
       expr,
-      conversionTargets(traits, classSymbol,
-                        convertedValue(traits,
-                                       [&](const Type* type) {
-                                         return traits.is_integral(type) ||
-                                                traits.is_enum(type);
-                                       }),
-                        nullptr));
+      conversionTargets(traits, classSymbol, integralOrEnumeration, nullptr));
 
   if (!target) return false;
 
@@ -1714,8 +1624,44 @@ auto StandardConversion::resolveOverloadSet(ExpressionAST* expr,
       writtenTemplateIdOf(unit_->control(), designator.expression);
   auto target = overloadSetTargetOf(unit_, targetType);
   if (targetType && !target) return {};
-  return resolveFunctionReference(unit_, functions, target, templateId,
-                                  expr->firstSourceLocation());
+
+  std::vector<SelectedFunction> selected;
+  for (auto function : views::each_function(functions)) {
+    if (!target && function->templateDeclaration() && !templateId) return {};
+    auto candidate = selectedFunctionFor(unit_, function, target, templateId,
+                                         expr->firstSourceLocation());
+    if (!candidate) continue;
+    if (!hasConstantTrueEnableIfConditions(unit_, candidate->function))
+      continue;
+    if (std::ranges::contains(selected, candidate->function,
+                              &SelectedFunction::function))
+      continue;
+    if (!target && !selected.empty() &&
+        !traits.is_same(selected.front().function->type(),
+                        candidate->function->type()))
+      return {};
+    selected.push_back(*candidate);
+  }
+
+  auto survivors = selected;
+  std::erase_if(survivors, [&](const SelectedFunction& function) {
+    return std::ranges::any_of(selected, [&](const SelectedFunction& other) {
+      if (function.function == other.function) return false;
+      return compareCandidateOrdering(
+                 unit_, other.function, other.isTemplateSpecialization,
+                 function.function, function.isTemplateSpecialization, true,
+                 {}) > 0;
+    });
+  });
+
+  if (survivors.size() != 1) return {};
+
+  auto match = survivors.front();
+  if (target)
+    ASTRewriter::instantiateSelectedSpecializationDefinition(
+        unit_, match.function, match.deducedArguments);
+
+  return {.function = match.function, .isOverloaded = selected.size() > 1};
 }
 
 auto StandardConversion::overloadSetConversionSequence(ExpressionAST* expr,
@@ -2417,15 +2363,6 @@ void StandardConversion::checkUserDefinedConversionAccess(
                           sourceClass, expr->firstSourceLocation());
 }
 
-namespace {
-
-[[nodiscard]] auto isCopyInitialization(InitializationKind kind) -> bool {
-  return kind == InitializationKind::kCopyInitialization ||
-         kind == InitializationKind::kCopyListInitialization;
-}
-
-}  // namespace
-
 void StandardConversion::warnPointerConversion(ExpressionAST* expr,
                                                const Type* targetType) {
   auto source = unqualified_cast<PointerType>(expr->type);
@@ -2479,7 +2416,7 @@ void StandardConversion::applyStep(const ImplicitConversionSequence& sequence,
       isNullPointerConstant(expr);
 
   if (isC_ && step.kind == ImplicitCastKind::kPointerConversion &&
-      isCopyInitialization(sequence.initializationKind))
+      !isDirectInitialization(sequence.initializationKind))
     warnPointerConversion(expr, step.type);
 
   wrapWithImplicitCast(step.kind, step.type, expr);
@@ -2735,19 +2672,6 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
   }
 }
 
-namespace {
-
-[[nodiscard]] auto hasVectorType(ExpressionAST* expression) -> bool {
-  return expression &&
-         type_cast<VectorType>(unqualified_type(expression->type));
-}
-
-[[nodiscard]] auto subscriptsVector(SubscriptExpressionAST* subscript) -> bool {
-  return !subscript->symbol && hasVectorType(subscript->baseExpression);
-}
-
-}  // namespace
-
 auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)
     -> NonAddressableDesignation {
   if (auto nested = ast_cast<NestedExpressionAST>(expr))
@@ -2780,7 +2704,10 @@ auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)
   }
 
   if (auto subscript = ast_cast<SubscriptExpressionAST>(expr)) {
-    if (is_glvalue(subscript) && subscriptsVector(subscript))
+    if (!is_glvalue(subscript) || subscript->symbol)
+      return NonAddressableDesignation::kNone;
+    auto base = subscript->baseExpression;
+    if (base && type_cast<VectorType>(unqualified_type(base->type)))
       return NonAddressableDesignation::kVectorElement;
     return NonAddressableDesignation::kNone;
   }
@@ -2985,67 +2912,62 @@ void StandardConversion::wrapWithImplicitCast(ImplicitCastKind castKind,
   cast->expression = expr;
   cast->type = type;
   cast->valueCategory = ValueCategory::kPrValue;
-  if (castKind == ImplicitCastKind::kQualificationConversion)
-    cast->valueCategory = expr->valueCategory;
-  if (castKind == ImplicitCastKind::kFunctionPointerConversion &&
-      traits.is_function(type))
-    cast->valueCategory = expr->valueCategory;
-
-  if (castKind == ImplicitCastKind::kUserDefinedConversion) {
-    if (auto lvalueRef = type_cast<LvalueReferenceType>(type)) {
-      cast->type = lvalueRef->elementType();
-      cast->valueCategory = ValueCategory::kLValue;
-    } else if (auto rvalueRef = type_cast<RvalueReferenceType>(type)) {
-      cast->type = rvalueRef->elementType();
-      cast->valueCategory = conversionResultValueCategory(type);
-    }
-  }
-
-  if (adjustsGlvalue(castKind) && !traits.is_pointer(type) &&
-      is_glvalue(expr)) {
-    cast->valueCategory = expr->valueCategory;
+  switch (castKind) {
+    case ImplicitCastKind::kQualificationConversion:
+      cast->valueCategory = expr->valueCategory;
+      break;
+    case ImplicitCastKind::kFunctionPointerConversion:
+      if (traits.is_function(type)) cast->valueCategory = expr->valueCategory;
+      break;
+    case ImplicitCastKind::kUserDefinedConversion:
+      if (traits.is_reference(type)) {
+        cast->type = traits.remove_reference(type);
+        cast->valueCategory = conversionResultValueCategory(type);
+      }
+      break;
+    case ImplicitCastKind::kDerivedToBaseConversion:
+    case ImplicitCastKind::kBaseToDerivedConversion:
+    case ImplicitCastKind::kAddressSpaceConversion:
+      if (!traits.is_pointer(type) && is_glvalue(expr))
+        cast->valueCategory = expr->valueCategory;
+      break;
+    default:
+      break;
   }
 
   expr = cast;
   foldConstantRead(expr);
 }
 
-namespace {
-
-[[nodiscard]] auto isConvertedConstantStep(ImplicitCastExpressionAST* cast,
-                                           const TypeTraits& traits) -> bool {
-  switch (cast->castKind) {
-    case ImplicitCastKind::kIdentity:
-    case ImplicitCastKind::kLValueToRValueConversion:
-    case ImplicitCastKind::kArrayToPointerConversion:
-    case ImplicitCastKind::kFunctionToPointerConversion:
-    case ImplicitCastKind::kQualificationConversion:
-    case ImplicitCastKind::kIntegralPromotion:
-    case ImplicitCastKind::kIntegralConversion:
-    case ImplicitCastKind::kFloatingPointPromotion:
-    case ImplicitCastKind::kFloatingPointConversion:
-    case ImplicitCastKind::kFunctionPointerConversion:
-    case ImplicitCastKind::kUserDefinedConversion:
-    case ImplicitCastKind::kTemporaryMaterializationConversion:
-    case ImplicitCastKind::kAddressSpaceConversion:
-      return true;
-    case ImplicitCastKind::kPointerConversion:
-    case ImplicitCastKind::kPointerToMemberConversion:
-      return traits.is_null_pointer(cast->expression->type);
-    case ImplicitCastKind::kBooleanConversion:
-      return traits.is_integral_or_enum(cast->expression->type);
-    default:
-      return false;
-  }
-}
-
-}  // namespace
-
 auto isConvertedConstantSequence(ExpressionAST* converted,
                                  const TypeTraits& traits) -> bool {
   while (auto cast = ast_cast<ImplicitCastExpressionAST>(converted)) {
-    if (!isConvertedConstantStep(cast, traits)) return false;
     converted = cast->expression;
+    switch (cast->castKind) {
+      case ImplicitCastKind::kIdentity:
+      case ImplicitCastKind::kLValueToRValueConversion:
+      case ImplicitCastKind::kArrayToPointerConversion:
+      case ImplicitCastKind::kFunctionToPointerConversion:
+      case ImplicitCastKind::kQualificationConversion:
+      case ImplicitCastKind::kIntegralPromotion:
+      case ImplicitCastKind::kIntegralConversion:
+      case ImplicitCastKind::kFloatingPointPromotion:
+      case ImplicitCastKind::kFloatingPointConversion:
+      case ImplicitCastKind::kFunctionPointerConversion:
+      case ImplicitCastKind::kUserDefinedConversion:
+      case ImplicitCastKind::kTemporaryMaterializationConversion:
+      case ImplicitCastKind::kAddressSpaceConversion:
+        continue;
+      case ImplicitCastKind::kPointerConversion:
+      case ImplicitCastKind::kPointerToMemberConversion:
+        if (traits.is_null_pointer(converted->type)) continue;
+        return false;
+      case ImplicitCastKind::kBooleanConversion:
+        if (traits.is_integral_or_enum(converted->type)) continue;
+        return false;
+      default:
+        return false;
+    }
   }
   return true;
 }
