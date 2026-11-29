@@ -261,7 +261,8 @@ class Codegen {
       -> NestedNamespaceSpecifierResult;
 
   void inlineAsm(AsmDeclarationAST* ast);
-  void arrayInit(ir::ValueRef address, const Type* type, ExpressionAST* init);
+  void arrayInit(ir::ValueRef address, const Type* type, ExpressionAST* init,
+                 ir::ValueRef elementCount = {});
 
   void emitArrayInitialization(SourceLocation loc, ir::ValueRef address,
                                const Type* type, FunctionSymbol* constructor,

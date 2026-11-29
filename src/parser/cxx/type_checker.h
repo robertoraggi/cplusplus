@@ -156,6 +156,10 @@ class TypeChecker {
       SourceLocation location, List<ExpressionAST*>** argumentList = nullptr,
       Symbol* subobject = nullptr) -> FunctionSymbol*;
 
+  [[nodiscard]] auto deduceArrayType(const Type* type, Initializer initializer,
+                                     bool allowEmptyBraced = false)
+      -> const Type*;
+
   [[nodiscard]] auto deduceAutoType(const Type* declaredType,
                                     const Type* initializerType) -> const Type*;
 

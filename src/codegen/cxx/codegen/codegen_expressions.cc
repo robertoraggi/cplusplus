@@ -3243,18 +3243,9 @@ auto Codegen::ExpressionVisitor::operator()(NewExpressionAST* ast)
 
   rawPtr = gen.emitter_.bitcast(loc, ptrType, rawPtr);
 
-  List<ExpressionAST*>* constructorInitializers = nullptr;
-  if (ast->constructorSymbol) {
-    if (auto paren = ast_cast<NewParenInitializerAST>(ast->newInitalizer)) {
-      constructorInitializers = paren->expressionList;
-    } else if (auto braced =
-                   ast_cast<NewBracedInitializerAST>(ast->newInitalizer)) {
-      if (auto bracedList =
-              ast_cast<BracedInitListAST>(braced->bracedInitList)) {
-        constructorInitializers = Initializer{bracedList}.expressionList();
-      }
-    }
-  }
+  List<ExpressionAST*>* constructorInitializers =
+      ast->constructorSymbol ? Initializer{ast->newInitalizer}.expressionList()
+                             : nullptr;
 
   const bool valueInitialized = ast->newInitalizer && !constructorInitializers;
 
@@ -3289,6 +3280,11 @@ auto Codegen::ExpressionVisitor::operator()(NewExpressionAST* ast)
         braced && braced->bracedInitList) {
       gen.emitAggregateInit(rawPtr, allocatedType, braced->bracedInitList,
                             elementCount);
+      return {rawPtr};
+    }
+
+    if (auto single = Initializer{ast->newInitalizer}.singleExpression()) {
+      gen.arrayInit(rawPtr, allocatedType, single, elementCount);
       return {rawPtr};
     }
 
@@ -5319,14 +5315,14 @@ void Codegen::emitArrayInitialization(SourceLocation loc, ir::ValueRef address,
 }
 
 void Codegen::arrayInit(ir::ValueRef address, const Type* type,
-                        ExpressionAST* init) {
+                        ExpressionAST* init, ir::ValueRef elementCount) {
   if (!init) return;
 
   if (auto initializer = ast_cast<DefaultInitializerExpressionAST>(init))
-    return arrayInit(address, type, initializer->expression);
+    return arrayInit(address, type, initializer->expression, elementCount);
 
   if (ast_cast<EqualInitializerAST>(init))
-    return arrayInit(address, type, Initializer{init}.clause());
+    return arrayInit(address, type, Initializer{init}.clause(), elementCount);
 
   if (auto stringInit = stringLiteralInitialization(
           traits, type, Initializer{init}.singleExpression())) {
@@ -5335,10 +5331,21 @@ void Codegen::arrayInit(ir::ValueRef address, const Type* type,
     auto source = expression(stringInit->literal).value;
     if (!source) return;
     auto sourceSize = getSize(stringInit->literal->type);
-    auto destinationSize = getSize(type);
-    emitter_.zeroInitialize(loc, address, convertType(type));
-    emitter_.memcpy(loc, address, source,
-                    std::min(sourceSize, destinationSize));
+    if (auto destinationSize = control()->memoryLayout()->sizeOf(type)) {
+      if (*destinationSize) {
+        emitter_.zeroInitialize(loc, address, convertType(type));
+        emitter_.memcpy(loc, address, source,
+                        std::min<std::uint64_t>(sourceSize, *destinationSize));
+      }
+    } else if (elementCount) {
+      auto elementType = traits.remove_all_extents(type);
+      emitArrayLoop(loc, address, elementType, elementCount, false,
+                    [&](ir::ValueRef element) {
+                      emitter_.zeroInitialize(loc, element,
+                                              convertType(elementType));
+                    });
+      emitter_.memcpy(loc, address, source, sourceSize);
+    }
     return;
   }
 
@@ -5349,7 +5356,7 @@ void Codegen::arrayInit(ir::ValueRef address, const Type* type,
   auto braced = ast_cast<BracedInitListAST>(init);
   if (!braced) return;
 
-  emitAggregateInit(address, type, braced);
+  emitAggregateInit(address, type, braced, elementCount);
 }
 
 auto Codegen::emitVectorInitializer(const Type* type, BracedInitListAST* ast)
@@ -5400,7 +5407,7 @@ void Codegen::emitAggregateInit(ir::ValueRef address, const Type* type,
   auto clause = singleInitializerClause(ast);
   if (auto stringInit = stringLiteralInitialization(traits, type, clause);
       stringInit && stringInit->compatible) {
-    arrayInit(address, traits.remove_cv(type), clause);
+    arrayInit(address, traits.remove_cv(type), clause, elementCount);
     return;
   }
   if (auto element = listInitializedElement(traits, ast)) {
@@ -5552,7 +5559,8 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
   if (is_potentially_overlapping_subobject(subobject)) {
     if (auto storageSize = subobjectStorageSize(type, subobject))
       emitter_.memsetZero(loc, address, storageSize);
-  } else if (control()->memoryLayout()->sizeOf(type)) {
+  } else if (auto size = control()->memoryLayout()->sizeOf(type);
+             size && *size) {
     emitter_.zeroInitialize(loc, address, convertType(type));
   } else if (elementCount && traits.is_array(type)) {
     auto elementType = traits.remove_all_extents(type);

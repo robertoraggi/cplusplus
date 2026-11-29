@@ -3977,6 +3977,7 @@ auto Parser::parse_new_expression(ExpressionAST*& yyast, const ExprContext& ctx)
 
     ast->lparenLoc = lparenLoc;
     ast->typeSpecifierList = typeSpecifierList;
+    ast->declarator = declarator;
     ast->rparenLoc = rparenLoc;
     ast->newInitalizer = newInitializer;
 

@@ -1885,8 +1885,10 @@ auto ASTInterpreter::evaluateInitializer(
   auto arguments = Initializer{initializer}.arguments();
   if (arrayType && arguments.size() == 1) {
     if (auto stringInit =
-            stringLiteralInitialization(traits, arrayType, arguments.front()))
+            stringLiteralInitialization(traits, arrayType, arguments.front())) {
+      if (stringInit->tooLong()) return std::nullopt;
       return stringLiteralArray(arrayType, stringInit->literal->literal);
+    }
   }
 
   auto value = expression(initializer, std::move(destination));
@@ -4275,25 +4277,13 @@ auto ASTInterpreter::ExpressionVisitor::allocatedArrayType(
     NewExpressionAST* ast) -> const BoundedArrayType* {
   if (auto bounded = type_cast<BoundedArrayType>(ast->objectType))
     return bounded;
-  std::size_t count = 0;
-  const Type* element = nullptr;
-  if (auto unresolved =
-          type_cast<UnresolvedBoundedArrayType>(ast->objectType)) {
-    auto bound = evaluate(unresolved->size());
-    auto value = bound ? interp.toUInt(*bound) : std::nullopt;
-    if (!value) return nullptr;
-    count = *value;
-    element = unresolved->elementType();
-  } else if (auto unbounded = type_cast<UnboundedArrayType>(ast->objectType)) {
-    auto braced = ast_cast<NewBracedInitializerAST>(ast->newInitalizer);
-    if (!braced || !braced->bracedInitList) return nullptr;
-    count =
-        std::ranges::distance(ListView{braced->bracedInitList->expressionList});
-    element = unbounded->elementType();
-  }
-  if (!element) return nullptr;
-  auto type = control()->getBoundedArrayType(element, count);
-  return type_cast<BoundedArrayType>(type);
+  auto unresolved = type_cast<UnresolvedBoundedArrayType>(ast->objectType);
+  if (!unresolved) return nullptr;
+  auto bound = evaluate(unresolved->size());
+  auto value = bound ? interp.toUInt(*bound) : std::nullopt;
+  if (!value) return nullptr;
+  return type_cast<BoundedArrayType>(
+      control()->getBoundedArrayType(unresolved->elementType(), *value));
 }
 
 auto ASTInterpreter::ExpressionVisitor::newObjectValue(

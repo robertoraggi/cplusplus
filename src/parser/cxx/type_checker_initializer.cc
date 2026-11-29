@@ -57,6 +57,11 @@ struct TypeDeducer {
   template <typename S>
   [[nodiscard]] auto initializedArrayType(S* var) -> const Type*;
 
+  [[nodiscard]] auto initializedArrayType(const Type* type,
+                                          Initializer initializer,
+                                          bool allowEmptyBraced = false)
+      -> const Type*;
+
   template <typename S>
   [[nodiscard]] auto deduceAutoType(S* var) -> const Type*;
 
@@ -67,10 +72,12 @@ struct TypeDeducer {
 
  private:
   [[nodiscard]] auto boundFromBraced(const UnboundedArrayType* ty,
-                                     BracedInitListAST* braced)
+                                     BracedInitListAST* braced,
+                                     bool allowEmptyBraced)
       -> std::optional<size_t>;
   [[nodiscard]] auto boundFromInitializer(const UnboundedArrayType* ty,
-                                          ExpressionAST* initializer)
+                                          Initializer initializer,
+                                          bool allowEmptyBraced)
       -> std::optional<size_t>;
 };
 
@@ -81,33 +88,47 @@ void TypeDeducer::deduceArraySize(S* var) {
 
 template <typename S>
 auto TypeDeducer::initializedArrayType(S* var) -> const Type* {
-  auto ty = type_cast<UnboundedArrayType>(var->type());
-  if (!ty) return var->type();
-  auto bound = boundFromInitializer(ty, var->initializer());
-  if (!bound) return var->type();
-  return ctx.control->getBoundedArrayType(ty->elementType(), *bound);
+  return initializedArrayType(var->type(), Initializer{var->initializer()});
+}
+
+auto TypeDeducer::initializedArrayType(const Type* type,
+                                       Initializer initializer,
+                                       bool allowEmptyBraced) -> const Type* {
+  if (!type) return type;
+  const auto cv = cv_qualifiers(type);
+  auto ty = type_cast<UnboundedArrayType>(ctx.traits.remove_cv(type));
+  if (!ty || isDependent(ctx.unit, ty)) return type;
+  auto bound = boundFromInitializer(ty, initializer, allowEmptyBraced);
+  if (!bound) return type;
+  return ctx.traits.add_cv(
+      ctx.control->getBoundedArrayType(ty->elementType(), *bound), cv);
 }
 
 auto TypeDeducer::boundFromInitializer(const UnboundedArrayType* ty,
-                                       ExpressionAST* initializer)
+                                       Initializer initializer,
+                                       bool allowEmptyBraced)
     -> std::optional<size_t> {
-  if (!initializer) return std::nullopt;
+  if (initializer.form() == InitializerForm::kNone) return std::nullopt;
 
-  if (auto bracedInitList = Initializer{initializer}.bracedInitList())
-    return boundFromBraced(ty, bracedInitList);
+  if (auto bracedInitList = initializer.bracedInitList())
+    return boundFromBraced(ty, bracedInitList, allowEmptyBraced);
 
   if (auto stringInit = stringLiteralInitialization(
-          ctx.traits, ty, Initializer{initializer}.singleExpression());
+          ctx.traits, ty, initializer.singleExpression());
       stringInit && stringInit->compatible)
     return stringInit->elementCount;
 
-  if (Initializer{initializer}.form() == InitializerForm::kParen) {
-    auto elementCount = Initializer{initializer}.arguments().size();
+  if (initializer.form() == InitializerForm::kParen) {
+    size_t elementCount = 0;
+    for (auto arg : ListView{initializer.expressionList()}) {
+      if (ast_cast<PackExpansionExpressionAST>(arg)) return std::nullopt;
+      ++elementCount;
+    }
     if (!elementCount) return std::nullopt;
     return elementCount;
   }
 
-  auto initExpr = Initializer{initializer}.singleExpression();
+  auto initExpr = initializer.singleExpression();
   if (!initExpr) return std::nullopt;
   auto bounded = type_cast<BoundedArrayType>(initExpr->type);
   if (!bounded) return std::nullopt;
@@ -115,12 +136,19 @@ auto TypeDeducer::boundFromInitializer(const UnboundedArrayType* ty,
 }
 
 auto TypeDeducer::boundFromBraced(const UnboundedArrayType* ty,
-                                  BracedInitListAST* braced)
+                                  BracedInitListAST* braced,
+                                  bool allowEmptyBraced)
     -> std::optional<size_t> {
   if (auto stringInit = stringLiteralInitialization(
           ctx.traits, ty, singleInitializerClause(braced));
       stringInit && stringInit->compatible)
     return stringInit->elementCount;
+
+  if (!braced->expressionList)
+    return allowEmptyBraced ? std::optional<size_t>{0} : std::nullopt;
+
+  if (auto plan = planAggregateInitialization(ctx.unit, ty, braced))
+    return plan->elementCount;
 
   size_t currentIndex = 0;
   size_t maxIndex = 0;
@@ -343,6 +371,9 @@ auto InitDeclaratorChecker::requireCompleteObjectType(VariableSymbol* var,
   auto type = var->type();
   if (!type || ctx.traits.is_reference(type)) return true;
   if (isDependent(ctx.unit, type)) return true;
+  if (type_cast<UnboundedArrayType>(ctx.traits.remove_cv(type)) &&
+      isDependent(ctx.unit, var->initializer()))
+    return true;
   if (auto classType = type_cast<ClassType>(
           ctx.traits.remove_cv(ctx.traits.remove_all_extents(type))))
     ctx.traits.require_complete_class(classType->symbol());
@@ -669,6 +700,13 @@ void TypeChecker::check_init_declarator(InitDeclaratorAST* ast,
                                         ArrayCopyPolicy arrayCopyPolicy) {
   InitDeclaratorChecker{*this, arrayCopyPolicy, listReplacement}
       .checkInitDeclarator(ast, typeSpecifier);
+}
+
+auto TypeChecker::deduceArrayType(const Type* type, Initializer initializer,
+                                  bool allowEmptyBraced) -> const Type* {
+  InitContext ctx{*this};
+  return TypeDeducer{ctx}.initializedArrayType(type, initializer,
+                                               allowEmptyBraced);
 }
 
 void TypeChecker::check_variable_initializer(VariableSymbol* var,

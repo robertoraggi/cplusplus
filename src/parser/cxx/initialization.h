@@ -156,7 +156,8 @@ enum class InitializerForm {
 class Initializer {
  public:
   Initializer() = default;
-  explicit Initializer(ExpressionAST* node) : node_(node) {}
+  explicit Initializer(ExpressionAST* node);
+  explicit Initializer(NewInitializerAST* node);
 
   [[nodiscard]] auto form() const -> InitializerForm;
 
@@ -175,7 +176,7 @@ class Initializer {
  private:
   [[nodiscard]] auto unwrapEqual() const -> ExpressionAST*;
 
-  ExpressionAST* node_ = nullptr;
+  AST* node_ = nullptr;
 };
 
 [[nodiscard]] auto initializerListSlot(Arena* arena, ExpressionAST* initializer)
