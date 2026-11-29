@@ -957,6 +957,7 @@ auto ASTRewriter::ensureCompleteClass(TranslationUnit* unit,
                                       ClassSymbol* classSymbol) -> bool {
   if (!classSymbol) return false;
   if (classSymbol->resolvedDefinition()->isComplete()) return true;
+  OutsideImmediateContextScope outsideImmediateContext{unit};
   if (symbol_cast<ClassSymbol>(classSymbol->instantiationPattern()) &&
       (!classSymbol->isSpecialization() || classSymbol->isTemplatePattern())) {
     auto pattern = classSymbol->instantiationTemplate();

@@ -86,7 +86,8 @@ auto reportOutsideImmediateContext(TranslationUnit* unit,
 OutsideImmediateContextScope::OutsideImmediateContextScope(
     TranslationUnit* unit)
     : unit_(unit) {
-  if (unit->diagnosticsClient()->isSfinae()) capture_.emplace(unit);
+  if (unit->diagnosticsClient() && unit->diagnosticsClient()->isSfinae())
+    capture_.emplace(unit);
 }
 
 OutsideImmediateContextScope::~OutsideImmediateContextScope() {
