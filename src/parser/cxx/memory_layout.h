@@ -146,6 +146,7 @@ class MemoryLayout {
   [[nodiscard]] auto isSPIRV() const -> bool;
   [[nodiscard]] auto hasFloat16Type() const -> bool;
   [[nodiscard]] auto hasInt128Type() const -> bool;
+  [[nodiscard]] auto hasFloat128Type() const -> bool;
   [[nodiscard]] auto binary128Alignment() const -> std::size_t;
   [[nodiscard]] auto isDarwin() const -> bool;
   [[nodiscard]] auto usesArmMemberPointerAbi() const -> bool;
