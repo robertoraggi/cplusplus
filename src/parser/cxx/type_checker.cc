@@ -927,10 +927,14 @@ struct TypeChecker::Visitor {
 
   auto deduceTemplateArguments(
       FunctionSymbol* func, List<ExpressionAST*>* expressionList,
-      List<TemplateArgumentAST*>* explicitTemplateArgumentList = nullptr)
+      List<TemplateArgumentAST*>* explicitTemplateArgumentList = nullptr,
+      DeductionFailure* failure = nullptr)
       -> std::optional<List<TemplateArgumentAST*>*> {
     TemplateArgumentDeduction deduction(check.unit_);
-    return deduction.deduce(func, expressionList, explicitTemplateArgumentList);
+    auto deduced =
+        deduction.deduce(func, expressionList, explicitTemplateArgumentList);
+    if (!deduced && failure) *failure = deduction.failure();
+    return deduced;
   }
 
   auto checkBuiltinSourceLocation(CallExpressionAST* ast) -> bool;
@@ -1809,6 +1813,11 @@ struct TypeChecker::Visitor::CallCandidateSelection {
   void rejectArity(FunctionSymbol* function, int parameterCount) {
     reject(function, ArgumentCountMismatch{parameterCount, argCount});
   }
+
+  void rejectSubstitutionFailure(FunctionSymbol* function,
+                                 std::span<const Diagnostic> diagnostics);
+  void rejectDeductionFailure(FunctionSymbol* function,
+                              const DeductionFailure& failure);
 };
 
 struct TypeChecker::Visitor::ResolveCallOverload : CallCandidateSelection {
@@ -1935,13 +1944,11 @@ auto TypeChecker::Visitor::CallCandidateSelection::instantiateCandidate(
     return false;
   }
 
-  auto deducedArgs = visitor.deduceTemplateArguments(function, arguments,
-                                                     explicitTemplateArguments);
+  DeductionFailure failure;
+  auto deducedArgs = visitor.deduceTemplateArguments(
+      function, arguments, explicitTemplateArguments, &failure);
   if (!deducedArgs.has_value()) {
-    if (visitor.in_template())
-      hasDependentTemplateCandidate = true;
-    else
-      reject(function, "template argument deduction failed");
+    rejectDeductionFailure(function, failure);
     return false;
   }
 
@@ -1960,13 +1967,7 @@ auto TypeChecker::Visitor::CallCandidateSelection::instantiateCandidate(
       &substitutionFailure);
 
   if (!instantiated) {
-    if (visitor.in_template())
-      hasDependentTemplateCandidate = true;
-    else if (substitutionFailure.empty())
-      reject(function, "substitution failure");
-    else
-      reject(function, std::format("substitution failure: {}",
-                                   substitutionFailure.front().message()));
+    rejectSubstitutionFailure(function, substitutionFailure);
     return false;
   }
 
@@ -1976,6 +1977,38 @@ auto TypeChecker::Visitor::CallCandidateSelection::instantiateCandidate(
 
   deduced = *deducedArgs;
   return true;
+}
+
+void TypeChecker::Visitor::CallCandidateSelection::rejectSubstitutionFailure(
+    FunctionSymbol* function, std::span<const Diagnostic> diagnostics) {
+  if (visitor.in_template())
+    hasDependentTemplateCandidate = true;
+  else if (diagnostics.empty())
+    reject(function, "substitution failure");
+  else
+    reject(function, std::format("substitution failure: {}",
+                                 diagnostics.front().message()));
+}
+
+void TypeChecker::Visitor::CallCandidateSelection::rejectDeductionFailure(
+    FunctionSymbol* function, const DeductionFailure& failure) {
+  switch (failure.kind) {
+    case DeductionFailureKind::kNonDependentParameter:
+      reject(function,
+             failedArgumentConversion(failure.argument, failure.parameterType,
+                                      failure.parameterIndex));
+      return;
+    case DeductionFailureKind::kSubstitution:
+    case DeductionFailureKind::kConstraints:
+      rejectSubstitutionFailure(function, failure.diagnostics);
+      return;
+    case DeductionFailureKind::kDeduction:
+      if (visitor.in_template())
+        hasDependentTemplateCandidate = true;
+      else
+        reject(function, "template argument deduction failed");
+      return;
+  }
 }
 
 auto TypeChecker::Visitor::CallCandidateSelection::buildCandidate(
@@ -2405,10 +2438,12 @@ auto TypeChecker::Visitor::ResolveCallOperator::buildCandidate(
   candidateArgs.insert(candidateArgs.end(), args.begin(), args.end());
 
   if (fromTemplate) {
-    auto deducedArgs =
-        visitor.deduceTemplateArguments(pattern, candidateArguments, nullptr);
+    DeductionFailure failure;
+    auto deducedArgs = visitor.deduceTemplateArguments(
+        pattern, candidateArguments, nullptr, &failure);
     if (!deducedArgs.has_value()) {
-      reject(pattern, "template argument deduction failed");
+      reject(pattern,
+             deductionFailureRejection(failure, "substitution failure"));
       return std::nullopt;
     }
 
