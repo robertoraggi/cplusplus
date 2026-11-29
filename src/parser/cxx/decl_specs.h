@@ -72,6 +72,7 @@ class [[nodiscard]] DeclSpecs {
 
   TemplateDeclarationAST* templateHead = nullptr;
   List<AttributeSpecifierAST*>* attributeList = nullptr;
+  List<AttributeSpecifierAST*>* typeAttributeList = nullptr;
 
   bool isTypedef = false;
   bool isFriend = false;

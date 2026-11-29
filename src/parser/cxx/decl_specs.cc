@@ -711,6 +711,8 @@ void DeclSpecs::finish() {
 
   if (complexTypeSpecifier) type_ = makeComplexType(type_);
 
+  rejectAlignmentSpecifiers(translationUnit(), typeAttributeList, "a type");
+
   type_ =
       applyTypeAttributes(translationUnit(), attributeList, type_,
                           typeSpecifier_ ? typeSpecifier_->firstSourceLocation()

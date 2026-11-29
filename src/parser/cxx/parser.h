@@ -126,6 +126,9 @@ class Parser final {
     kCondition,
   };
 
+  [[nodiscard]] static auto allowsAttributeDeclaration(BindingContext ctx)
+      -> bool;
+
   enum class NestedNameSpecifierContext {
     kNonDeclarative,
     kDeclarative,
@@ -829,6 +832,8 @@ class Parser final {
 
   auto lookat_cxx_attribute_specifier() -> bool;
   [[nodiscard]] auto attributeSpecifierSeqEnd(int offset = 0) const -> int;
+  void rejectAttributesBeforeTypeSpecifiers(
+      List<AttributeSpecifierAST*>* attributes);
   [[nodiscard]] auto balancedTokensEnd(int offset) const -> int;
   [[nodiscard]] auto lookat_deduction_guide_head() const -> bool;
   [[nodiscard]] auto parse_cxx_attribute_specifier(

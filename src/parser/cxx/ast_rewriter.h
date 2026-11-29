@@ -517,6 +517,11 @@ class [[nodiscard]] ASTRewriter {
   auto exceptionDeclaration(ExceptionDeclarationAST* ast)
       -> ExceptionDeclarationAST*;
   auto attributeSpecifier(AttributeSpecifierAST* ast) -> AttributeSpecifierAST*;
+  [[nodiscard]] auto attributeSpecifierList(
+      List<AttributeSpecifierAST*>* source) -> List<AttributeSpecifierAST*>*;
+  [[nodiscard]] auto expandAlignmentSpecifier(
+      AttributeSpecifierAST* ast, ListAppender<AttributeSpecifierAST>& append)
+      -> bool;
   auto attributeToken(AttributeTokenAST* ast) -> AttributeTokenAST*;
 
   auto splicer(SplicerAST* ast) -> SplicerAST*;

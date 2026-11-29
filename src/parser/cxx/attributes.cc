@@ -386,6 +386,24 @@ void visitKnownAttributes(TranslationUnit* unit,
 
 }  // namespace
 
+void rejectAlignmentSpecifiers(TranslationUnit* unit,
+                               List<AttributeSpecifierAST*>* attributes,
+                               std::string_view subject,
+                               List<AttributeSpecifierAST*>* end) {
+  for (auto it = attributes; it && it != end; it = it->next) {
+    SourceLocation location;
+    if (auto alignas_ = ast_cast<AlignasAttributeAST>(it->value))
+      location = alignas_->alignasLoc;
+    else if (auto alignas_ = ast_cast<AlignasTypeAttributeAST>(it->value))
+      location = alignas_->alignasLoc;
+    else
+      continue;
+    unit->error(
+        location,
+        std::format("'alignas' attribute cannot be applied to {}", subject));
+  }
+}
+
 auto knownAttributes(TranslationUnit* unit,
                      List<AttributeSpecifierAST*>* attributeList)
     -> std::vector<AttributeRef> {

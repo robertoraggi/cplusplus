@@ -79,8 +79,7 @@ auto ASTRewriter::moduleDeclaration(ModuleDeclarationAST* ast)
   copy->moduleName = moduleName(ast->moduleName);
   copy->modulePartition = modulePartition(ast->modulePartition);
 
-  copy->attributeList =
-      rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   copy->semicolonLoc = ast->semicolonLoc;
 
