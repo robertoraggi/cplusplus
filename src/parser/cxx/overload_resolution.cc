@@ -638,6 +638,9 @@ auto OverloadResolution::resolveConstructor(
   for (auto ctor : constructors) {
     if (ctor->canonical() != ctor) continue;
     if (ctor->isSpecialization()) continue;
+    if (auto origin = ctor->inheritedConstructorOrigin();
+        origin && origin->isSpecialization())
+      continue;
     if (excludesExplicitConstructors && ctor->isExplicit()) continue;
     if (initializerListConstructorsOnly &&
         !isInitializerListConstructor(ctor)) {

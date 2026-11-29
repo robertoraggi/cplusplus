@@ -2051,6 +2051,11 @@ void StandardConversion::addConstructorCandidates(
       isDirectInitialization(initializationKind) &&
       !traits.is_reference(targetType);
   for (auto constructor : classSymbol->constructors()) {
+    if (constructor->canonical() != constructor) continue;
+    if (constructor->isSpecialization()) continue;
+    if (auto origin = constructor->inheritedConstructorOrigin();
+        origin && origin->isSpecialization())
+      continue;
     if (!initializesObjectDirectly &&
         !classSymbol->isConvertingConstructor(constructor))
       continue;
@@ -2118,9 +2123,11 @@ void StandardConversion::addConversionFunctionCandidates(
   auto classSymbol = classType->symbol()->resolvedDefinition();
   traits.require_complete_class(classSymbol);
   materializeClosureConversion(classSymbol, traits.remove_cvref(targetType));
-  for (auto function : classSymbol->visibleConversionFunctions())
+  for (auto function : classSymbol->visibleConversionFunctions()) {
+    if (function->isSpecialization()) continue;
     addConversionFunctionCandidate(candidates, function, expr, targetType,
                                    initializationKind);
+  }
 }
 
 void StandardConversion::addConversionFunctionCandidate(
