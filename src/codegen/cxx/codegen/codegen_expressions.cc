@@ -5328,15 +5328,13 @@ void Codegen::arrayInit(ir::ValueRef address, const Type* type,
   if (ast_cast<EqualInitializerAST>(init))
     return arrayInit(address, type, Initializer{init}.clause());
 
-  if (auto strLit = ast_cast<StringLiteralExpressionAST>(init)) {
-    auto arr = type_cast<BoundedArrayType>(type);
-    if (!arr && !type_cast<UnboundedArrayType>(type)) return;
-
+  if (auto stringInit = stringLiteralInitialization(
+          traits, type, Initializer{init}.singleExpression())) {
     auto loc = init->firstSourceLocation();
 
-    auto source = expression(strLit).value;
+    auto source = expression(stringInit->literal).value;
     if (!source) return;
-    auto sourceSize = getSize(strLit->type);
+    auto sourceSize = getSize(stringInit->literal->type);
     auto destinationSize = getSize(type);
     emitter_.zeroInitialize(loc, address, convertType(type));
     emitter_.memcpy(loc, address, source,
@@ -5400,8 +5398,7 @@ void Codegen::emitAggregateInit(ir::ValueRef address, const Type* type,
                                 ir::ValueRef elementCount, Symbol* subobject) {
   auto loc = ast->firstSourceLocation();
   auto clause = singleInitializerClause(ast);
-  if (auto stringInit = stringLiteralInitialization(
-          traits, unit_->language() == LanguageKind::kCXX, type, clause);
+  if (auto stringInit = stringLiteralInitialization(traits, type, clause);
       stringInit && stringInit->compatible) {
     arrayInit(address, traits.remove_cv(type), clause);
     return;

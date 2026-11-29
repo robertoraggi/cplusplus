@@ -257,6 +257,7 @@ struct AggregateInitializerPlan {
     -> std::vector<List<ExpressionAST*>*>;
 
 struct StringLiteralInitialization {
+  StringLiteralExpressionAST* literal = nullptr;
   const Type* destinationElementType = nullptr;
   const Type* sourceElementType = nullptr;
   std::size_t elementCount = 0;
@@ -292,7 +293,6 @@ struct ArrayElementRange {
     std::optional<std::size_t> elementCount) -> std::vector<ArrayElementRange>;
 
 [[nodiscard]] auto stringLiteralInitialization(const TypeTraits& traits,
-                                               bool isCxx,
                                                const Type* destinationType,
                                                ExpressionAST* source)
     -> std::optional<StringLiteralInitialization>;

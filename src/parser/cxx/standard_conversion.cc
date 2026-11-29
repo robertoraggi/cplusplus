@@ -1498,7 +1498,7 @@ auto StandardConversion::listInitializationSequence(
   }
 
   if (auto stringInit = stringLiteralInitialization(
-          traits, !isC_, listTarget, singleInitializerClause(bracedInitList));
+          traits, listTarget, singleInitializerClause(bracedInitList));
       stringInit && stringInit->compatible) {
     return completedSequence(std::move(seq), ImplicitCastKind::kIdentity,
                              listTarget);
@@ -2561,8 +2561,9 @@ auto StandardConversion::rankAggregateElements(
                               traits.remove_cv(initialized.type)))
       return result;
 
-    if (traits.is_array(initialized.type) &&
-        ast_cast<StringLiteralExpressionAST>(initialized.initializer))
+    if (auto stringInit = stringLiteralInitialization(traits, initialized.type,
+                                                      initialized.initializer);
+        stringInit && stringInit->compatible)
       continue;
 
     auto elementSeq =
