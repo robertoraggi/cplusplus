@@ -89,7 +89,7 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
     {"::cxx::Symbol", "isExcludedFromExplicitInstantiation_",
      FieldPersistence::kPersisted, ""},
     {"::cxx::Symbol", "isTrivialAbi_", FieldPersistence::kPersisted, ""},
-    {"::cxx::Symbol", "hasDeducedReturnType_", FieldPersistence::kPersisted,
+    {"::cxx::Symbol", "placeholderDeduction_", FieldPersistence::kPersisted,
      ""},
     {"::cxx::Symbol", "accessSpecifier_", FieldPersistence::kPersisted, ""},
     {"::cxx::ScopeSymbol", "members_", FieldPersistence::kPersisted, ""},

@@ -1310,6 +1310,11 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
   }
 
   setNamedSymbolResult(ast, ast->symbol);
+  if (traits.is_variable(ast->symbol) &&
+      check.namesUndeducedPlaceholder(ast->symbol, get_name_location(ast))) {
+    ast->type = nullptr;
+    return;
+  }
   ASTRewriter::requireVariableValue(check.unit_,
                                     symbol_cast<VariableSymbol>(ast->symbol));
   if (ast->valueCategory == ValueCategory::kPrValue) return;
@@ -10211,9 +10216,17 @@ auto TypeChecker::deduceReturnType(ScopeSymbol* function,
   }
 
   auto funcType = type_cast<FunctionType>(function->type());
-  if (!deducedType || !funcType) return false;
+  if (!funcType) return false;
 
-  if (!containsPlaceholderType(funcType->returnType())) {
+  const auto undeduced = containsPlaceholderType(funcType->returnType());
+  if (!deducedType) {
+    if (undeduced)
+      recordReturnTypeDeduction(function, funcType,
+                                PlaceholderDeduction::kFailed);
+    return false;
+  }
+
+  if (!undeduced) {
     if (traits.is_same(funcType->returnType(), deducedType)) return true;
     error(location,
           std::format("inconsistent deduction for return type: deduced '{}' "
@@ -10224,22 +10237,41 @@ auto TypeChecker::deduceReturnType(ScopeSymbol* function,
     return false;
   }
 
-  auto newFuncType = unit_->control()->getFunctionType(
-      deducedType,
-      std::vector<const Type*>(funcType->parameterTypes().begin(),
-                               funcType->parameterTypes().end()),
-      funcType->isVariadic(), funcType->cvQualifiers(),
-      funcType->refQualifier(), funcType->exceptionSpecification());
   unit_->setPlaceholderReturnType(function, placeholder);
-  function->setType(newFuncType);
-  function->setDeducedReturnType(true);
-  if (auto functionSymbol = symbol_cast<FunctionSymbol>(function)) {
-    for (auto declaration : functionSymbol->declarations()) {
-      declaration->setType(newFuncType);
-      declaration->setDeducedReturnType(true);
-    }
-  }
+  recordReturnTypeDeduction(
+      function,
+      unit_->control()->getFunctionType(
+          deducedType,
+          std::vector<const Type*>(funcType->parameterTypes().begin(),
+                                   funcType->parameterTypes().end()),
+          funcType->isVariadic(), funcType->cvQualifiers(),
+          funcType->refQualifier(), funcType->exceptionSpecification()),
+      PlaceholderDeduction::kDeduced);
   return true;
+}
+
+void TypeChecker::recordReturnTypeDeduction(ScopeSymbol* function,
+                                            const FunctionType* functionType,
+                                            PlaceholderDeduction outcome) {
+  function->setType(functionType);
+  function->setPlaceholderDeduction(outcome);
+  auto functionSymbol = symbol_cast<FunctionSymbol>(function);
+  if (!functionSymbol) return;
+  for (auto declaration : functionSymbol->declarations()) {
+    declaration->setType(functionType);
+    declaration->setPlaceholderDeduction(outcome);
+  }
+}
+
+void TypeChecker::check_closing_brace(FunctionSymbol* function,
+                                      SourceLocation location) {
+  if (function->placeholderDeduction() != PlaceholderDeduction::kNone) return;
+  auto functionType = type_cast<FunctionType>(function->type());
+  if (!functionType) return;
+  auto returnType = functionType->returnType();
+  if (!containsPlaceholderType(returnType)) return;
+  if (deducesReturnTypeAtInstantiation(function, returnType)) return;
+  (void)deduceReturnType(function, returnType, nullptr, location);
 }
 
 void TypeChecker::check_return_statement(ReturnStatementAST* ast,
@@ -10282,8 +10314,9 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     return;
   }
 
-  const auto deducedReturnType = containsPlaceholderType(targetType) ||
-                                 functionScope->hasDeducedReturnType();
+  const auto deducedReturnType =
+      containsPlaceholderType(targetType) ||
+      functionScope->placeholderDeduction() == PlaceholderDeduction::kDeduced;
 
   if (!ast->expression) {
     if (isDiscarded && deducedReturnType) return;
@@ -10304,19 +10337,40 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     return;
   }
 
+  if (isDiscarded && deducedReturnType) return;
+
   if (auto braced = ast_cast<BracedInitListAST>(ast->expression)) {
-    if (!type_cast<AutoType>(targetType) && !isDependent(unit_, targetType)) {
-      check_list_initialization(targetType, ast->expression,
-                                InitializationKind::kCopyListInitialization);
+    if (!deducedReturnType) {
+      if (!isDependent(unit_, targetType))
+        check_list_initialization(targetType, ast->expression,
+                                  InitializationKind::kCopyListInitialization);
+      return;
     }
+    if (deducesReturnTypeAtInstantiation(functionScope, targetType)) return;
+    error(
+        braced->firstSourceLocation(),
+        std::format("cannot deduce '{}' from a return statement with a "
+                    "braced-init-list operand",
+                    to_diag_string(returnPlaceholder(functionScope, targetType),
+                                   "", diagnosticPrintOptions())));
+    if (containsPlaceholderType(targetType))
+      recordReturnTypeDeduction(functionScope,
+                                type_cast<FunctionType>(functionScope->type()),
+                                PlaceholderDeduction::kFailed);
     return;
   }
-
-  if (isDiscarded && deducedReturnType) return;
 
   treatMoveEligibleOperandAsRvalue(ast->expression, functionScope);
 
   if (deducesReturnTypeAtInstantiation(functionScope, targetType)) return;
+
+  if (containsPlaceholderType(targetType) &&
+      isUntypedAfterError(ast->expression)) {
+    recordReturnTypeDeduction(functionScope,
+                              type_cast<FunctionType>(functionScope->type()),
+                              PlaceholderDeduction::kFailed);
+    return;
+  }
 
   if (auto placeholder = returnPlaceholder(functionScope, targetType);
       placeholder && !isDiscarded && ast->expression->type &&
@@ -10528,6 +10582,9 @@ auto TypeChecker::useFunction(FunctionSymbol* function, SourceLocation loc)
       unit_, function, loc,
       scope_ ? scope_->enclosingFunctionOrSelf() : nullptr);
 
+  ASTRewriter::completeDeducedReturnType(unit_, function);
+  if (namesUndeducedPlaceholder(function, loc)) return true;
+
   if (!unit_->typeTraits().is_deleted_function(function)) return false;
 
   if (function->isDefaulted() && function->isConstructor()) {
@@ -10548,6 +10605,17 @@ auto TypeChecker::useFunction(FunctionSymbol* function, SourceLocation loc)
   error(loc, std::format("use of deleted function '{}'",
                          to_diag_string(function->name())));
 
+  return true;
+}
+
+auto TypeChecker::namesUndeducedPlaceholder(Symbol* entity, SourceLocation loc)
+    -> bool {
+  if (!unit_->typeTraits().has_undeduced_placeholder_type(entity)) return false;
+  if (entity->placeholderDeduction() != PlaceholderDeduction::kFailed) {
+    error(loc, std::format("cannot name '{}' while its placeholder type is "
+                           "undeduced",
+                           to_diag_string(entity->name())));
+  }
   return true;
 }
 

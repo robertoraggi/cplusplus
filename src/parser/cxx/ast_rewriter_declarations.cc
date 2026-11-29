@@ -211,9 +211,12 @@ auto ASTRewriter::rewriteMemberTemplateHead(Symbol* patternSymbol)
 auto ASTRewriter::functionBody(FunctionBodyAST* ast) -> FunctionBodyAST* {
   if (!ast) return {};
   BodyErrorScope bodyErrors{*this};
+  auto function = Binder::functionOfBody(binder_.scope());
   Binder::FunctionBodyGuard functionBodyScope{&binder_, binder_.scope()};
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
-  return visit(FunctionBodyVisitor{*this}, ast);
+  auto copy = visit(FunctionBodyVisitor{*this}, ast);
+  binder_.finishAutoReturnType(function, copy);
+  return copy;
 }
 
 auto ASTRewriter::lambdaBody(StatementAST* ast) -> CompoundStatementAST* {
@@ -841,7 +844,6 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
 
     if (auto statement = body_statement(copy->functionBody)) {
       rewrite.checkMemInitializers(functionSymbol, copy->functionBody);
-      binder()->finishAutoReturnType(functionSymbol);
       binder()->resolveDeferredCaptures(functionSymbol, statement);
     }
 

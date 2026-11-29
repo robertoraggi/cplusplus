@@ -31,6 +31,7 @@
 #include <cxx/dependent_types.h>
 #include <cxx/device_profile_limits.h>
 #include <cxx/external_name_encoder.h>
+#include <cxx/function_body.h>
 #include <cxx/function_body_warnings.h>
 #include <cxx/lambda_captures.h>
 #include <cxx/literals.h>
@@ -271,41 +272,14 @@ void Binder::setRetainsEnclosingTemplateLevels(bool value) {
   retainsEnclosingTemplateLevels_ = value;
 }
 
-namespace {
-struct FindReturnedValue final : ASTVisitor {
-  bool found = false;
-
-  auto preVisit(AST*) -> bool override { return !found; }
-
-  void visit(ReturnStatementAST* ast) override {
-    if (ast->expression) found = true;
-  }
-
-  void visit(LambdaExpressionAST*) override {}
-};
-}  // namespace
-
-auto Binder::returnsAValue(AST* declaration) -> bool {
-  if (!declaration) return false;
-  FindReturnedValue scan;
-  scan.accept(declaration);
-  return scan.found;
-}
-
-void Binder::finishAutoReturnType(FunctionSymbol* functionSymbol) {
-  if (!functionSymbol) return;
-  auto funcType = type_cast<FunctionType>(functionSymbol->type());
-  if (!funcType) return;
-  if (!isPlaceholderType(funcType->returnType())) return;
-  if (returnsAValue(functionSymbol->declaration())) return;
-
-  auto newFuncType = control()->getFunctionType(
-      control()->getVoidType(),
-      std::vector<const Type*>(funcType->parameterTypes().begin(),
-                               funcType->parameterTypes().end()),
-      funcType->isVariadic(), funcType->cvQualifiers(),
-      funcType->refQualifier(), funcType->exceptionSpecification());
-  functionSymbol->setType(newFuncType);
+void Binder::finishAutoReturnType(FunctionSymbol* functionSymbol,
+                                  FunctionBodyAST* functionBody) {
+  auto statement = body_statement(functionBody);
+  if (!functionSymbol || !statement) return;
+  TypeChecker check{unit_};
+  check.setScope(functionSymbol);
+  check.setReportErrors(reportErrors_);
+  check.check_closing_brace(functionSymbol, statement->rbraceLoc);
 }
 
 auto Binder::currentTemplateParameters() const -> TemplateParametersSymbol* {
@@ -3556,6 +3530,8 @@ void Binder::declareInitCapturesInLambdaScope(LambdaExpressionAST* ast) {
     variable->setName(capture->name);
     auto deduced = deducedInitCaptureType(*capture);
     variable->setType(deduced ? deduced : capture->declaredType);
+    if (!deduced)
+      variable->setPlaceholderDeduction(PlaceholderDeduction::kFailed);
     ast->symbol->addSymbol(variable);
     *init_capture_variable_slot(captureNode) = variable;
   }
@@ -4234,7 +4210,7 @@ void Binder::completeLambdaBody(LambdaExpressionAST* ast) {
     templateDecl->declaration = funcDef;
 
   if (!ast->trailingReturnType && !ast->symbol->isTemplate())
-    finishAutoReturnType(operatorFunc);
+    finishAutoReturnType(operatorFunc, funcDef->functionBody);
 
   if (!inTemplate() && !ast->symbol->isTemplate())
     checkLambdaBodyWarnings(unit_, ast);

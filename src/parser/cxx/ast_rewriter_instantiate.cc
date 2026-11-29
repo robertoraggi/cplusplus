@@ -667,7 +667,7 @@ void ASTRewriter::instantiateSelectedSpecializationDefinition(
   auto declarationOnly =
       !unit->isInstantiatingTemplate() && !selected->isConstexpr();
   if (auto functionType = type_cast<FunctionType>(selected->type());
-      functionType && isPlaceholderType(functionType->returnType()))
+      functionType && containsPlaceholderType(functionType->returnType()))
     declarationOnly = false;
 
   auto instantiated = instantiate(

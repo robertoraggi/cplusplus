@@ -857,10 +857,6 @@ template <typename T>
                                          : nullptr;
 }
 
-[[nodiscard]] inline auto isPlaceholderType(const Type* type) -> bool {
-  return type_cast<AutoType>(type) || type_cast<DecltypeAutoType>(type);
-}
-
 [[nodiscard]] auto containsPlaceholderType(const Type* type) -> bool;
 
 [[nodiscard]] auto unqualified_type(const Type* type) -> const Type*;

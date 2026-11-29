@@ -205,9 +205,8 @@ class Binder {
 
   void setRetainsEnclosingTemplateLevels(bool value);
 
-  void finishAutoReturnType(FunctionSymbol* functionSymbol);
-
-  [[nodiscard]] static auto returnsAValue(AST* declaration) -> bool;
+  void finishAutoReturnType(FunctionSymbol* functionSymbol,
+                            FunctionBodyAST* functionBody);
 
   [[nodiscard]] auto enterBlock(SourceLocation loc) -> BlockSymbol*;
 

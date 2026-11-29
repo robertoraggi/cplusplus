@@ -420,6 +420,14 @@ auto TypeTraits::is_variable(Symbol* symbol) const -> bool {
   return field && field->isStatic();
 }
 
+auto TypeTraits::has_undeduced_placeholder_type(Symbol* entity) const -> bool {
+  if (auto function = symbol_cast<FunctionSymbol>(entity)) {
+    auto functionType = type_cast<FunctionType>(function->type());
+    return functionType && containsPlaceholderType(functionType->returnType());
+  }
+  return is_variable(entity) && containsPlaceholderType(entity->type());
+}
+
 auto TypeTraits::is_structured_binding(Symbol* symbol) const -> bool {
   auto variable = symbol_cast<VariableSymbol>(symbol);
   return variable && variable->isStructuredBinding();
