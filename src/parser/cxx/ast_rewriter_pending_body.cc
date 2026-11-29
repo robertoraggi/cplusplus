@@ -888,15 +888,7 @@ void ASTRewriter::inheritTemplateDefaultArguments(
   auto templateDecl = template_declaration_of(primary);
   if (!templateDecl) return;
 
-  DeclaratorAST* declarator = nullptr;
-  auto declaration = template_declaration_ast(primary);
-  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration))
-    declarator = definition->declarator;
-  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
-  if (simple && simple->initDeclaratorList)
-    declarator = simple->initDeclaratorList->value->declarator;
-
-  auto patterns = parameterDeclarations(getFunctionPrototype(declarator));
+  auto patterns = parameterDeclarations(declared_function_prototype(primary));
   auto instances = parameterDeclarations(specialization);
 
   for (; patterns && instances;
