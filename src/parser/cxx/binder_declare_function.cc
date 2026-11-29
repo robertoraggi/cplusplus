@@ -1115,6 +1115,7 @@ void Binder::DeclareFunction::checkCovariantReturnType(
   auto overriderReturnType = overriderType->returnType();
   auto overriddenReturnType = overriddenType->returnType();
   if (!overriderReturnType || !overriddenReturnType) return;
+  if (containsPlaceholderType(overriderReturnType)) return;
 
   if (isDependent(binder.unit_, overriderReturnType) ||
       isDependent(binder.unit_, overriddenReturnType)) {
@@ -1278,6 +1279,15 @@ void Binder::DeclareFunction::checkVirtualSpecifier() {
     functionSymbol->setVirtual(true);
 
     checkOverriddenFunctions(overriddenFunctions);
+  }
+
+  if (functionSymbol->isVirtual() && !binder.unit_->isInstantiatingTemplate()) {
+    auto functionType = type_cast<FunctionType>(functionSymbol->type());
+    if (functionType && containsPlaceholderType(functionType->returnType())) {
+      binder.error(functionSymbol->location(),
+                   "a function declared with a return type that uses a "
+                   "placeholder type shall not be virtual");
+    }
   }
 
   if (!overridden) {
