@@ -323,10 +323,6 @@ namespace {
   return linkage == ir::Linkage::LinkOnceODR || linkage == ir::Linkage::WeakODR;
 }
 
-[[nodiscard]] auto isWeakLinkage(ir::Linkage linkage) -> bool {
-  return linkage == ir::Linkage::Weak || linkage == ir::Linkage::WeakODR;
-}
-
 [[nodiscard]] auto initializingConstructor(TypeTraits& traits,
                                            ExpressionAST* initializer,
                                            FunctionSymbol* constructor)
@@ -3636,7 +3632,9 @@ auto Codegen::structorComdatName(FunctionSymbol* functionSymbol)
       CompleteObjectStructor::kAliasOfBase)
     return {};
   auto emittedSymbol = emittedFunctionSymbol(functionSymbol);
-  if (!isWeakLinkage(symbolLinkage(emittedSymbol))) return {};
+  auto linkage = symbolLinkage(emittedSymbol);
+  if (linkage != ir::Linkage::Weak && linkage != ir::Linkage::WeakODR)
+    return {};
   ExternalNameEncoder encoder{unit_};
   encoder.setStructorVariant(ExternalNameEncoder::StructorVariant::Comdat);
   return encoder.encode(emittedSymbol);

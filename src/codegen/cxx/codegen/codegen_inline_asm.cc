@@ -24,6 +24,7 @@
 #include <cxx/literals.h>
 #include <cxx/memory_layout.h>
 #include <cxx/names.h>
+#include <cxx/standard_conversion.h>
 #include <cxx/translation_unit.h>
 #include <cxx/types.h>
 
@@ -43,7 +44,7 @@ struct Codegen::InlineAsmBuilder {
     ir::TypeRef type;
     OutputStorage storage;
     bool isReadWrite;
-    std::optional<BitFieldAccess> bitField;
+    std::optional<NonAddressableAccess> nonAddressable;
   };
 
   Codegen& gen;
@@ -83,16 +84,17 @@ struct Codegen::InlineAsmBuilder {
         .value;
   }
 
-  [[nodiscard]] static auto isBitFieldOperand(ExpressionAST* expression)
-      -> bool {
-    while (auto nested = ast_cast<NestedExpressionAST>(expression))
-      expression = nested->expression;
-    Symbol* symbol = nullptr;
-    if (auto id = ast_cast<IdExpressionAST>(expression)) symbol = id->symbol;
-    if (auto member = ast_cast<MemberExpressionAST>(expression))
-      symbol = member->symbol;
-    auto field = symbol_cast<FieldSymbol>(symbol);
-    return field && field->isBitField();
+  [[nodiscard]] auto checkMemoryOperandStorage(ExpressionAST* expression,
+                                               SourceLocation loc) -> bool {
+    switch (StandardConversion::nonAddressableDesignation(expression)) {
+      case NonAddressableDesignation::kNone:
+        return true;
+      case NonAddressableDesignation::kBitField:
+        return error(loc, "asm memory operand cannot be a bit-field");
+      case NonAddressableDesignation::kVectorElement:
+        return error(loc, "asm memory operand cannot be a vector element");
+    }
+    return true;
   }
 
   void addConstraint(std::string_view constraint) {
@@ -233,20 +235,17 @@ struct Codegen::InlineAsmBuilder {
                      "unsupported asm output operand type");
       type = *integerType;
     }
-    auto bitField = gen.bitFieldAccess(expression);
+    if (isMemory &&
+        !checkMemoryOperandStorage(expression, operand->firstSourceLocation()))
+      return false;
+    std::optional<NonAddressableAccess> nonAddressable;
+    if (!isMemory) nonAddressable = gen.nonAddressableAccess(expression);
     ir::ValueRef address;
-    if (bitField) {
-      if (isMemory)
-        return error(operand->firstSourceLocation(),
-                     "asm memory operand cannot be a bit-field");
+    if (nonAddressable) {
       address = gen.newTemp(expression->type, operand->firstSourceLocation());
       if (isReadWrite) {
-        auto initial = gen.emitter_.loadBitfield(
-            operand->firstSourceLocation(), type, bitField->address,
-            Codegen::bitfieldInfo(
-                symbol_cast<ClassSymbol>(bitField->field->parent()),
-                bitField->info),
-            gen.traits.is_signed(expression->type), bitField->isVolatile);
+        auto initial = gen.loadNonAddressable(operand->firstSourceLocation(),
+                                              *nonAddressable, type);
         gen.emitter_.store(operand->firstSourceLocation(), initial, address,
                            gen.getAlignment(expression->type));
       }
@@ -254,7 +253,8 @@ struct Codegen::InlineAsmBuilder {
       address = gen.expression(expression).value;
     }
     if (!address) return false;
-    outputs.push_back({operand, address, type, storage, isReadWrite, bitField});
+    outputs.push_back(
+        {operand, address, type, storage, isReadWrite, nonAddressable});
     std::string converted = "=";
     if (earlyClobber) converted += '&';
     if (isMemory) converted += '*';
@@ -313,13 +313,13 @@ struct Codegen::InlineAsmBuilder {
     auto expression = operand->expression;
     if (!expression)
       return error(operand->firstSourceLocation(), "missing asm input operand");
-    if (isBitFieldOperand(expression) &&
-        constraint.find('m') != std::string::npos)
-      return error(operand->firstSourceLocation(),
-                   "asm memory operand cannot be a bit-field");
+    const auto isMemory = constraint.find('m') != std::string::npos;
+    if (isMemory &&
+        !checkMemoryOperandStorage(expression, operand->firstSourceLocation()))
+      return false;
     auto value = gen.expression(expression);
     if (!value.value) return false;
-    if (constraint.find('m') != std::string::npos) {
+    if (isMemory) {
       if (!is_lvalue(expression))
         return error(expression->firstSourceLocation(),
                      "asm memory operand must be an lvalue");
@@ -329,7 +329,8 @@ struct Codegen::InlineAsmBuilder {
     }
     if (!gen.traits.is_scalar(expression->type))
       return addAggregateInput(expression, value.value, constraint);
-    if (is_glvalue(expression) && !isBitFieldOperand(expression))
+    if (is_glvalue(expression) &&
+        StandardConversion::designatesAddressableStorage(expression))
       value.value = gen.emitter_.load(
           expression->firstSourceLocation(), gen.convertType(expression->type),
           value.value, gen.lvalueAccess(expression));
@@ -476,13 +477,8 @@ struct Codegen::InlineAsmBuilder {
         value = values[index];
       }
       ++index;
-      if (output.bitField) {
-        gen.emitter_.storeBitfield(
-            loc, value, output.bitField->address,
-            Codegen::bitfieldInfo(
-                symbol_cast<ClassSymbol>(output.bitField->field->parent()),
-                output.bitField->info),
-            output.bitField->isVolatile);
+      if (output.nonAddressable) {
+        gen.storeNonAddressable(loc, *output.nonAddressable, value);
         continue;
       }
       gen.emitter_.store(loc, value, output.address,

@@ -1652,7 +1652,7 @@ auto Codegen::ExpressionVisitor::emitBitFieldAccess(ExpressionAST* ast)
 
   if (idExpr) {
     if (auto alias = gen.uncapturedStructuredBindingAlias(idExpr->symbol))
-      return gen.bitFieldAccess(alias->initializer());
+      return emitBitFieldAccess(alias->initializer());
   }
 
   auto field =
@@ -1667,9 +1667,26 @@ auto Codegen::ExpressionVisitor::emitBitFieldAccess(ExpressionAST* ast)
                         gen.traits.is_volatile(ast->type)};
 }
 
-auto Codegen::bitFieldAccess(ExpressionAST* expression)
-    -> std::optional<BitFieldAccess> {
-  return ExpressionVisitor{*this}.emitBitFieldAccess(expression);
+auto Codegen::nonAddressableAccess(ExpressionAST* expression)
+    -> std::optional<NonAddressableAccess> {
+  auto designated =
+      ExpressionVisitor{*this}.emitNonAddressableAccess(expression);
+  if (!designated) return std::nullopt;
+  return std::move(designated->access);
+}
+
+auto Codegen::loadNonAddressable(SourceLocation loc,
+                                 const NonAddressableAccess& access,
+                                 ir::TypeRef resultType) -> ir::ValueRef {
+  return ExpressionVisitor{*this}.emitNonAddressableLoad(loc, access,
+                                                         resultType);
+}
+
+void Codegen::storeNonAddressable(SourceLocation loc,
+                                  const NonAddressableAccess& access,
+                                  ir::ValueRef value) {
+  (void)ExpressionVisitor{*this, ExpressionFormat::kSideEffect}
+      .emitNonAddressableStore(loc, access, value);
 }
 
 auto Codegen::ExpressionVisitor::hasUndefinedOverflow(const Type* type) const
