@@ -2388,14 +2388,10 @@ auto Binder::lookupCaptureName(ScopeSymbol* scope, const Name* name)
 
 auto Binder::isCapturableLocalEntity(Symbol* symbol) -> bool {
   if (!symbol) return false;
-  if (symbol_cast<ParameterSymbol>(symbol)) return true;
   if (symbol_cast<ParameterPackSymbol>(symbol)) return true;
   if (auto field = symbol_cast<FieldSymbol>(symbol))
     return traits.is_closure_type(field->parent());
-  auto var = symbol_cast<VariableSymbol>(symbol);
-  if (!var) return false;
-  if (var->isStatic() || var->isExtern() || var->isThreadLocal()) return false;
-  return is_block_variable(var);
+  return traits.is_local_entity(symbol);
 }
 
 auto Binder::checkCapturedEntity(Symbol* symbol, const Identifier* identifier,
@@ -2587,6 +2583,7 @@ struct OdrUsedLocalFinder : ASTVisitor {
   void visit(NoexceptExpressionAST*) override {}
   void visit(DecltypeSpecifierAST*) override {}
   void visit(RequiresExpressionAST*) override {}
+  void visit(ReflectExpressionAST*) override {}
 
  private:
   void visitTemplateUse(UnqualifiedIdAST* id, Symbol* symbol) {
