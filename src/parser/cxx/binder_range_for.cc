@@ -31,32 +31,7 @@
 #include <cxx/views/symbols.h>
 
 namespace cxx {
-namespace {
-[[nodiscard]] auto rangeDeclarationVariable(DeclarationAST* rangeDeclaration)
-    -> VariableSymbol* {
-  auto simpleDecl = ast_cast<SimpleDeclarationAST>(rangeDeclaration);
-  if (!simpleDecl || !simpleDecl->initDeclaratorList) return nullptr;
-
-  auto initDeclarator = simpleDecl->initDeclaratorList->value;
-  if (!initDeclarator) return nullptr;
-
-  return symbol_cast<VariableSymbol>(initDeclarator->symbol);
-}
-
-[[nodiscard]] auto rangeElementCopyPolicy(
-    StructuredBindingDeclarationAST* structuredBinding) -> ArrayCopyPolicy {
-  if (structuredBinding) return ArrayCopyPolicy::kElementwiseCopyAllowed;
-  return ArrayCopyPolicy::kBracedInitializerOnly;
-}
-
-[[nodiscard]] auto usesMemberBeginEnd(Control* control,
-                                      ClassSymbol* classSymbol) -> bool {
-  if (!qualifiedLookup(classSymbol, control->getIdentifier("begin")))
-    return false;
-  return qualifiedLookup(classSymbol, control->getIdentifier("end")) != nullptr;
-}
-
-}  // namespace
+namespace {}  // namespace
 
 auto Binder::declareRangeStructuredBindingEntity(
     StructuredBindingDeclarationAST* ast, const DeclSpecs& specs)
@@ -97,7 +72,9 @@ struct Binder::RangeForRewrite {
     if (auto classType = type_cast<ClassType>(rangeType)) {
       auto symbol = classType->symbol()->resolvedDefinition();
       (void)binder.traits.require_complete_class(symbol);
-      memberBeginEnd = usesMemberBeginEnd(b.control(), symbol);
+      memberBeginEnd =
+          qualifiedLookup(symbol, b.control()->getIdentifier("begin")) &&
+          qualifiedLookup(symbol, b.control()->getIdentifier("end"));
     }
   }
 
@@ -270,7 +247,12 @@ struct Binder::RangeForRewrite {
 void Binder::finishForRangeDeclaration(ForRangeStatementAST* ast,
                                        const DeclSpecs& specs) {
   auto rangeInitializer = ast->rangeInitializer;
-  auto var = rangeDeclarationVariable(ast->rangeDeclaration);
+  VariableSymbol* var = nullptr;
+  if (auto simpleDecl = ast_cast<SimpleDeclarationAST>(ast->rangeDeclaration);
+      simpleDecl && simpleDecl->initDeclaratorList &&
+      simpleDecl->initDeclaratorList->value)
+    var = symbol_cast<VariableSymbol>(
+        simpleDecl->initDeclaratorList->value->symbol);
   auto structuredBinding =
       ast_cast<StructuredBindingDeclarationAST>(ast->rangeDeclaration);
 
@@ -351,8 +333,10 @@ void Binder::finishForRangeDeclaration(ForRangeStatementAST* ast,
   ExpressionAST* initializer = EqualInitializerAST::create(
       unit_->arena(), ast->colonLoc, elementExpression,
       elementExpression->valueCategory, elementExpression->type);
-  check.check_variable_initializer(var, initializer, ast->colonLoc,
-                                   rangeElementCopyPolicy(structuredBinding));
+  check.check_variable_initializer(
+      var, initializer, ast->colonLoc,
+      structuredBinding ? ArrayCopyPolicy::kElementwiseCopyAllowed
+                        : ArrayCopyPolicy::kBracedInitializerOnly);
   rewrite.finish();
 }
 

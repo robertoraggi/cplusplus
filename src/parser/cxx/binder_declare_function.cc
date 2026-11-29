@@ -70,17 +70,6 @@ struct NamesDeducedTemplateSpecialization {
   }
 };
 
-[[nodiscard]] auto namesDeducedTemplateSpecialization(UnqualifiedIdAST* id)
-    -> bool {
-  if (!id) return false;
-  return visit(NamesDeducedTemplateSpecialization{}, id);
-}
-
-[[nodiscard]] auto isOperatorTemplateId(UnqualifiedIdAST* id) -> bool {
-  return ast_cast<OperatorFunctionTemplateIdAST>(id) ||
-         ast_cast<LiteralOperatorTemplateIdAST>(id);
-}
-
 [[nodiscard]] auto defaultArgumentOrigin(ParameterSymbol* parameter)
     -> ParameterSymbol* {
   while (parameter->defaultArgumentSource())
@@ -88,14 +77,6 @@ struct NamesDeducedTemplateSpecialization {
   return parameter;
 }
 
-[[nodiscard]] auto sharesDefaultArgument(ParameterSymbol* lhs,
-                                         ParameterSymbol* rhs) -> bool {
-  if (!lhs->hasDefaultArgument() && !rhs->hasDefaultArgument()) return true;
-  if (lhs->defaultArgument() &&
-      lhs->defaultArgument() == rhs->defaultArgument())
-    return true;
-  return defaultArgumentOrigin(lhs) == defaultArgumentOrigin(rhs);
-}
 }  // namespace
 
 struct [[nodiscard]] Binder::DeclareFunction {
@@ -519,14 +500,17 @@ auto Binder::DeclareFunction::namedTemplateSpecialization() const
     return std::nullopt;
 
   if (ast_cast<SimpleTemplateIdAST>(declaratorName) ||
-      isOperatorTemplateId(declaratorName)) {
+      ast_cast<OperatorFunctionTemplateIdAST>(declaratorName) ||
+      ast_cast<LiteralOperatorTemplateIdAST>(declaratorName)) {
     if (hasDependentTemplateArguments(binder.unit_, declaratorName))
       return std::nullopt;
     return findSpecialization(functionType,
                               get_template_arguments(declaratorName));
   }
 
-  if (!namesDeducedTemplateSpecialization(declaratorName)) return std::nullopt;
+  if (!declaratorName ||
+      !visit(NamesDeducedTemplateSpecialization{}, declaratorName))
+    return std::nullopt;
   if (!isExplicitSpecializationHead() && !binder.inExplicitInstantiation())
     return std::nullopt;
 
@@ -1444,7 +1428,13 @@ void Binder::DeclareFunction::mergeDefaultArguments() {
     auto previous = *previousIt;
     auto current = *currentIt;
 
-    if (sharesDefaultArgument(previous, current)) continue;
+    if (!previous->hasDefaultArgument() && !current->hasDefaultArgument())
+      continue;
+    if (previous->defaultArgument() &&
+        previous->defaultArgument() == current->defaultArgument())
+      continue;
+    if (defaultArgumentOrigin(previous) == defaultArgumentOrigin(current))
+      continue;
 
     if (!current->hasDefaultArgument()) {
       binder.inheritDefaultArgument(current, previous);

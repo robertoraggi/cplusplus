@@ -268,32 +268,6 @@ class SubobjectGraph {
   std::vector<std::size_t> left_;
 };
 
-[[nodiscard]] auto virtualFunctionDeclarationOrder(FunctionSymbol* function) {
-  auto declaration = function->canonical()->declaration();
-  const bool synthesized = declaration && !declaration->firstSourceLocation();
-  return std::tuple{synthesized, function->canonical()->location()};
-}
-
-[[nodiscard]] auto findDeclaredVirtualFunctions(ClassSymbol* classSymbol)
-    -> std::vector<FunctionSymbol*> {
-  std::vector<FunctionSymbol*> functions;
-  for (auto member : classSymbol->members()) {
-    for (auto function : views::declared_functions(member)) {
-      if (function->parent() != classSymbol) continue;
-      if (!function->isVirtual() || function->isConsteval()) continue;
-      functions.push_back(function);
-    }
-  }
-  std::ranges::stable_sort(functions, {}, virtualFunctionDeclarationOrder);
-  return functions;
-}
-
-[[nodiscard]] auto declaringClassOf(FunctionSymbol* function) -> ClassSymbol* {
-  auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
-  if (!classSymbol) return nullptr;
-  return classSymbol->resolvedDefinition();
-}
-
 [[nodiscard]] auto returnedClassOf(TypeTraits& traits, FunctionSymbol* function)
     -> ClassSymbol* {
   auto functionType = type_cast<FunctionType>(function->type());
@@ -407,8 +381,22 @@ struct Binder::BuildVTableLayout {
       -> const std::vector<FunctionSymbol*>& {
     auto [declared, isNew] =
         declaredVirtualFunctions_.try_emplace(declaringClass);
-    if (isNew) declared->second = findDeclaredVirtualFunctions(declaringClass);
-    return declared->second;
+    if (!isNew) return declared->second;
+    auto& functions = declared->second;
+    for (auto member : declaringClass->members()) {
+      for (auto function : views::declared_functions(member)) {
+        if (function->parent() != declaringClass) continue;
+        if (!function->isVirtual() || function->isConsteval()) continue;
+        functions.push_back(function);
+      }
+    }
+    std::ranges::stable_sort(functions, {}, [](FunctionSymbol* function) {
+      auto declaration = function->canonical()->declaration();
+      const bool synthesized =
+          declaration && !declaration->firstSourceLocation();
+      return std::tuple{synthesized, function->canonical()->location()};
+    });
+    return functions;
   }
 
   [[nodiscard]] auto requiresReturnAdjustment(FunctionSymbol* overrider,

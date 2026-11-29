@@ -43,16 +43,6 @@
 
 namespace cxx {
 namespace {
-auto asExpression(NameIdAST* nameId) -> const Identifier* {
-  return nameId ? nameId->identifier : nullptr;
-}
-
-[[nodiscard]] auto declaresNonStaticDataMembers(ClassSymbol* classSymbol)
-    -> bool {
-  return !std::ranges::empty(views::members(classSymbol) |
-                             views::non_static_fields);
-}
-
 [[nodiscard]] auto classesDeclaringNonStaticDataMembers(
     ClassSymbol* classSymbol) -> std::vector<ClassSymbol*> {
   std::vector<ClassSymbol*> owners;
@@ -65,7 +55,8 @@ auto asExpression(NameIdAST* nameId) -> const Identifier* {
     if (std::ranges::contains(visited, current)) continue;
     visited.push_back(current);
 
-    if (declaresNonStaticDataMembers(current)) owners.push_back(current);
+    if (!std::ranges::empty(views::members(current) | views::non_static_fields))
+      owners.push_back(current);
 
     for (auto base : current->baseClasses()) {
       if (auto baseClass = symbol_cast<ClassSymbol>(base->symbol()))
@@ -166,19 +157,13 @@ void Binder::bindStructuredBindings(StructuredBindingDeclarationAST* ast,
 }
 
 namespace {
-[[nodiscard]] auto namesConstantIndexedTemplate(FunctionSymbol* function)
-    -> bool {
-  if (!function->templateDeclaration()) return false;
-  auto parameters = template_parameters_of(function);
-  if (!parameters) return false;
-  const auto& members = parameters->members();
-  if (members.empty()) return false;
-  return symbol_cast<NonTypeParameterSymbol>(members.front()) != nullptr;
-}
-
 [[nodiscard]] auto declaresConstantIndexedGet(Symbol* candidate) -> bool {
   for (auto function : views::each_function(candidate)) {
-    if (namesConstantIndexedTemplate(function)) return true;
+    if (!function->templateDeclaration()) continue;
+    auto parameters = template_parameters_of(function);
+    if (!parameters || parameters->members().empty()) continue;
+    if (symbol_cast<NonTypeParameterSymbol>(parameters->members().front()))
+      return true;
   }
   return false;
 }
@@ -243,8 +228,8 @@ struct Binder::DecomposeStructuredBinding {
   void declareDependentBindings() {
     auto dependentType = control()->getDependentType();
     for (auto it = ast->bindingList; it; it = it->next) {
-      auto name = asExpression(it->value);
-      if (!name) continue;
+      if (!it->value || !it->value->identifier) continue;
+      auto name = it->value->identifier;
 
       auto placeholder = control()->newVariableSymbol(binder.scope(),
                                                       it->value->identifierLoc);
@@ -304,8 +289,8 @@ struct Binder::DecomposeStructuredBinding {
 
   void declareBinding(NameIdAST* nameId, ExpressionAST* access,
                       const Type* declaredType = nullptr) {
-    auto name = asExpression(nameId);
-    if (!name) return;
+    if (!nameId || !nameId->identifier) return;
+    auto name = nameId->identifier;
 
     if (!access || !access->type) {
       binder.error(
@@ -345,8 +330,8 @@ struct Binder::DecomposeStructuredBinding {
 
   void declareAliasBinding(NameIdAST* nameId, ExpressionAST* access,
                            const Type* referencedType) {
-    auto name = asExpression(nameId);
-    if (!name) return;
+    if (!nameId || !nameId->identifier) return;
+    auto name = nameId->identifier;
 
     if (!access || !access->type) {
       binder.error(
