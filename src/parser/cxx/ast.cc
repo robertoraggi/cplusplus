@@ -122,6 +122,7 @@ auto NamespaceAliasDefinitionAST::lastSourceLocation() -> SourceLocation {
 }
 
 auto UsingDeclarationAST::firstSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::firstSourceLocation(attributeList)) return loc;
   if (auto loc = cxx::firstSourceLocation(usingLoc)) return loc;
   if (auto loc = cxx::firstSourceLocation(usingDeclaratorList)) return loc;
   if (auto loc = cxx::firstSourceLocation(semicolonLoc)) return loc;
@@ -132,6 +133,7 @@ auto UsingDeclarationAST::lastSourceLocation() -> SourceLocation {
   if (auto loc = cxx::lastSourceLocation(semicolonLoc)) return loc;
   if (auto loc = cxx::lastSourceLocation(usingDeclaratorList)) return loc;
   if (auto loc = cxx::lastSourceLocation(usingLoc)) return loc;
+  if (auto loc = cxx::lastSourceLocation(attributeList)) return loc;
   return {};
 }
 
@@ -732,10 +734,12 @@ auto UsingDeclaratorAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(nestedNameSpecifier)) return loc;
   if (auto loc = cxx::firstSourceLocation(unqualifiedId)) return loc;
   if (auto loc = cxx::firstSourceLocation(ellipsisLoc)) return loc;
+  if (auto loc = cxx::firstSourceLocation(attributeList)) return loc;
   return {};
 }
 
 auto UsingDeclaratorAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(attributeList)) return loc;
   if (auto loc = cxx::lastSourceLocation(ellipsisLoc)) return loc;
   if (auto loc = cxx::lastSourceLocation(unqualifiedId)) return loc;
   if (auto loc = cxx::lastSourceLocation(nestedNameSpecifier)) return loc;
@@ -4432,6 +4436,14 @@ auto NamespaceAliasDefinitionAST::create(
 auto UsingDeclarationAST::clone(Arena* arena) -> UsingDeclarationAST* {
   auto node = create(arena);
 
+  if (attributeList) {
+    auto it = &node->attributeList;
+    for (auto node : ListView{attributeList}) {
+      *it = make_list_node<AttributeSpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
   node->usingLoc = usingLoc;
 
   if (usingDeclaratorList) {
@@ -4452,11 +4464,14 @@ auto UsingDeclarationAST::create(Arena* arena) -> UsingDeclarationAST* {
   return node;
 }
 
-auto UsingDeclarationAST::create(Arena* arena, SourceLocation usingLoc,
+auto UsingDeclarationAST::create(Arena* arena,
+                                 List<AttributeSpecifierAST*>* attributeList,
+                                 SourceLocation usingLoc,
                                  List<UsingDeclaratorAST*>* usingDeclaratorList,
                                  SourceLocation semicolonLoc)
     -> UsingDeclarationAST* {
   auto node = new (arena) UsingDeclarationAST();
+  node->attributeList = attributeList;
   node->usingLoc = usingLoc;
   node->usingDeclaratorList = usingDeclaratorList;
   node->semicolonLoc = semicolonLoc;
@@ -4464,9 +4479,11 @@ auto UsingDeclarationAST::create(Arena* arena, SourceLocation usingLoc,
 }
 
 auto UsingDeclarationAST::create(Arena* arena,
+                                 List<AttributeSpecifierAST*>* attributeList,
                                  List<UsingDeclaratorAST*>* usingDeclaratorList)
     -> UsingDeclarationAST* {
   auto node = new (arena) UsingDeclarationAST();
+  node->attributeList = attributeList;
   node->usingDeclaratorList = usingDeclaratorList;
   return node;
 }
@@ -6174,6 +6191,15 @@ auto UsingDeclaratorAST::clone(Arena* arena) -> UsingDeclaratorAST* {
   if (unqualifiedId) node->unqualifiedId = unqualifiedId->clone(arena);
 
   node->ellipsisLoc = ellipsisLoc;
+
+  if (attributeList) {
+    auto it = &node->attributeList;
+    for (auto node : ListView{attributeList}) {
+      *it = make_list_node<AttributeSpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
   node->symbol = cloneAttribute(arena, symbol);
   node->isPack = cloneAttribute(arena, isPack);
 
@@ -6189,6 +6215,7 @@ auto UsingDeclaratorAST::create(Arena* arena, SourceLocation typenameLoc,
                                 NestedNameSpecifierAST* nestedNameSpecifier,
                                 UnqualifiedIdAST* unqualifiedId,
                                 SourceLocation ellipsisLoc,
+                                List<AttributeSpecifierAST*>* attributeList,
                                 UsingDeclarationSymbol* symbol, bool isPack)
     -> UsingDeclaratorAST* {
   auto node = new (arena) UsingDeclaratorAST();
@@ -6196,6 +6223,7 @@ auto UsingDeclaratorAST::create(Arena* arena, SourceLocation typenameLoc,
   node->nestedNameSpecifier = nestedNameSpecifier;
   node->unqualifiedId = unqualifiedId;
   node->ellipsisLoc = ellipsisLoc;
+  node->attributeList = attributeList;
   node->symbol = symbol;
   node->isPack = isPack;
   return node;
@@ -6204,11 +6232,13 @@ auto UsingDeclaratorAST::create(Arena* arena, SourceLocation typenameLoc,
 auto UsingDeclaratorAST::create(Arena* arena,
                                 NestedNameSpecifierAST* nestedNameSpecifier,
                                 UnqualifiedIdAST* unqualifiedId,
+                                List<AttributeSpecifierAST*>* attributeList,
                                 UsingDeclarationSymbol* symbol, bool isPack)
     -> UsingDeclaratorAST* {
   auto node = new (arena) UsingDeclaratorAST();
   node->nestedNameSpecifier = nestedNameSpecifier;
   node->unqualifiedId = unqualifiedId;
+  node->attributeList = attributeList;
   node->symbol = symbol;
   node->isPack = isPack;
   return node;

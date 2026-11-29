@@ -872,7 +872,7 @@ const SimpleDeclarationASTSlotBase = ModuleUnitASTSlotBase + 4;
 const AsmDeclarationASTSlotBase = SimpleDeclarationASTSlotBase + 5;
 const NamespaceAliasDefinitionASTSlotBase = AsmDeclarationASTSlotBase + 13;
 const UsingDeclarationASTSlotBase = NamespaceAliasDefinitionASTSlotBase + 8;
-const UsingEnumDeclarationASTSlotBase = UsingDeclarationASTSlotBase + 3;
+const UsingEnumDeclarationASTSlotBase = UsingDeclarationASTSlotBase + 4;
 const UsingDirectiveASTSlotBase = UsingEnumDeclarationASTSlotBase + 3;
 const StaticAssertDeclarationASTSlotBase = UsingDirectiveASTSlotBase + 6;
 const ConstevalBlockDeclarationASTSlotBase =
@@ -911,7 +911,7 @@ const ImportNameASTSlotBase = ModulePartitionASTSlotBase + 2;
 const InitDeclaratorASTSlotBase = ImportNameASTSlotBase + 3;
 const DeclaratorASTSlotBase = InitDeclaratorASTSlotBase + 4;
 const UsingDeclaratorASTSlotBase = DeclaratorASTSlotBase + 3;
-const EnumeratorASTSlotBase = UsingDeclaratorASTSlotBase + 6;
+const EnumeratorASTSlotBase = UsingDeclaratorASTSlotBase + 7;
 const TypeIdASTSlotBase = EnumeratorASTSlotBase + 6;
 const HandlerASTSlotBase = TypeIdASTSlotBase + 4;
 const BaseSpecifierASTSlotBase = HandlerASTSlotBase + 6;
@@ -1858,22 +1858,29 @@ export class NamespaceAliasDefinitionAST extends DeclarationAST {
 }
 /** @category AST Nodes */
 export class UsingDeclarationAST extends DeclarationAST {
+  get attributeList(): Iterable<AttributeSpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 0),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
   get usingToken(): Token | undefined {
     return Token.from(
-      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 0),
+      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 1),
       this.modelOwner,
     );
   }
   get usingDeclaratorList(): Iterable<UsingDeclaratorAST | undefined> {
     return listOf(
       this.modelOwner,
-      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 1),
+      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 2),
       (item: any) => astOf(item, this.modelOwner),
     );
   }
   get semicolonToken(): Token | undefined {
     return Token.from(
-      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 2),
+      cxx.readAST(this.handle, UsingDeclarationASTSlotBase + 3),
       this.modelOwner,
     );
   }
@@ -3122,14 +3129,21 @@ export class UsingDeclaratorAST extends AST {
       this.modelOwner,
     );
   }
+  get attributeList(): Iterable<AttributeSpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, UsingDeclaratorASTSlotBase + 4),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
   get symbol(): UsingDeclarationSymbol | undefined {
     return symbolOf(
-      cxx.readAST(this.handle, UsingDeclaratorASTSlotBase + 4),
+      cxx.readAST(this.handle, UsingDeclaratorASTSlotBase + 5),
       this.modelOwner,
     );
   }
   get isPack(): boolean {
-    return cxx.readAST(this.handle, UsingDeclaratorASTSlotBase + 5) !== 0;
+    return cxx.readAST(this.handle, UsingDeclaratorASTSlotBase + 6) !== 0;
   }
 }
 /** @category AST Nodes */
@@ -11370,6 +11384,11 @@ export class UsingDeclarationSymbol extends Symbol {
       (item: any) => symbolOf(item, this.modelOwner),
     );
   }
+  get isUsingIfExists(): boolean {
+    return (
+      cxx.readSymbol(this.handle, UsingDeclarationSymbolSlotBase + 6) !== 0
+    );
+  }
 }
 /** @category Types */
 export abstract class Type extends ModelObject {
@@ -12642,6 +12661,7 @@ export type AttributeKind =
   | "TrivialAbi"
   | "Unlikely"
   | "Used"
+  | "UsingIfExists"
   | "VectorSize"
   | "WarnUnusedResult"
   | "Weak"
@@ -12683,11 +12703,12 @@ const attributeKindNames: Record<number, AttributeKind> = {
   32: "TrivialAbi",
   33: "Unlikely",
   34: "Used",
-  35: "VectorSize",
-  36: "WarnUnusedResult",
-  37: "Weak",
-  38: "WorkgroupId",
-  39: "WorkgroupSize",
+  35: "UsingIfExists",
+  36: "VectorSize",
+  37: "WarnUnusedResult",
+  38: "Weak",
+  39: "WorkgroupId",
+  40: "WorkgroupSize",
 };
 /** @category Enumerations */
 export type ValueCategory = "None" | "LValue" | "XValue" | "PrValue";
@@ -15109,7 +15130,8 @@ const childSlots: Partial<
     [NamespaceAliasDefinitionASTSlotBase + 4, false, "unqualifiedId"],
   ],
   UsingDeclaration: [
-    [UsingDeclarationASTSlotBase + 1, true, "usingDeclaratorList"],
+    [UsingDeclarationASTSlotBase + 0, true, "attributeList"],
+    [UsingDeclarationASTSlotBase + 2, true, "usingDeclaratorList"],
   ],
   UsingEnumDeclaration: [
     [UsingEnumDeclarationASTSlotBase + 1, false, "enumTypeSpecifier"],
@@ -15229,6 +15251,7 @@ const childSlots: Partial<
   UsingDeclarator: [
     [UsingDeclaratorASTSlotBase + 1, false, "nestedNameSpecifier"],
     [UsingDeclaratorASTSlotBase + 2, false, "unqualifiedId"],
+    [UsingDeclaratorASTSlotBase + 4, true, "attributeList"],
   ],
   Enumerator: [
     [EnumeratorASTSlotBase + 1, true, "attributeList"],

@@ -254,6 +254,13 @@
     "documentation": "Emits the entity even when nothing references it."
   },
   {
+    "name": "using_if_exists",
+    "spellings": ["GNU", "CXX:clang"],
+    "cplusplus": true,
+    "subjects": "using declarations",
+    "documentation": "Allows the using declaration to refer to a name that does not exist."
+  },
+  {
     "name": "vector_size",
     "spellings": ["GNU", "CXX:gnu"],
     "arguments": ["bytes"],

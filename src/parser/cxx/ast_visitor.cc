@@ -91,6 +91,9 @@ void ASTVisitor::visit(NamespaceAliasDefinitionAST* ast) {
 }
 
 void ASTVisitor::visit(UsingDeclarationAST* ast) {
+  for (auto node : ListView{ast->attributeList}) {
+    accept(node);
+  }
   for (auto node : ListView{ast->usingDeclaratorList}) {
     accept(node);
   }
@@ -306,6 +309,9 @@ void ASTVisitor::visit(DeclaratorAST* ast) {
 void ASTVisitor::visit(UsingDeclaratorAST* ast) {
   accept(ast->nestedNameSpecifier);
   accept(ast->unqualifiedId);
+  for (auto node : ListView{ast->attributeList}) {
+    accept(node);
+  }
 }
 
 void ASTVisitor::visit(EnumeratorAST* ast) {

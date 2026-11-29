@@ -806,8 +806,9 @@ class Parser final {
   [[nodiscard]] auto parse_using_directive(DeclarationAST*& yyast) -> bool;
   [[nodiscard]] auto parse_using_declaration(DeclarationAST*& yyast) -> bool;
   [[nodiscard]] auto parse_using_declarator_list(
-      List<UsingDeclaratorAST*>*& yyast) -> bool;
-  [[nodiscard]] auto parse_using_declarator(UsingDeclaratorAST*& yyast) -> bool;
+      List<UsingDeclaratorAST*>*& yyast, bool usingIfExists = false) -> bool;
+  [[nodiscard]] auto parse_using_declarator(UsingDeclaratorAST*& yyast,
+                                            bool usingIfExists = false) -> bool;
   [[nodiscard]] auto parse_asm_operand(AsmOperandAST*& yyast) -> bool;
   [[nodiscard]] auto parse_asm_declaration(DeclarationAST*& yyast) -> bool;
   [[nodiscard]] auto match_asm_colon(SourceLocation& location,

@@ -20,6 +20,7 @@
 
 #include <cxx/ast.h>
 #include <cxx/ast_rewriter.h>
+#include <cxx/attributes.h>
 #include <cxx/binder.h>
 #include <cxx/control.h>
 #include <cxx/decl.h>
@@ -267,7 +268,7 @@ auto ASTRewriter::nestedNamespaceSpecifier(NestedNamespaceSpecifierAST* ast)
   return copy;
 }
 
-auto ASTRewriter::usingDeclarator(UsingDeclaratorAST* ast)
+auto ASTRewriter::usingDeclarator(UsingDeclaratorAST* ast, bool usingIfExists)
     -> UsingDeclaratorAST* {
   if (!ast) return {};
 
@@ -277,6 +278,7 @@ auto ASTRewriter::usingDeclarator(UsingDeclaratorAST* ast)
   copy->nestedNameSpecifier = nestedNameSpecifier(ast->nestedNameSpecifier);
   copy->unqualifiedId = unqualifiedId(ast->unqualifiedId);
   copy->ellipsisLoc = ast->ellipsisLoc;
+  copy->attributeList = attributeSpecifierList(ast->attributeList);
   copy->symbol = ast->symbol;
   copy->isPack = ast->isPack;
 
@@ -298,7 +300,11 @@ auto ASTRewriter::usingDeclarator(UsingDeclaratorAST* ast)
   if (copy->nestedNameSpecifier && copy->nestedNameSpecifier->symbol) {
     auto name = get_name(control(), copy->unqualifiedId);
     auto target = qualifiedLookup(copy->nestedNameSpecifier->symbol, name);
-    binder_.bind(copy, target);
+    const bool hasUsingIfExists =
+        usingIfExists ||
+        static_cast<bool>(findAttribute(unit_, copy->attributeList,
+                                        AttributeKind::kUsingIfExists));
+    binder_.bind(copy, target, hasUsingIfExists);
   }
 
   if (ast->symbol && copy->symbol) addSymbolRemap(ast->symbol, copy->symbol);
@@ -427,7 +433,11 @@ auto ASTRewriter::DeclarationVisitor::operator()(UsingDeclarationAST* ast)
     -> DeclarationAST* {
   auto copy = UsingDeclarationAST::create(arena());
 
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
   copy->usingLoc = ast->usingLoc;
+
+  const bool usingIfExists = static_cast<bool>(findAttribute(
+      translationUnit(), copy->attributeList, AttributeKind::kUsingIfExists));
 
   ListAppender<UsingDeclaratorAST> append{arena(), copy->usingDeclaratorList};
 
@@ -442,7 +452,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(UsingDeclarationAST* ast)
         rewrite.forEachPackElement(
             node, node->ellipsisLoc,
             [&] {
-              auto value = rewrite.usingDeclarator(node);
+              auto value = rewrite.usingDeclarator(node, usingIfExists);
               value->ellipsisLoc = {};
               value->isPack = false;
               append(value);
@@ -453,7 +463,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(UsingDeclarationAST* ast)
       }
     }
 
-    append(rewrite.usingDeclarator(node));
+    append(rewrite.usingDeclarator(node, usingIfExists));
   }
 
   copy->semicolonLoc = ast->semicolonLoc;

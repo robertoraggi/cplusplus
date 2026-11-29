@@ -2991,6 +2991,8 @@ void SemanticEncoder::writeSymbolUsingDeclarationSymbol(
   out.varI32(static_cast<std::int32_t>(self->targetUsingDeclarationCount()));
   // ::cxx::UsingDeclarationSymbol::declarator_
   out.varU32(static_cast<std::uint32_t>(astRef(self->declarator())));
+  // ::cxx::UsingDeclarationSymbol::isUsingIfExists_
+  out.boolean(self->isUsingIfExists());
 }
 
 void SemanticEncoder::writeAstManaged(ByteWriter& out,
@@ -3228,6 +3230,8 @@ void SemanticEncoder::writeAstNamespaceAliasDefinitionAST(
 void SemanticEncoder::writeAstUsingDeclarationAST(
     ByteWriter& out, [[maybe_unused]] cxx::UsingDeclarationAST* self) {
   writeAstDeclarationAST(out, self);
+  // ::cxx::UsingDeclarationAST::attributeList
+  writeAstList(out, self->attributeList);
   // ::cxx::UsingDeclarationAST::usingLoc
   out.varU32(static_cast<std::uint32_t>(locationRef(self->usingLoc)));
   // ::cxx::UsingDeclarationAST::usingDeclaratorList
@@ -3797,6 +3801,8 @@ void SemanticEncoder::writeAstUsingDeclaratorAST(
   out.varU32(static_cast<std::uint32_t>(astRef(self->unqualifiedId)));
   // ::cxx::UsingDeclaratorAST::ellipsisLoc
   out.varU32(static_cast<std::uint32_t>(locationRef(self->ellipsisLoc)));
+  // ::cxx::UsingDeclaratorAST::attributeList
+  writeAstList(out, self->attributeList);
   // ::cxx::UsingDeclaratorAST::symbol
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->symbol)));
   // ::cxx::UsingDeclaratorAST::isPack
@@ -11574,6 +11580,9 @@ void SemanticDecoder::readSymbolUsingDeclarationSymbol(
   cxx::UsingDeclaratorAST* value4 =
       ast_cast<UsingDeclaratorAST>(astAt(AstRef{in.varU32()}));
   self->setDeclarator(std::move(value4));
+  // ::cxx::UsingDeclarationSymbol::isUsingIfExists_
+  bool value5 = in.boolean();
+  self->setUsingIfExists(std::move(value5));
 }
 
 void SemanticDecoder::readAstManaged([[maybe_unused]] ByteReader& in,
@@ -11898,16 +11907,20 @@ void SemanticDecoder::readAstUsingDeclarationAST(
     [[maybe_unused]] ByteReader& in,
     [[maybe_unused]] cxx::UsingDeclarationAST* self) {
   readAstDeclarationAST(in, self);
+  // ::cxx::UsingDeclarationAST::attributeList
+  cxx::List<cxx::AttributeSpecifierAST*>* value1 =
+      readAstList<cxx::AttributeSpecifierAST>(in);
+  self->attributeList = std::move(value1);
   // ::cxx::UsingDeclarationAST::usingLoc
-  cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
-  self->usingLoc = std::move(value1);
+  cxx::SourceLocation value2 = locationAt(LocationRef{in.varU32()});
+  self->usingLoc = std::move(value2);
   // ::cxx::UsingDeclarationAST::usingDeclaratorList
-  cxx::List<cxx::UsingDeclaratorAST*>* value2 =
+  cxx::List<cxx::UsingDeclaratorAST*>* value3 =
       readAstList<cxx::UsingDeclaratorAST>(in);
-  self->usingDeclaratorList = std::move(value2);
+  self->usingDeclaratorList = std::move(value3);
   // ::cxx::UsingDeclarationAST::semicolonLoc
-  cxx::SourceLocation value3 = locationAt(LocationRef{in.varU32()});
-  self->semicolonLoc = std::move(value3);
+  cxx::SourceLocation value4 = locationAt(LocationRef{in.varU32()});
+  self->semicolonLoc = std::move(value4);
 }
 
 void SemanticDecoder::readAstUsingEnumDeclarationAST(
@@ -12757,13 +12770,17 @@ void SemanticDecoder::readAstUsingDeclaratorAST(
   // ::cxx::UsingDeclaratorAST::ellipsisLoc
   cxx::SourceLocation value4 = locationAt(LocationRef{in.varU32()});
   self->ellipsisLoc = std::move(value4);
+  // ::cxx::UsingDeclaratorAST::attributeList
+  cxx::List<cxx::AttributeSpecifierAST*>* value5 =
+      readAstList<cxx::AttributeSpecifierAST>(in);
+  self->attributeList = std::move(value5);
   // ::cxx::UsingDeclaratorAST::symbol
-  cxx::UsingDeclarationSymbol* value5 =
+  cxx::UsingDeclarationSymbol* value6 =
       symbol_cast<UsingDeclarationSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->symbol = std::move(value5);
+  self->symbol = std::move(value6);
   // ::cxx::UsingDeclaratorAST::isPack
-  bool value6 = in.boolean();
-  self->isPack = std::move(value6);
+  bool value7 = in.boolean();
+  self->isPack = std::move(value7);
 }
 
 void SemanticDecoder::readAstEnumeratorAST(
