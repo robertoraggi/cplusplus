@@ -304,8 +304,8 @@ class SkippedRegionScanner {
 
   void skipRawString() {
     Iterator delimStart = pos_;
-    while (pos_ < end_ && *pos_ != '(' && *pos_ != '\n' && *pos_ != '\\' &&
-           *pos_ != '"') {
+    while (pos_ < end_ &&
+           isRawStringDelimiterChar(static_cast<unsigned char>(*pos_))) {
       ++pos_;
     }
     if (pos_ >= end_ || *pos_ != '(') return;
@@ -557,6 +557,38 @@ void Lexer::consume(int n) {
   currentChar_ = peekNext(pos_, end_);
 }
 
+void Lexer::stripLineSplicesFromCurrentToken(
+    std::string_view::const_iterator rawBegin,
+    std::string_view::const_iterator rawEnd) {
+  auto tokenStart = cbegin(source_) + tokenPos_;
+  auto it = tokenStart;
+  auto tokenEnd = pos_;
+  bool spliced = false;
+  while (it < tokenEnd) {
+    if (it >= rawBegin && it < rawEnd) {
+      if (spliced) text_.append(it, rawEnd);
+      it = rawEnd;
+      continue;
+    }
+    auto after = skipSlash(it, tokenEnd);
+    if (after != it) {
+      if (!spliced) {
+        text_.assign(tokenStart, it);
+        spliced = true;
+      }
+      it = after;
+      continue;
+    }
+    if (spliced) text_.push_back(*it);
+    ++it;
+  }
+  tokenIsClean_ = !spliced;
+}
+
+void Lexer::stripLineSplicesFromCurrentToken() {
+  stripLineSplicesFromCurrentToken(end_, end_);
+}
+
 auto Lexer::LA(int n) const -> std::uint32_t {
   auto it = pos_;
   if (!advance(it, n, cbegin(source_), end_)) return 0;
@@ -695,6 +727,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
         break;
       }
     }
+    stripLineSplicesFromCurrentToken();
     return integer_literal ? TokenKind::T_INTEGER_LITERAL
                            : TokenKind::T_FLOATING_POINT_LITERAL;
   }
@@ -746,6 +779,9 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
   }
 
   if (LA() == '"') {
+    auto rawBegin = end_;
+    auto rawEnd = end_;
+    if (isRawStringLiteral) rawBegin = skipSlash(pos_, end_);
     consume();
 
     if (isRawStringLiteral) {
@@ -777,6 +813,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
           consume();
         }
       }
+      rawEnd = pos_;
     } else {
       while (pos_ != end_) {
         auto scan = pos_;
@@ -797,17 +834,19 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       }
     }
 
+    bool ud = false;
     if (lang_ == LanguageKind::kCXX) {
-      bool ud = false;
       if (is_alpha(LA()) || LA() == '_') {
         ud = true;
         do {
           consume();
         } while (pos_ != end_ && is_idcont(LA()));
       }
-
-      if (ud) return TokenKind::T_USER_DEFINED_STRING_LITERAL;
     }
+
+    stripLineSplicesFromCurrentToken(rawBegin, rawEnd);
+
+    if (ud) return TokenKind::T_USER_DEFINED_STRING_LITERAL;
 
     switch (encodingPrefix) {
       case EncodingPrefix::kWide:
@@ -843,6 +882,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       } while (pos_ != end_ && is_idcont(LA()));
     }
 
+    stripLineSplicesFromCurrentToken();
     return TokenKind::T_CHARACTER_LITERAL;
   }
 
@@ -862,6 +902,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
         break;
       }
     }
+    stripLineSplicesFromCurrentToken();
     return TokenKind::T_FLOATING_POINT_LITERAL;
   }
 
