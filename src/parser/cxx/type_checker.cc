@@ -105,56 +105,6 @@ namespace {
 namespace {
 constexpr std::uintmax_t kMaximumAlignment = 1ULL << 32;
 
-[[nodiscard]] auto atomicOrderOperands(BuiltinFunctionKind kind)
-    -> std::vector<unsigned> {
-  switch (kind) {
-    case BuiltinFunctionKind::T___ATOMIC_THREAD_FENCE:
-    case BuiltinFunctionKind::T___ATOMIC_SIGNAL_FENCE:
-    case BuiltinFunctionKind::T___C11_ATOMIC_THREAD_FENCE:
-    case BuiltinFunctionKind::T___C11_ATOMIC_SIGNAL_FENCE:
-      return {0};
-    case BuiltinFunctionKind::T___ATOMIC_LOAD_N:
-    case BuiltinFunctionKind::T___C11_ATOMIC_LOAD:
-    case BuiltinFunctionKind::T___ATOMIC_TEST_AND_SET:
-    case BuiltinFunctionKind::T___ATOMIC_CLEAR:
-      return {1};
-    case BuiltinFunctionKind::T___ATOMIC_LOAD:
-    case BuiltinFunctionKind::T___ATOMIC_STORE_N:
-    case BuiltinFunctionKind::T___ATOMIC_STORE:
-    case BuiltinFunctionKind::T___C11_ATOMIC_STORE:
-    case BuiltinFunctionKind::T___ATOMIC_EXCHANGE_N:
-    case BuiltinFunctionKind::T___C11_ATOMIC_EXCHANGE:
-    case BuiltinFunctionKind::T___ATOMIC_ADD_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_SUB_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_AND_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_OR_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_XOR_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_NAND_FETCH:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_ADD:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_SUB:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_AND:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_OR:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_XOR:
-    case BuiltinFunctionKind::T___ATOMIC_FETCH_NAND:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_ADD:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_SUB:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_AND:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_OR:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_XOR:
-    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_NAND:
-      return {2};
-    case BuiltinFunctionKind::T___ATOMIC_EXCHANGE:
-    case BuiltinFunctionKind::T___C11_ATOMIC_COMPARE_EXCHANGE_STRONG:
-    case BuiltinFunctionKind::T___C11_ATOMIC_COMPARE_EXCHANGE_WEAK:
-      return {3, 4};
-    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE_N:
-    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE:
-      return {4, 5};
-    default:
-      return {};
-  }
-}
-
 struct IsPotentiallyThrowing {
   TranslationUnit* unit = nullptr;
 
@@ -3197,7 +3147,58 @@ auto TypeChecker::Visitor::foldIntegerConstant(ExpressionAST*& expression)
 
 void TypeChecker::Visitor::foldAtomicOrderOperands(CallExpressionAST* ast,
                                                    BuiltinFunctionKind kind) {
-  auto orders = atomicOrderOperands(kind);
+  std::vector<unsigned> orders;
+  switch (kind) {
+    case BuiltinFunctionKind::T___ATOMIC_THREAD_FENCE:
+    case BuiltinFunctionKind::T___ATOMIC_SIGNAL_FENCE:
+    case BuiltinFunctionKind::T___C11_ATOMIC_THREAD_FENCE:
+    case BuiltinFunctionKind::T___C11_ATOMIC_SIGNAL_FENCE:
+      orders = {0};
+      break;
+    case BuiltinFunctionKind::T___ATOMIC_LOAD_N:
+    case BuiltinFunctionKind::T___C11_ATOMIC_LOAD:
+    case BuiltinFunctionKind::T___ATOMIC_TEST_AND_SET:
+    case BuiltinFunctionKind::T___ATOMIC_CLEAR:
+      orders = {1};
+      break;
+    case BuiltinFunctionKind::T___ATOMIC_LOAD:
+    case BuiltinFunctionKind::T___ATOMIC_STORE_N:
+    case BuiltinFunctionKind::T___ATOMIC_STORE:
+    case BuiltinFunctionKind::T___C11_ATOMIC_STORE:
+    case BuiltinFunctionKind::T___ATOMIC_EXCHANGE_N:
+    case BuiltinFunctionKind::T___C11_ATOMIC_EXCHANGE:
+    case BuiltinFunctionKind::T___ATOMIC_ADD_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_SUB_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_AND_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_OR_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_XOR_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_NAND_FETCH:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_ADD:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_SUB:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_AND:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_OR:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_XOR:
+    case BuiltinFunctionKind::T___ATOMIC_FETCH_NAND:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_ADD:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_SUB:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_AND:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_OR:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_XOR:
+    case BuiltinFunctionKind::T___C11_ATOMIC_FETCH_NAND:
+      orders = {2};
+      break;
+    case BuiltinFunctionKind::T___ATOMIC_EXCHANGE:
+    case BuiltinFunctionKind::T___C11_ATOMIC_COMPARE_EXCHANGE_STRONG:
+    case BuiltinFunctionKind::T___C11_ATOMIC_COMPARE_EXCHANGE_WEAK:
+      orders = {3, 4};
+      break;
+    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE_N:
+    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE:
+      orders = {4, 5};
+      break;
+    default:
+      break;
+  }
   unsigned index = 0;
   for (auto argument = ast->expressionList; argument;
        argument = argument->next, ++index) {
@@ -7813,6 +7814,8 @@ void TypeChecker::Visitor::operator()(ThrowExpressionAST* ast) {
   if (is_dependent_type(ast->expression->type)) return;
   if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
 
+  check.treatMoveEligibleOperandAsRvalue(ast->expression,
+                                         /*isThrowOperand=*/true);
   stdconv_.decayOperand(ast->expression);
 
   auto exceptionObjectType =
@@ -10318,7 +10321,9 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     for (auto scope = scope_; scope && scope != functionScope;
          scope = scope->parent()) {
       auto block = symbol_cast<BlockSymbol>(scope);
-      if (!block || !block->isFunctionTryHandler()) continue;
+      if (!block ||
+          block->tryBlockScope() != TryBlockScope::kFunctionTryBlockHandler)
+        continue;
       if (function->isConstructor())
         error(ast->returnLoc,
               "a return statement shall not appear in a handler of the "
@@ -10380,7 +10385,7 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     return;
   }
 
-  treatMoveEligibleOperandAsRvalue(ast->expression, functionScope);
+  treatMoveEligibleOperandAsRvalue(ast->expression, /*isThrowOperand=*/false);
 
   if (deducesReturnTypeAtInstantiation(functionScope, targetType)) return;
 
@@ -10435,43 +10440,23 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
   useConversionFunction(ast->expression);
 }
 
-auto TypeChecker::isMoveEligibleOperand(ExpressionAST* expr,
-                                        ScopeSymbol* functionScope) const
-    -> bool {
-  if (!expr || !functionScope) return false;
-  if (expr->valueCategory != ValueCategory::kLValue) return false;
-  while (auto nested = ast_cast<NestedExpressionAST>(expr))
-    expr = nested->expression;
+void TypeChecker::treatMoveEligibleOperandAsRvalue(ExpressionAST* expr,
+                                                   bool isThrowOperand) {
+  if (!expr || expr->valueCategory != ValueCategory::kLValue) return;
 
-  auto idExpression = ast_cast<IdExpressionAST>(expr);
-  if (!idExpression || idExpression->nestedNameSpecifier) return false;
+  auto idExpression = ast_cast<IdExpressionAST>(stripParentheses(expr));
+  if (!idExpression) return;
 
-  auto symbol = idExpression->symbol;
-  if (auto var = symbol_cast<VariableSymbol>(symbol)) {
-    if (var->isStatic() || var->isExtern() || var->isThreadLocal())
-      return false;
-  } else if (!symbol_cast<ParameterSymbol>(symbol)) {
-    return false;
+  auto entity = idExpression->symbol;
+  if (!unit_->typeTraits().is_implicitly_movable_entity(entity)) return;
+
+  for (auto scope = scope_; scope != entity->parent();
+       scope = scope->parent()) {
+    auto block = symbol_cast<BlockSymbol>(scope);
+    if (!block) return;
+    if (isThrowOperand && block->tryBlockScope() == TryBlockScope::kTryBlock)
+      return;
   }
-
-  const auto traits = unit_->typeTraits();
-  if (traits.is_lvalue_reference(symbol->type())) return false;
-  auto objectType = traits.remove_reference(symbol->type());
-  if (!traits.is_object(objectType)) return false;
-  if (traits.is_volatile(objectType)) return false;
-
-  for (auto scope = symbol->parent(); scope; scope = scope->parent()) {
-    if (scope == functionScope) return true;
-    if (scope->isFunction() || scope->isLambda()) return false;
-    if (scope->isClass() || scope->isNamespace()) return false;
-  }
-
-  return false;
-}
-
-void TypeChecker::treatMoveEligibleOperandAsRvalue(ExpressionAST*& expr,
-                                                   ScopeSymbol* functionScope) {
-  if (!isMoveEligibleOperand(expr, functionScope)) return;
 
   auto operand = expr;
   while (auto nested = ast_cast<NestedExpressionAST>(operand)) {
@@ -10479,6 +10464,7 @@ void TypeChecker::treatMoveEligibleOperandAsRvalue(ExpressionAST*& expr,
     operand = nested->expression;
   }
   operand->valueCategory = ValueCategory::kXValue;
+  loweredSplice(operand)->valueCategory = ValueCategory::kXValue;
 }
 
 auto TypeChecker::implicit_conversion(ExpressionAST*& yyast,

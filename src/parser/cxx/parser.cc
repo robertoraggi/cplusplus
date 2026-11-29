@@ -4856,7 +4856,8 @@ auto Parser::parse_maybe_compound_statement(
 auto Parser::parse_compound_statement(CompoundStatementAST*& yyast,
                                       List<AttributeSpecifierAST*>* attributes,
                                       bool skip, bool reuseEnclosingBlock,
-                                      bool isOutermostBlockScope) -> bool {
+                                      bool isOutermostBlockScope,
+                                      TryBlockScope tryBlockScope) -> bool {
   SourceLocation lbraceLoc;
 
   if (!match(TokenKind::T_LBRACE, lbraceLoc)) return false;
@@ -4874,6 +4875,9 @@ auto Parser::parse_compound_statement(CompoundStatementAST*& yyast,
   if (isOutermostBlockScope) blockSymbol->setOutermostBlockScope(true);
 
   if (functionSymbol) blockSymbol->setOutermostBlockScope(true);
+
+  if (tryBlockScope != TryBlockScope::kNone)
+    blockSymbol->setTryBlockScope(tryBlockScope);
 
   auto ast = CompoundStatementAST::create(pool_);
   yyast = ast;
@@ -12990,7 +12994,9 @@ auto Parser::parse_try_block(StatementAST*& yyast,
   ast->tryLoc = tryLoc;
 
   if (!parse_compound_statement(ast->statement, /*attributes=*/nullptr,
-                                /*skip=*/false)) {
+                                /*skip=*/false, /*reuseEnclosingBlock=*/false,
+                                /*isOutermostBlockScope=*/false,
+                                TryBlockScope::kTryBlock)) {
     parse_error("expected a compound statement");
   }
 
@@ -13019,7 +13025,10 @@ auto Parser::parse_function_try_block(FunctionBodyAST*& yyast) -> bool {
 
   const bool skip = defersFunctionBody();
 
-  if (!parse_compound_statement(ast->statement, /*attributes=*/nullptr, skip)) {
+  if (!parse_compound_statement(ast->statement, /*attributes=*/nullptr, skip,
+                                /*reuseEnclosingBlock=*/false,
+                                /*isOutermostBlockScope=*/false,
+                                TryBlockScope::kTryBlock)) {
     parse_error("expected a compound statement");
   }
 
@@ -13064,7 +13073,7 @@ auto Parser::parse_handler(HandlerAST*& yyast) -> bool {
   if (blockSymbol->parent()->isFunction() ||
       blockSymbol->parent()->isFunctionParameters()) {
     blockSymbol->setOutermostBlockScope(true);
-    blockSymbol->setFunctionTryHandler(true);
+    blockSymbol->setTryBlockScope(TryBlockScope::kFunctionTryBlockHandler);
   }
 
   pushScope(blockSymbol);

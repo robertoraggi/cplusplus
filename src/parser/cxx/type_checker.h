@@ -91,12 +91,8 @@ class TypeChecker {
 
   void check_closing_brace(FunctionSymbol* function, SourceLocation location);
 
-  [[nodiscard]] auto isMoveEligibleOperand(ExpressionAST* expr,
-                                           ScopeSymbol* functionScope) const
-      -> bool;
-
-  void treatMoveEligibleOperandAsRvalue(ExpressionAST*& expr,
-                                        ScopeSymbol* functionScope);
+  void treatMoveEligibleOperandAsRvalue(ExpressionAST* expr,
+                                        bool isThrowOperand);
 
   auto check_bool_condition(ExpressionAST*& ast, bool maybeConstant = false)
       -> bool;

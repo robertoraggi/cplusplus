@@ -2205,15 +2205,15 @@ class BlockSymbol final : public ScopeSymbol {
 
   void setOutermostBlockScope(bool value) { isOutermostBlockScope_ = value; }
 
-  [[nodiscard]] auto isFunctionTryHandler() const -> bool {
-    return isFunctionTryHandler_;
+  [[nodiscard]] auto tryBlockScope() const -> TryBlockScope {
+    return tryBlockScope_;
   }
 
-  void setFunctionTryHandler(bool value) { isFunctionTryHandler_ = value; }
+  void setTryBlockScope(TryBlockScope value) { tryBlockScope_ = value; }
 
  private:
   bool isOutermostBlockScope_ = false;
-  bool isFunctionTryHandler_ = false;
+  TryBlockScope tryBlockScope_ = TryBlockScope::kNone;
 };
 
 class TypeAliasSymbol final

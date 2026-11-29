@@ -2870,8 +2870,8 @@ void SemanticEncoder::writeSymbolBlockSymbol(
   writeSymbolScopeSymbol(out, self);
   // ::cxx::BlockSymbol::isOutermostBlockScope_
   out.boolean(self->isOutermostBlockScope());
-  // ::cxx::BlockSymbol::isFunctionTryHandler_
-  out.boolean(self->isFunctionTryHandler());
+  // ::cxx::BlockSymbol::tryBlockScope_
+  out.varU32(static_cast<std::uint32_t>(self->tryBlockScope()));
 }
 
 void SemanticEncoder::writeSymbolLambdaSymbol(
@@ -11387,9 +11387,14 @@ void SemanticDecoder::readSymbolBlockSymbol(
   // ::cxx::BlockSymbol::isOutermostBlockScope_
   bool value1 = in.boolean();
   self->setOutermostBlockScope(std::move(value1));
-  // ::cxx::BlockSymbol::isFunctionTryHandler_
-  bool value2 = in.boolean();
-  self->setFunctionTryHandler(std::move(value2));
+  // ::cxx::BlockSymbol::tryBlockScope_
+  static_assert(static_cast<std::uint32_t>(
+                    ::cxx::TryBlockScope::kFunctionTryBlockHandler) +
+                    1 ==
+                3);
+  ::cxx::TryBlockScope value2 =
+      static_cast<::cxx::TryBlockScope>(readEnum(in, 3));
+  self->setTryBlockScope(std::move(value2));
 }
 
 void SemanticDecoder::readSymbolLambdaSymbol(

@@ -611,6 +611,13 @@ auto TypeTraits::is_local_entity(Symbol* symbol) const -> bool {
   return has_automatic_storage_duration(symbol);
 }
 
+auto TypeTraits::is_implicitly_movable_entity(Symbol* symbol) const -> bool {
+  if (!has_automatic_storage_duration(symbol)) return false;
+  if (is_lvalue_reference(symbol->type())) return false;
+  auto objectType = remove_reference(symbol->type());
+  return is_object(objectType) && !is_volatile(objectType);
+}
+
 auto TypeTraits::has_intervening_lambda_scope(Symbol* entity,
                                               ScopeSymbol* scope) const
     -> bool {
