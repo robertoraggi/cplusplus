@@ -84,3 +84,41 @@ constexpr int readSubobjects() {
 }
 
 static_assert(readSubobjects() == 19);
+
+struct Key {
+  int value;
+  constexpr Key(int value) : value(value) {}
+};
+
+template <Key key>
+struct KeyValue {
+  static constexpr int value = key.value;
+};
+
+template <auto... values>
+constexpr int sum() {
+  return (values + ...);
+}
+
+constexpr int classConversionAndPack() {
+  constexpr int first = 5;
+  constexpr int second = 7;
+  return [] { return KeyValue<first>::value + sum<first, second>(); }();
+}
+
+static_assert(classConversionAndPack() == 17);
+
+struct Types {
+  template <int N>
+  using Tag = Buffer<N>;
+};
+
+constexpr int qualifiedDependentArgument() {
+  constexpr int extent = 2;
+  return []<class T> {
+    typename T::template Tag<extent> buffer{{3, 5}};
+    return buffer.values[1];
+  }.template operator()<Types>();
+}
+
+static_assert(qualifiedDependentArgument() == 5);
