@@ -1347,7 +1347,7 @@ enum class WellKnownName {
     case TokenKind::T_GREATER_GREATER_EQUAL:
       return TokenKind::T_GREATER_GREATER;
     default:
-      return TokenKind::T_EOF_SYMBOL;
+      return op;
   }  // switch
 }
 
