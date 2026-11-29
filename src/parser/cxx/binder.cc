@@ -4557,9 +4557,6 @@ auto Binder::checkExplicitAlignment(int requested, const Type* type,
 }
 
 void Binder::applyExplicitAlignment(FieldSymbol* field, const Decl& decl) {
-  applyAlignedAttribute(field,
-                        knownAttributes(unit_, decl.specs.attributeList));
-
   auto requested = explicitAlignment(decl.specs.attributeList, decl.location());
   if (!requested) return;
 
@@ -4573,9 +4570,6 @@ void Binder::applyExplicitAlignment(FieldSymbol* field, const Decl& decl) {
 
 void Binder::applyExplicitAlignment(VariableSymbol* variable,
                                     const Decl& decl) {
-  applyAlignedAttribute(variable,
-                        knownAttributes(unit_, decl.specs.attributeList));
-
   auto requested = explicitAlignment(decl.specs.attributeList, decl.location());
   if (!requested) return;
 
@@ -4615,6 +4609,8 @@ auto Binder::declareField(DeclaratorAST* declarator, const Decl& decl)
   fieldSymbol->setName(name);
   fieldSymbol->setType(type);
   fieldSymbol->setMutable(decl.specs.isMutable);
+  if (!fieldSymbol->isStatic() && !unit_->isInstantiatingTemplate())
+    checkNonStaticDataMemberType(type, decl.location());
   if (declaresVariableLengthArray(declarator, type))
     error(decl.location(), isC() ? "member cannot have a variably modified type"
                                  : "array bound is not a constant expression");
@@ -5250,6 +5246,27 @@ auto Binder::checkExplicitInstantiationOrder(Symbol* subject, bool isDefinition,
                     "explicit instantiation definition",
                     to_diag_string(prior)));
   return false;
+}
+
+void Binder::checkNonStaticDataMemberType(const Type* type,
+                                          SourceLocation location) {
+  if (!type || traits.is_reference(type) || isDependent(unit_, type)) return;
+
+  auto element = traits.remove_cv(traits.remove_all_extents(type));
+
+  if (auto classType = type_cast<ClassType>(element))
+    traits.require_complete_class(classType->symbol());
+
+  if (!traits.is_complete(element)) {
+    unit_->error(location,
+                 std::format("non-static data member has incomplete type '{}'",
+                             to_diag_string(type)));
+  } else if (traits.is_abstract(element)) {
+    unit_->error(
+        location,
+        std::format("non-static data member has abstract class type '{}'",
+                    to_diag_string(element)));
+  }
 }
 
 auto Binder::declareMemberSymbol(DeclaratorAST* declarator, const Decl& decl,

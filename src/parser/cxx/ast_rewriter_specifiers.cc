@@ -506,6 +506,10 @@ auto ASTRewriter::typeId(TypeIdAST* ast) -> TypeIdAST* {
         ast_cast<ParameterPackAST>(copy->declarator->coreDeclarator)
             ->coreDeclarator;
 
+  if (isDependent(translationUnit(), ast->type))
+    checkDeclaratorType(translationUnit(), copy->declarator,
+                        typeSpecifierListCtx.type());
+
   auto declaratorDecl = Decl{typeSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,
                                           typeSpecifierListCtx.type());

@@ -393,6 +393,8 @@ class Binder {
 
   void finishForRangeStatement(ForRangeStatementAST* ast);
 
+  void checkNonStaticDataMemberType(const Type* type, SourceLocation location);
+
   void checkNonFunctionSpecifiers(const DeclSpecs& specs,
                                   SourceLocation location);
   void reportFunctionSpecifierOutsideFunctionDeclaration(

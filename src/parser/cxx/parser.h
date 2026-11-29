@@ -703,6 +703,10 @@ class Parser final {
       DeclaratorAST*& yyastl, Decl& decl,
       DeclaratorKind declaratorKind = DeclaratorKind::kDeclarator) -> bool;
 
+  [[nodiscard]] auto parse_ptr_declarator(DeclaratorAST*& yyast, Decl& decl,
+                                          DeclaratorKind declaratorKind)
+      -> bool;
+
   [[nodiscard]] auto parse_declarator_id(CoreDeclaratorAST*& yyast, Decl& decl,
                                          DeclaratorKind declaratorKind) -> bool;
 
