@@ -1597,6 +1597,19 @@ auto Codegen::emitConstInitValue(SourceLocation loc, const Type* type,
       return emitter_.constantLiteral(loc, irType, *initializer);
   }
 
+  if (auto complexType = unqualified_cast<ComplexType>(type)) {
+    auto irType = layoutType ? layoutType : convertType(type);
+    auto parts = std::get_if<std::shared_ptr<ConstComplex>>(&value);
+    if (!parts || !*parts) return emitter_.zero(loc, irType);
+    auto elementType = complexType->elementType();
+    auto real = emitConstInitValue(loc, elementType, (*parts)->real(), {});
+    auto imag = emitConstInitValue(loc, elementType, (*parts)->imag(), {});
+    auto result = emitter_.insertValue(loc, irType, emitter_.zero(loc, irType),
+                                       real, static_cast<int64_t>(0));
+    return emitter_.insertValue(loc, irType, result, imag,
+                                static_cast<int64_t>(1));
+  }
+
   if (traits.is_array(type)) {
     auto irType = layoutType ? layoutType : convertType(type);
     auto cxxArrType = emitter_.asType(ir::TypeKind::Array, irType);
