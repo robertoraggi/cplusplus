@@ -10819,8 +10819,7 @@ auto TypeChecker::getInitDeclaratorLocation(InitDeclaratorAST* ast,
 }
 auto TypeChecker::isClosureConversionFunction(FunctionSymbol* function)
     -> bool {
-  auto closure = symbol_cast<ClassSymbol>(function->parent());
-  if (!closure || !closure->isClosureType()) return false;
+  if (!TypeTraits::is_closure_type(function->parent())) return false;
   return name_cast<ConversionFunctionId>(function->name()) != nullptr;
 }
 
@@ -10848,8 +10847,7 @@ auto TypeChecker::isImmediateFunctionContext() const -> bool {
 auto TypeChecker::canEscalate(FunctionSymbol* function) const -> bool {
   if (!function) return false;
   if (function->isConsteval()) return false;
-  auto closure = symbol_cast<ClassSymbol>(function->parent());
-  if (closure && closure->isClosureType() &&
+  if (TypeTraits::is_closure_type(function->parent()) &&
       function->name() == unit_->control()->getOperatorId(TokenKind::T_LPAREN))
     return true;
   if (function->isDefaulted() &&

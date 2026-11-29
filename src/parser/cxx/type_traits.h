@@ -451,6 +451,7 @@ class TypeTraits {
   [[nodiscard]] static auto entity_of(const Type* type) -> Symbol*;
   [[nodiscard]] auto is_namespace(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_namespace_alias(Symbol* symbol) const -> bool;
+  [[nodiscard]] static auto is_closure_type(Symbol* symbol) -> bool;
   [[nodiscard]] auto is_variable(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_undeduced_placeholder_type(Symbol* entity) const
       -> bool;

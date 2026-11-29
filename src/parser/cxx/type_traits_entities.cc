@@ -413,6 +413,11 @@ auto TypeTraits::is_namespace_alias(Symbol* symbol) const -> bool {
   return symbol_cast<NamespaceAliasSymbol>(symbol) != nullptr;
 }
 
+auto TypeTraits::is_closure_type(Symbol* symbol) -> bool {
+  auto classSymbol = symbol_cast<ClassSymbol>(symbol);
+  return classSymbol && classSymbol->isClosureType();
+}
+
 auto TypeTraits::is_variable(Symbol* symbol) const -> bool {
   if (plainVariable(symbol) || symbol_cast<ParameterSymbol>(symbol))
     return true;

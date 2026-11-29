@@ -2390,10 +2390,8 @@ auto Binder::isCapturableLocalEntity(Symbol* symbol) -> bool {
   if (!symbol) return false;
   if (symbol_cast<ParameterSymbol>(symbol)) return true;
   if (symbol_cast<ParameterPackSymbol>(symbol)) return true;
-  if (auto field = symbol_cast<FieldSymbol>(symbol)) {
-    auto closure = symbol_cast<ClassSymbol>(field->parent());
-    return closure && closure->isClosureType();
-  }
+  if (auto field = symbol_cast<FieldSymbol>(symbol))
+    return traits.is_closure_type(field->parent());
   auto var = symbol_cast<VariableSymbol>(symbol);
   if (!var) return false;
   if (var->isStatic() || var->isExtern() || var->isThreadLocal()) return false;
@@ -3562,13 +3560,6 @@ enum class CaptureMode { kNone, kCopy, kReference };
   return ast_cast<LambdaExpressionAST>(closure->declaration());
 }
 
-[[nodiscard]] auto isClosureMemberFunction(ScopeSymbol* scope) -> bool {
-  auto function = symbol_cast<FunctionSymbol>(scope);
-  if (!function) return false;
-  auto closure = symbol_cast<ClassSymbol>(function->parent());
-  return closure && closure->isClosureType();
-}
-
 [[nodiscard]] auto captureMode(LambdaExpressionAST* lambda, Symbol* entity)
     -> CaptureMode {
   for (auto capture : ListView{lambda->captureList}) {
@@ -3630,8 +3621,9 @@ auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
     } else if (auto functionParameters =
                    symbol_cast<FunctionParametersSymbol>(symbol)) {
       parameters = functionParameters;
-    } else if (isClosureMemberFunction(symbol)) {
-      callOperator = symbol_cast<FunctionSymbol>(symbol);
+    } else if (auto function = symbol_cast<FunctionSymbol>(symbol);
+               function && traits.is_closure_type(function->parent())) {
+      callOperator = function;
     } else if (symbol->isFunction() || symbol->isClass()) {
       return {};
     }

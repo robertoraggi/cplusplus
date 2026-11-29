@@ -894,16 +894,6 @@ auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol* {
   return parent;
 }
 
-namespace {
-
-[[nodiscard]] auto is_lambda_scope(ScopeSymbol* scope) -> bool {
-  if (symbol_cast<LambdaSymbol>(scope)) return true;
-  auto closure = symbol_cast<ClassSymbol>(scope);
-  return closure && closure->isClosureType();
-}
-
-}  // namespace
-
 auto has_intervening_lambda_scope(const TypeTraits& traits, Symbol* entity,
                                   ScopeSymbol* scope) -> bool {
   if (!entity) return false;
@@ -913,7 +903,8 @@ auto has_intervening_lambda_scope(const TypeTraits& traits, Symbol* entity,
     if (traits.has_thread_storage_duration(entity)) return false;
   }
   for (; scope && scope != entity->parent(); scope = scope->parent())
-    if (is_lambda_scope(scope)) return true;
+    if (symbol_cast<LambdaSymbol>(scope) || traits.is_closure_type(scope))
+      return true;
   return false;
 }
 
