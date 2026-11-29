@@ -38,8 +38,8 @@ class BaseClassSymbol;
 
 [[nodiscard]] auto isDependentTypeParameterSymbol(Symbol* symbol) -> bool;
 
-[[nodiscard]] auto namesTypeDependentPredefinedVariable(TranslationUnit* unit,
-                                                        Symbol* symbol) -> bool;
+[[nodiscard]] auto namesTypeDependentVariable(TranslationUnit* unit,
+                                              Symbol* symbol) -> bool;
 
 [[nodiscard]] auto isTypeDependent(TranslationUnit* unit, ExpressionAST* ast)
     -> bool;

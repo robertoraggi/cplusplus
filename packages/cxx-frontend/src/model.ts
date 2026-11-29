@@ -1161,7 +1161,7 @@ const DeductionGuideSymbolSlotBase = ConceptSymbolSlotBase + 11;
 const BaseClassSymbolSlotBase = DeductionGuideSymbolSlotBase + 12;
 const InjectedClassNameSymbolSlotBase = BaseClassSymbolSlotBase + 2;
 const ClassSymbolSlotBase = InjectedClassNameSymbolSlotBase + 1;
-const EnumSymbolSlotBase = ClassSymbolSlotBase + 71;
+const EnumSymbolSlotBase = ClassSymbolSlotBase + 72;
 const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
@@ -9994,15 +9994,21 @@ export class ClassSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
-  get instantiationTemplate(): ClassSymbol | undefined {
+  get definingPattern(): ClassSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 67),
       this.modelOwner,
     );
   }
-  get templatePattern(): ClassSymbol | undefined {
+  get instantiationTemplate(): ClassSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 68),
+      this.modelOwner,
+    );
+  }
+  get templatePattern(): ClassSymbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 69),
       this.modelOwner,
     );
   }
@@ -10010,7 +10016,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolValItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 69,
+      ClassSymbolSlotBase + 70,
       (item: any) => decodeTemplateArgument(item, this.modelOwner),
     );
   }
@@ -10018,7 +10024,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolStringItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 70,
+      ClassSymbolSlotBase + 71,
       (item: any) => item,
     );
   }

@@ -84,6 +84,42 @@ void setFunctionNoexcept(Control* control, FunctionSymbol* function,
 
 namespace {
 
+struct ArrayBound {
+  enum class Kind { kConstant, kNegative, kNonConstant, kDependent };
+
+  Kind kind = Kind::kDependent;
+  std::uint64_t size = 0;
+  bool evaluated = false;
+};
+
+[[nodiscard]] auto evaluateArrayBound(TranslationUnit* unit,
+                                      ArrayDeclaratorChunkAST* ast)
+    -> ArrayBound {
+  ASTInterpreter interp{unit, ast->evaluationScope};
+  const auto constValue = interp.evaluate(ast->expression);
+
+  if (constValue) {
+    auto sizeType = unit->control()->getSizeType();
+    auto converted = interp.toIntegralType(constValue.value(), sizeType);
+
+    if (converted) {
+      auto size = std::get<ConstInt>(*converted);
+      auto number = std::get_if<ConstInt>(&constValue.value());
+      if (number && *number != size)
+        return {.kind = ArrayBound::Kind::kNegative, .evaluated = true};
+      return {.kind = ArrayBound::Kind::kConstant,
+              .size = size.toUIntMax(),
+              .evaluated = true};
+    }
+  }
+
+  if (isDependent(unit, ast->expression))
+    return {.kind = ArrayBound::Kind::kDependent};
+
+  return {.kind = ArrayBound::Kind::kNonConstant,
+          .evaluated = constValue.has_value()};
+}
+
 class GetFunctionPrototype {
   enum class Kind { Direct, Ptr, Function, Array };
 
@@ -348,47 +384,23 @@ struct GetDeclaratorType {
   [[nodiscard]] auto arrayTypeOf(ArrayDeclaratorChunkAST* ast) -> const Type* {
     if (!ast->expression) return control()->getUnboundedArrayType(type_);
 
-    ASTInterpreter interp{unit, ast->evaluationScope};
-    const auto constValue = interp.evaluate(ast->expression);
+    const auto bound = evaluateArrayBound(unit, ast);
+    const auto isSfinae = unit->diagnosticsClient()->isSfinae();
 
-    if (constValue) {
-      unit->dischargeImmediateEscalations(
-          ast->expression->firstSourceLocation(),
-          ast->expression->lastSourceLocation());
-      auto sizeType = control()->getSizeType();
-      auto converted = interp.toIntegralType(constValue.value(), sizeType);
-
-      if (converted) {
-        auto size = std::get<ConstInt>(*converted);
-        auto number = std::get_if<ConstInt>(&constValue.value());
-
-        if (number && *number != size) {
-          unit->error(ast->expression->firstSourceLocation(),
-                      "array declared with a negative size");
-          return control()->getBoundedArrayType(type_, 1);
-        }
-
-        if (size.isZero() && unit->diagnosticsClient()->isSfinae()) {
-          unit->error(ast->expression->firstSourceLocation(),
-                      "array declared with a size of zero");
-          return control()->getBoundedArrayType(type_, 1);
-        }
-
-        return control()->getBoundedArrayType(type_, size.toUIntMax());
-      }
-    }
-
-    if (!isDependent(unit, ast->expression)) {
-      if (unit->diagnosticsClient()->isSfinae()) {
-        unit->error(ast->expression->firstSourceLocation(),
-                    "array bound is not a constant expression");
+    switch (bound.kind) {
+      case ArrayBound::Kind::kNegative:
         return control()->getBoundedArrayType(type_, 1);
-      }
-      TypeChecker check{unit};
-      check.setScope(ast->evaluationScope);
-      check.setReportErrors(true);
-      check.evaluateImmediateInitializer(ast->expression);
+      case ArrayBound::Kind::kConstant:
+        if (!bound.size && isSfinae)
+          return control()->getBoundedArrayType(type_, 1);
+        return control()->getBoundedArrayType(type_, bound.size);
+      case ArrayBound::Kind::kNonConstant:
+        if (isSfinae) return control()->getBoundedArrayType(type_, 1);
+        break;
+      case ArrayBound::Kind::kDependent:
+        break;
     }
+
     return control()->getUnresolvedBoundedArrayType(unit, type_,
                                                     ast->expression);
   }
@@ -403,6 +415,41 @@ struct GetDeclaratorType {
 };
 
 }  // namespace
+
+void checkArrayBound(TranslationUnit* unit, ArrayDeclaratorChunkAST* ast) {
+  if (!ast || !ast->expression) return;
+
+  const auto bound = evaluateArrayBound(unit, ast);
+  const auto location = ast->expression->firstSourceLocation();
+
+  if (bound.evaluated)
+    unit->dischargeImmediateEscalations(location,
+                                        ast->expression->lastSourceLocation());
+
+  switch (bound.kind) {
+    case ArrayBound::Kind::kNegative:
+      unit->error(location, "array declared with a negative size");
+      return;
+    case ArrayBound::Kind::kConstant:
+      if (!bound.size && unit->diagnosticsClient()->isSfinae())
+        unit->error(location, "array declared with a size of zero");
+      return;
+    case ArrayBound::Kind::kNonConstant:
+      break;
+    case ArrayBound::Kind::kDependent:
+      return;
+  }
+
+  if (unit->diagnosticsClient()->isSfinae()) {
+    unit->error(location, "array bound is not a constant expression");
+    return;
+  }
+
+  TypeChecker check{unit};
+  check.setScope(ast->evaluationScope);
+  check.setReportErrors(true);
+  check.evaluateImmediateInitializer(ast->expression);
+}
 
 [[nodiscard]] auto getFunctionPrototype(DeclaratorAST* declarator)
     -> FunctionDeclaratorChunkAST* {

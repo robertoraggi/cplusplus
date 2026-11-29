@@ -239,6 +239,9 @@ class [[nodiscard]] ASTRewriter {
   static auto completedSymbolType(TranslationUnit* unit, Symbol* symbol)
       -> const Type*;
 
+  static void completeStaticDataMemberType(TranslationUnit* unit,
+                                           FieldSymbol* field);
+
   void setInstantiatingFunctionTemplateSpecialization(bool value) {
     instantiatingFunctionTemplateSpecialization_ = value;
   }
@@ -739,6 +742,8 @@ class [[nodiscard]] ASTRewriter {
                         std::span<LambdaCaptureAST* const> instances);
 
   void remapEnclosingClassPatterns(ScopeSymbol* scope);
+  void remapEnclosingClasses(ClassSymbol* patternClass,
+                             ClassSymbol* instanceClass);
 
   template <typename S>
   [[nodiscard]] auto remappedMemberTemplate(ClassSymbol* instanceClass,

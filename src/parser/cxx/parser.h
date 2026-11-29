@@ -1082,8 +1082,6 @@ class Parser final {
       const std::vector<PendingNoexceptSpecifier>& pending);
   void completeFunctionDefinition(FunctionDefinitionAST* ast);
 
-  [[nodiscard]] static auto templateParameterDepthOf(Symbol* symbol) -> int;
-
   [[nodiscard]] auto getCurrentNonClassScope() const -> ScopeSymbol*;
 
   [[nodiscard]] auto scope() const -> ScopeSymbol*;

@@ -42,6 +42,7 @@
 
 #include <cmath>
 #include <format>
+#include <optional>
 #include <unordered_set>
 
 namespace cxx {
@@ -54,6 +55,9 @@ struct TypeDeducer {
   void deduceArraySize(S* var);
 
   template <typename S>
+  [[nodiscard]] auto initializedArrayType(S* var) -> const Type*;
+
+  template <typename S>
   [[nodiscard]] auto deduceAutoType(S* var) -> const Type*;
 
   template <typename S>
@@ -62,51 +66,56 @@ struct TypeDeducer {
       -> const Type*;
 
  private:
-  template <typename S>
-  void deduceArraySizeFromBraced(S* var, const UnboundedArrayType* ty,
-                                 BracedInitListAST* braced);
-  template <typename S>
-  void deduceArraySizeFromExpr(S* var, const UnboundedArrayType* ty,
-                               ExpressionAST* initExpr);
+  [[nodiscard]] auto boundFromBraced(const UnboundedArrayType* ty,
+                                     BracedInitListAST* braced)
+      -> std::optional<size_t>;
+  [[nodiscard]] auto boundFromInitializer(const UnboundedArrayType* ty,
+                                          ExpressionAST* initializer)
+      -> std::optional<size_t>;
 };
 
 template <typename S>
 void TypeDeducer::deduceArraySize(S* var) {
-  auto ty = type_cast<UnboundedArrayType>(var->type());
-  if (!ty) return;
-
-  auto initializer = var->initializer();
-  if (!initializer) return;
-
-  auto bracedInitList = Initializer{initializer}.bracedInitList();
-  if (bracedInitList) {
-    deduceArraySizeFromBraced(var, ty, bracedInitList);
-    return;
-  }
-
-  if (Initializer{initializer}.form() == InitializerForm::kParen) {
-    auto elementCount = Initializer{initializer}.arguments().size();
-    if (elementCount)
-      var->setType(
-          ctx.control->getBoundedArrayType(ty->elementType(), elementCount));
-    return;
-  }
-
-  auto initExpr = Initializer{initializer}.singleExpression();
-  if (initExpr) deduceArraySizeFromExpr(var, ty, initExpr);
+  var->setType(initializedArrayType(var));
 }
 
 template <typename S>
-void TypeDeducer::deduceArraySizeFromBraced(S* var,
-                                            const UnboundedArrayType* ty,
-                                            BracedInitListAST* braced) {
+auto TypeDeducer::initializedArrayType(S* var) -> const Type* {
+  auto ty = type_cast<UnboundedArrayType>(var->type());
+  if (!ty) return var->type();
+  auto bound = boundFromInitializer(ty, var->initializer());
+  if (!bound) return var->type();
+  return ctx.control->getBoundedArrayType(ty->elementType(), *bound);
+}
+
+auto TypeDeducer::boundFromInitializer(const UnboundedArrayType* ty,
+                                       ExpressionAST* initializer)
+    -> std::optional<size_t> {
+  if (!initializer) return std::nullopt;
+
+  if (auto bracedInitList = Initializer{initializer}.bracedInitList())
+    return boundFromBraced(ty, bracedInitList);
+
+  if (Initializer{initializer}.form() == InitializerForm::kParen) {
+    auto elementCount = Initializer{initializer}.arguments().size();
+    if (!elementCount) return std::nullopt;
+    return elementCount;
+  }
+
+  auto initExpr = Initializer{initializer}.singleExpression();
+  if (!initExpr) return std::nullopt;
+  auto bounded = type_cast<BoundedArrayType>(initExpr->type);
+  if (!bounded) return std::nullopt;
+  return bounded->size();
+}
+
+auto TypeDeducer::boundFromBraced(const UnboundedArrayType* ty,
+                                  BracedInitListAST* braced)
+    -> std::optional<size_t> {
   if (auto stringInit = stringLiteralInitialization(
           ctx.traits, ctx.isCxx(), ty, singleInitializerClause(braced));
-      stringInit && stringInit->compatible) {
-    var->setType(ctx.control->getBoundedArrayType(ty->elementType(),
-                                                  stringInit->elementCount));
-    return;
-  }
+      stringInit && stringInit->compatible)
+    return stringInit->elementCount;
 
   size_t currentIndex = 0;
   size_t maxIndex = 0;
@@ -124,17 +133,8 @@ void TypeDeducer::deduceArraySizeFromBraced(S* var,
     ++currentIndex;
   }
 
-  if (hasElements)
-    var->setType(
-        ctx.control->getBoundedArrayType(ty->elementType(), maxIndex + 1));
-}
-
-template <typename S>
-void TypeDeducer::deduceArraySizeFromExpr(S* var, const UnboundedArrayType* ty,
-                                          ExpressionAST* initExpr) {
-  if (auto bounded = type_cast<BoundedArrayType>(initExpr->type))
-    var->setType(
-        ctx.control->getBoundedArrayType(ty->elementType(), bounded->size()));
+  if (!hasElements) return std::nullopt;
+  return maxIndex + 1;
 }
 
 static auto deduceAutoReplacement(InitContext& ctx, const Type* P,
@@ -425,7 +425,8 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
                                           SpecifierAST* typeSpecifier) {
   if (initializer) var->setInitializer(initializer);
 
-  typeDeducer.deduceArraySize(var);
+  if (!namesTypeDependentVariable(ctx.unit, var))
+    typeDeducer.deduceArraySize(var);
   deducePlaceholderType(var, typeSpecifier, location);
 
   if (var->isConstexpr()) var->setType(ctx.traits.add_const(var->type()));
@@ -602,7 +603,8 @@ void InitDeclaratorChecker::recordConstantInitializer(
   auto constant = ConstExpressionAST::create(ctx.unit->arena());
   constant->expression = origin;
   constant->constValue = ctx.unit->arena()->make<ConstValue>(std::move(value));
-  constant->type = array ? var->type() : expression->type;
+  constant->type =
+      array ? typeDeducer.initializedArrayType(var) : expression->type;
   constant->valueCategory =
       array ? ValueCategory::kPrValue : expression->valueCategory;
   if (ctx.traits.has_manifestly_constant_evaluated_initializer(var)) {

@@ -41,18 +41,6 @@
 
 namespace cxx {
 namespace {
-[[nodiscard]] auto outOfClassDefinitionOf(FunctionSymbol* member)
-    -> FunctionSymbol* {
-  for (auto pattern = member; pattern;
-       pattern = symbol_cast<FunctionSymbol>(pattern->instantiationPattern())) {
-    auto definition = symbol_cast<FunctionSymbol>(pattern->definition());
-    if (!definition || definition == pattern) continue;
-    if (ast_cast<FunctionDefinitionAST>(definition->declaration()))
-      return definition;
-  }
-  return nullptr;
-}
-
 [[nodiscard]] auto isPrimaryTemplate(
     const std::vector<TemplateArgument>& templateArguments, int depth) -> bool {
   if (templateArguments.empty()) return false;
@@ -417,11 +405,10 @@ struct ASTRewriter::Instantiate {
 
   [[nodiscard]] auto patternClassSpecifier(ClassSymbol* symbol)
       -> ClassSpecifierAST* {
-    auto pattern = symbol_cast<ClassSymbol>(symbol->instantiationPattern());
-    if (!pattern || pattern == symbol) return nullptr;
-
-    auto definition = pattern->resolvedDefinition();
-
+    if (!symbol_cast<ClassSymbol>(symbol->instantiationPattern()))
+      return nullptr;
+    auto definition = symbol->instantiationTemplate();
+    if (definition == symbol) return nullptr;
     return ast_cast<ClassSpecifierAST>(definition->declaration());
   }
 
@@ -553,6 +540,7 @@ auto ASTRewriter::pendingBodyOf(FunctionDefinitionAST* definition,
                                 std::vector<TemplateArgument> arguments,
                                 ScopeSymbol* parentScope, int depth)
     -> std::unique_ptr<PendingInstantiation> {
+  if (!definition) return nullptr;
   return std::make_unique<PendingInstantiation>(
       PendingInstantiation{.pattern = definition,
                            .templateArguments = std::move(arguments),
@@ -1004,11 +992,9 @@ auto ASTRewriter::ensureCompleteClass(TranslationUnit* unit,
                                       ClassSymbol* classSymbol) -> bool {
   if (!classSymbol) return false;
   if (classSymbol->resolvedDefinition()->isComplete()) return true;
-  if (auto memberPattern =
-          symbol_cast<ClassSymbol>(classSymbol->instantiationPattern());
-      memberPattern &&
+  if (symbol_cast<ClassSymbol>(classSymbol->instantiationPattern()) &&
       (!classSymbol->isSpecialization() || classSymbol->isTemplatePattern())) {
-    auto pattern = memberPattern->resolvedDefinition();
+    auto pattern = classSymbol->instantiationTemplate();
     auto declaration = ast_cast<ClassSpecifierAST>(pattern->declaration());
     if (!declaration) return false;
     if (unit->isInstantiatingClass(classSymbol)) return false;
@@ -1022,11 +1008,8 @@ auto ASTRewriter::ensureCompleteClass(TranslationUnit* unit,
     rewriter.classInstanceToComplete_ = classSymbol;
     rewriter.binder_.setInstantiatingSymbol(
         classSymbol->isTemplatePattern() ? pattern->enclosingClass() : pattern);
-    for (auto oldScope = pattern->parent(), newScope = classSymbol->parent();
-         oldScope && newScope && oldScope->isClass() && newScope->isClass();
-         oldScope = oldScope->parent(), newScope = newScope->parent()) {
-      rewriter.remapScopeMembers(oldScope, newScope);
-    }
+    rewriter.remapEnclosingClasses(pattern->enclosingClass(),
+                                   classSymbol->enclosingClass());
     rewriter.addSymbolRemap(pattern, classSymbol);
     if (classSymbol->isTemplatePattern())
       rewriter.declaration(pattern->templateDeclaration());
@@ -1111,7 +1094,7 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
   ASTRewriter& rewrite;
   ClassSymbol* pattern;
   ClassSymbol* instanceClass;
-  TemplateDeclarationAST* classTemplateDecl;
+  int substitutionDepth;
 
   void instantiate() {
     attachMemberDefinitions();
@@ -1123,11 +1106,19 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
 
     for (auto member : pattern->members()) {
       if (auto field = symbol_cast<FieldSymbol>(member))
-        instantiateStaticDataMemberDefinition(field);
+        instantiateRequiredStaticDataMemberDefinition(field);
       if (auto variable = symbol_cast<VariableSymbol>(member))
         instantiateMemberVariableTemplateDefinition(variable);
       if (member->isEnumOrScopedEnum())
         instantiateMemberEnumerationDefinition(member);
+    }
+  }
+
+  void instantiateStaticDataMemberDefinitionOf(FieldSymbol* instanceField) {
+    for (auto field : views::members(pattern) | views::static_fields) {
+      if (rewrite.remapSymbol(field) != instanceField) continue;
+      instantiateStaticDataMemberDefinition(field, instanceField);
+      return;
     }
   }
 
@@ -1140,7 +1131,7 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
     rewriter.depth_ = depth;
     rewriter.inheritEnclosingTemplateArguments(instanceClass);
     rewriter.binder_.setInstantiatingSymbol(instantiating);
-    rewriter.remapScopeMembers(pattern, instanceClass);
+    rewriter.remapEnclosingClasses(definition->enclosingClass(), instanceClass);
     (void)rewriter.declaration(declaration);
   }
 
@@ -1176,26 +1167,16 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
         rewrite.unit_,
         symbol_cast<ClassSymbol>(rewrite.remapSymbol(memberClass))};
 
-    if (auto memberTemplateDecl =
+    if (auto memberTemplateDefinition =
             outOfClassMemberClassTemplateDefinition(memberClass)) {
-      instantiateDefinition(memberClass, memberClass, memberTemplateDecl,
-                            classTemplateDecl->depth);
+      instantiateDefinition(memberClass, memberTemplateDefinition,
+                            memberTemplateDefinition->templateDeclaration(),
+                            substitutionDepth);
       return;
     }
-
-    auto definition = symbol_cast<ClassSymbol>(memberClass->definition());
-    if (!definition || definition == memberClass) return;
-    auto templateDecl = definition->templateDeclaration();
-    if (!templateDecl) return;
-    auto declaration =
-        ast_cast<SimpleDeclarationAST>(templateDecl->declaration);
-    if (!declaration) return;
-    instantiateDefinition(definition, definition, declaration,
-                          templateDecl->depth);
   }
 
   void instantiateMemberClassSpecializations(ClassSymbol* memberClass) {
-    if (!classTemplateDecl) return;
     auto instance = symbol_cast<ClassSymbol>(rewrite.remapSymbol(memberClass));
     if (!instance || instance == memberClass) return;
     for (const auto& specialization :
@@ -1211,29 +1192,34 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
             return entry.symbol->canonical()->instantiationPattern() == partial;
           });
       if (instantiated) continue;
-      instantiateDefinition(pattern, partial, declaration,
-                            classTemplateDecl->depth);
+      instantiateDefinition(pattern, partial, declaration, substitutionDepth);
     }
   }
 
   [[nodiscard]] auto outOfClassMemberClassTemplateDefinition(
-      ClassSymbol* memberClass) const -> TemplateDeclarationAST* {
-    if (!classTemplateDecl) return nullptr;
+      ClassSymbol* memberClass) const -> ClassSymbol* {
     if (!memberClass->templateParameters()) return nullptr;
+    auto definition = memberClass->definingPattern();
     auto classSpecifier =
-        ast_cast<ClassSpecifierAST>(memberClass->declaration());
+        ast_cast<ClassSpecifierAST>(definition->declaration());
     if (!classSpecifier) return nullptr;
     if (!classSpecifier->nestedNameSpecifier) return nullptr;
-    return memberClass->templateDeclaration();
+    return definition;
   }
 
-  void instantiateStaticDataMemberDefinition(FieldSymbol* field) {
+  void instantiateRequiredStaticDataMemberDefinition(FieldSymbol* field) {
     if (!field->isStatic()) return;
     auto instanceField = symbol_cast<FieldSymbol>(rewrite.remapSymbol(field));
     if (!instanceField || instanceField == field) return;
     if (!instanceField->isDefinitionRequired()) return;
+    instantiateStaticDataMemberDefinition(field, instanceField);
+  }
+
+  void instantiateStaticDataMemberDefinition(FieldSymbol* field,
+                                             FieldSymbol* instanceField) {
     if (instanceField->definition()) return;
-    auto definition = field->definition();
+    auto definition =
+        symbol_cast<VariableSymbol>(out_of_class_definition_of(field));
     if (!definition) return;
     auto templateDecl = definition->templateDeclaration();
     if (!templateDecl) return;
@@ -1277,15 +1263,14 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
   }
 
   void instantiateMemberVariableTemplateDefinition(VariableSymbol* member) {
-    if (!classTemplateDecl) return;
     if (!member->isTemplatePattern()) return;
-    auto definition = member->definition();
-    if (!definition || definition == member) return;
+    auto definition =
+        symbol_cast<VariableSymbol>(out_of_class_definition_of(member));
+    if (!definition) return;
     if (instanceIsDefined(member)) return;
     auto templateDecl = definition->templateDeclaration();
     if (!templateDecl) return;
-    instantiateDefinition(pattern, definition, templateDecl,
-                          classTemplateDecl->depth);
+    instantiateDefinition(pattern, definition, templateDecl, substitutionDepth);
   }
 };
 
@@ -1296,9 +1281,9 @@ auto ASTRewriter::instantiationTarget(ClassSymbol* pattern,
   if (instanceClass->templateParameters()) return nullptr;
 
   auto instantiatedFrom = [pattern](ClassSymbol* candidate) {
-    auto instantiationPattern = candidate->instantiationPattern();
-    if (!instantiationPattern) return true;
-    return instantiationPattern->canonical() == pattern->canonical();
+    if (!candidate->instantiationPattern()) return true;
+    return candidate->instantiationTemplate()->canonical() ==
+           pattern->canonical();
   };
 
   if (!instantiatedFrom(instanceClass)) return nullptr;
@@ -1321,8 +1306,37 @@ void ASTRewriter::instantiateOutOfClassMemberDefinitions(
   remapScopeMembers(pattern, instanceClass);
 
   OutOfClassMemberDefinitions{*this, pattern, instanceClass,
-                              pattern->templateDeclaration()}
+                              template_parameter_depth_of(pattern)}
       .instantiate();
+}
+
+void ASTRewriter::completeStaticDataMemberType(TranslationUnit* unit,
+                                               FieldSymbol* field) {
+  if (field->definition()) return;
+  if (!type_cast<UnboundedArrayType>(field->type())) return;
+  if (is_declared_specialization(unit, field)) return;
+  auto instanceClass = symbol_cast<ClassSymbol>(field->parent());
+  if (!instanceClass) return;
+  if (isEnclosedInDependentTemplate(unit, instanceClass,
+                                    /*stopAtConcreteSpecialization=*/true))
+    return;
+  if (field->hasPendingInitializer()) {
+    requireFieldInitializer(unit, field);
+    return;
+  }
+  auto pattern = instanceClass->instantiationTemplate();
+  if (!pattern) return;
+  auto arguments = instanceClass->instantiationSubstitutionArguments();
+  if (arguments.empty()) return;
+  TranslationUnit::TemplateInstantiationScope instantiation{unit};
+  if (instantiation.exceedsMaximumDepth()) return;
+  auto rewriter = ASTRewriter{
+      unit, unit->globalScope(),
+      std::vector<TemplateArgument>(arguments.begin(), arguments.end())};
+  rewriter.remapScopeMembers(pattern, instanceClass);
+  OutOfClassMemberDefinitions{rewriter, pattern, instanceClass,
+                              template_parameter_depth_of(pattern)}
+      .instantiateStaticDataMemberDefinitionOf(field);
 }
 
 auto ASTRewriter::pendingBodyFromPattern(FunctionSymbol* function)
@@ -1341,7 +1355,8 @@ auto ASTRewriter::pendingMemberBody(FunctionSymbol* member)
   auto pattern = symbol_cast<FunctionSymbol>(member->instantiationPattern());
   if (!pattern || pattern->isFriend()) return nullptr;
 
-  auto definition = outOfClassDefinitionOf(pattern);
+  auto definition =
+      symbol_cast<FunctionSymbol>(out_of_class_definition_of(pattern));
   if (!definition) return nullptr;
 
   auto arguments = instanceClass->instantiationSubstitutionArguments();
@@ -1357,28 +1372,17 @@ auto ASTRewriter::pendingSpecializationBody(FunctionSymbol* specialization,
   auto entry = specialization_entry_of(primary, specialization);
   if (!entry) return nullptr;
 
-  if (auto definition = outOfClassDefinitionOf(primary)) {
-    auto templateDeclaration = definition->templateDeclaration();
-    if (!templateDeclaration) return nullptr;
-    return pendingBodyOf(
-        ast_cast<FunctionDefinitionAST>(definition->declaration()),
-        entry->arguments, enclosingNonClassScope(definition),
-        templateDeclaration->depth);
-  }
-
-  auto memberTemplatePattern =
-      symbol_cast<FunctionSymbol>(primary->instantiationPattern());
-  if (!memberTemplatePattern) return nullptr;
-
-  auto definition = outOfClassDefinitionOf(memberTemplatePattern);
+  auto definition =
+      symbol_cast<FunctionSymbol>(out_of_class_definition_of(primary));
   if (!definition) return nullptr;
 
-  auto memberTemplateDeclaration = primary->templateDeclaration();
-  if (!memberTemplateDeclaration) return nullptr;
+  auto templateDeclaration = definition->templateDeclaration();
+  if (!templateDeclaration) return nullptr;
 
   return pendingBodyOf(
       ast_cast<FunctionDefinitionAST>(definition->declaration()),
-      entry->arguments, primary->parent(), memberTemplateDeclaration->depth);
+      entry->arguments, enclosingNonClassScope(definition),
+      templateDeclaration->depth);
 }
 
 void ASTRewriter::attachPatternDefinition(TranslationUnit* unit,

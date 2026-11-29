@@ -160,6 +160,9 @@ struct ASTRewriter::SpecifierVisitor : VisitorBase {
       ElaboratedTypeSpecifierAST* pattern, ElaboratedTypeSpecifierAST* copy)
       -> bool;
 
+  [[nodiscard]] auto bindsNothingAtDefinition(
+      ElaboratedTypeSpecifierAST* pattern) const -> bool;
+
   struct ClassDefinition {
     enum class Publication { None, Scope, Specialization };
 
@@ -879,6 +882,12 @@ auto ASTRewriter::SpecifierVisitor::operator()(UnderlyingTypeSpecifierAST* ast)
   return copy;
 }
 
+auto ASTRewriter::SpecifierVisitor::bindsNothingAtDefinition(
+    ElaboratedTypeSpecifierAST* pattern) const -> bool {
+  if (pattern->symbol) return false;
+  return !isDependent(translationUnit(), pattern->nestedNameSpecifier);
+}
+
 auto ASTRewriter::SpecifierVisitor::instantiateClassDeclaration(
     ElaboratedTypeSpecifierAST* pattern, ElaboratedTypeSpecifierAST* copy)
     -> bool {
@@ -932,6 +941,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(ElaboratedTypeSpecifierAST* ast)
   copy->declaredSymbol = ast->declaredSymbol;
 
   if (declSpecs && declSpecs->isFriend && templateHead) {
+    if (bindsNothingAtDefinition(ast)) return copy;
     binder()->bind(copy, *declSpecs, /*isDeclaration=*/true);
     return copy;
   }

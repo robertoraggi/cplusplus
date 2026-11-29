@@ -1097,6 +1097,7 @@ auto IsDependent::operator()(IdExpressionAST* ast) -> bool {
     return true;
 
   if (namesDependentTemplateParameter(ast->symbol)) return true;
+  if (namesTypeDependentVariable(unit, ast->symbol)) return true;
 
   if (auto enumerator = symbol_cast<EnumeratorSymbol>(ast->symbol)) {
     if (isDependent(enumerator->type())) return true;
@@ -1109,7 +1110,6 @@ auto IsDependent::operator()(IdExpressionAST* ast) -> bool {
     if (isDependent(field->type())) return true;
   }
   if (auto var = symbol_cast<VariableSymbol>(ast->symbol)) {
-    if (namesTypeDependentPredefinedVariable(unit, var)) return true;
     if (hasValueDependentInitializer(var)) return true;
     if (isDependent(var->type())) return true;
   }
@@ -1635,11 +1635,27 @@ auto isEnclosedInDependentTemplate(TranslationUnit* unit, ScopeSymbol* scope,
       scope, stopAtConcreteSpecialization);
 }
 
-auto namesTypeDependentPredefinedVariable(TranslationUnit* unit, Symbol* symbol)
-    -> bool {
+namespace {
+[[nodiscard]] auto namesPredefinedVariableOfTemplate(TranslationUnit* unit,
+                                                     Symbol* symbol) -> bool {
   if (!is_function_local_predefined_variable(symbol)) return false;
   return isEnclosedInDependentTemplate(unit, symbol->parent(),
                                        /*stopAtConcreteSpecialization=*/true);
+}
+
+[[nodiscard]] auto namesUnknownBoundStaticMemberOfCurrentInstantiation(
+    TranslationUnit* unit, Symbol* symbol) -> bool {
+  auto field = symbol_cast<FieldSymbol>(symbol);
+  if (!field || !field->isStatic()) return false;
+  if (!type_cast<UnboundedArrayType>(field->type())) return false;
+  return isEnclosedInDependentTemplate(unit, field->parent(),
+                                       /*stopAtConcreteSpecialization=*/true);
+}
+}  // namespace
+
+auto namesTypeDependentVariable(TranslationUnit* unit, Symbol* symbol) -> bool {
+  if (namesPredefinedVariableOfTemplate(unit, symbol)) return true;
+  return namesUnknownBoundStaticMemberOfCurrentInstantiation(unit, symbol);
 }
 
 auto isDependentTypeParameterSymbol(Symbol* symbol) -> bool {
