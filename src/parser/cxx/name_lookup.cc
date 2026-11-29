@@ -1185,7 +1185,7 @@ class ClassMemberLookupSearch {
     LookupSet lookupSet;
   };
 
-  using DerivationPath = std::unordered_set<ClassSymbol*>;
+  using DerivationPath = InlinePointerSet<ClassSymbol*, 16>;
 
   [[nodiscard]] auto addSubobject(ClassSymbol* type) -> int {
     subobjects_.push_back({.type = type->resolvedDefinition()});
@@ -1222,7 +1222,7 @@ class ClassMemberLookupSearch {
     addBaseSubobjects(index, path);
     frames.push_back(
         {.subobject = index,
-         .entersDerivationPath = path.insert(subobjects_[index].type).second});
+         .entersDerivationPath = path.insert(subobjects_[index].type)});
   }
 
   [[nodiscard]] auto popFrame(std::vector<Frame>& frames, DerivationPath& path)

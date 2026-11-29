@@ -57,7 +57,7 @@ void ASTRewriter::addSymbolRemap(Symbol* oldSym, Symbol* newSym) {
   if (!oldSym || !newSym || oldSym == newSym) return;
   if (!newSym->instantiationPattern()) newSym->setInstantiationPattern(oldSym);
   if (!templateNameDenotes(oldSym, newSym)) return;
-  symbolRemap_[oldSym] = newSym;
+  symbolRemap_.insert_or_assign(oldSym, newSym);
 }
 
 void ASTRewriter::remapStructuredBindingSymbols(
@@ -79,14 +79,13 @@ void ASTRewriter::remapStructuredBindingSymbols(
 
 auto ASTRewriter::remapSymbol(Symbol* sym) const -> Symbol* {
   if (!sym) return nullptr;
-  auto it = symbolRemap_.find(sym);
-  if (it != symbolRemap_.end()) return it->second;
+  if (auto remapped = symbolRemap_.find(sym)) return *remapped;
 
   if (auto ovl = symbol_cast<OverloadSetSymbol>(sym)) {
     for (auto func : ovl->functions()) {
-      auto remappedIt = symbolRemap_.find(func);
-      if (remappedIt == symbolRemap_.end()) continue;
-      auto remapped = remappedIt->second;
+      auto remappedFunction = symbolRemap_.find(func);
+      if (!remappedFunction) continue;
+      auto remapped = *remappedFunction;
       for (auto scope = remapped->parent(); scope; scope = scope->parent()) {
         if (scope->isTemplateParameters()) continue;
         for (auto candidate : scope->find(ovl->name())) {

@@ -573,9 +573,8 @@ void TranslationUnit::cacheConstraintSatisfaction(
 auto TranslationUnit::hasNonDependentTemplateArguments(
     UnqualifiedIdAST* templateId, TemplateParametersSymbol* parameters) const
     -> bool {
-  auto it = nonDependentTemplateArguments_.find(templateId);
-  if (it == nonDependentTemplateArguments_.end()) return false;
-  return it->second == parameters;
+  auto remembered = nonDependentTemplateArguments_.find(templateId);
+  return remembered && *remembered == parameters;
 }
 
 void TranslationUnit::addNonDependentTemplateArguments(

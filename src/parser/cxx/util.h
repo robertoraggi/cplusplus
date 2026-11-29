@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <unordered_set>
@@ -74,6 +75,127 @@ class InsertionOrderedSet {
 
   std::vector<T, Allocator> elements_;
   std::unordered_set<T, std::hash<T>, std::equal_to<T>, Allocator> index_;
+};
+
+template <typename Key, typename Value>
+class PointerMap {
+ public:
+  [[nodiscard]] auto size() const -> std::size_t { return size_; }
+  [[nodiscard]] auto empty() const -> bool { return size_ == 0; }
+
+  [[nodiscard]] auto find(Key key) const -> const Value* {
+    if (slots_.empty()) return nullptr;
+    for (auto index = slotOf(key);; index = (index + 1) & mask()) {
+      const auto& slot = slots_[index];
+      if (slot.key == key) return &slot.value;
+      if (!slot.key) return nullptr;
+    }
+  }
+
+  [[nodiscard]] auto contains(Key key) const -> bool {
+    return find(key) != nullptr;
+  }
+
+  auto insert(Key key, Value value) -> bool {
+    auto& slot = slotFor(key);
+    if (slot.key) return false;
+    slot = {key, std::move(value)};
+    ++size_;
+    return true;
+  }
+
+  void insert_or_assign(Key key, Value value) {
+    auto& slot = slotFor(key);
+    if (!slot.key) ++size_;
+    slot = {key, std::move(value)};
+  }
+
+ private:
+  struct Slot {
+    Key key = nullptr;
+    [[no_unique_address]] Value value{};
+  };
+
+  [[nodiscard]] auto mask() const -> std::size_t { return slots_.size() - 1; }
+
+  [[nodiscard]] auto slotOf(Key key) const -> std::size_t {
+    const auto bits = reinterpret_cast<std::uintptr_t>(key);
+    const auto mixed = static_cast<std::uint64_t>(bits) * 0x9e3779b97f4a7c15ull;
+    return static_cast<std::size_t>(mixed >> 32) & mask();
+  }
+
+  [[nodiscard]] auto slotFor(Key key) -> Slot& {
+    if ((size_ + 1) * 4 > slots_.size() * 3) grow();
+    for (auto index = slotOf(key);; index = (index + 1) & mask()) {
+      auto& slot = slots_[index];
+      if (slot.key == key || !slot.key) return slot;
+    }
+  }
+
+  void grow() {
+    auto previous = std::move(slots_);
+    slots_.assign(std::max<std::size_t>(16, previous.size() * 2), Slot{});
+    for (auto& slot : previous) {
+      if (!slot.key) continue;
+      auto index = slotOf(slot.key);
+      while (slots_[index].key) index = (index + 1) & mask();
+      slots_[index] = std::move(slot);
+    }
+  }
+
+  std::vector<Slot> slots_;
+  std::size_t size_ = 0;
+};
+
+template <typename Key>
+class PointerSet {
+ public:
+  [[nodiscard]] auto size() const -> std::size_t { return keys_.size(); }
+  [[nodiscard]] auto empty() const -> bool { return keys_.empty(); }
+  [[nodiscard]] auto contains(Key key) const -> bool {
+    return keys_.contains(key);
+  }
+  auto insert(Key key) -> bool { return keys_.insert(key, {}); }
+
+ private:
+  struct Present {};
+  PointerMap<Key, Present> keys_;
+};
+
+template <typename Key, std::size_t InlineCapacity>
+class InlinePointerSet {
+ public:
+  [[nodiscard]] auto contains(Key key) const -> bool {
+    if (!overflow_.empty()) return overflow_.contains(key);
+    return std::ranges::contains(inline_.begin(), inline_.begin() + size_, key);
+  }
+
+  auto insert(Key key) -> bool {
+    if (contains(key)) return false;
+    if (overflow_.empty() && size_ < inline_.size()) {
+      inline_[size_++] = key;
+      return true;
+    }
+    if (overflow_.empty()) overflow_.insert(inline_.begin(), inline_.end());
+    overflow_.insert(key);
+    return true;
+  }
+
+  void erase(Key key) {
+    if (!overflow_.empty()) {
+      overflow_.erase(key);
+      return;
+    }
+    const auto last = inline_.begin() + size_;
+    auto position = std::find(inline_.begin(), last, key);
+    if (position == last) return;
+    *position = inline_[--size_];
+  }
+
+ private:
+  std::array<Key, InlineCapacity> inline_;
+  std::unordered_set<Key> overflow_;
+  std::size_t size_ = 0;
 };
 
 }  // namespace cxx
