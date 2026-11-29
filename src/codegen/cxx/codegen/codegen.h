@@ -365,8 +365,14 @@ class Codegen {
     NonAddressableAccess iftrue;
     NonAddressableAccess iffalse;
   };
-  [[nodiscard]] auto bitFieldAccess(ExpressionAST* expression)
-      -> std::optional<BitFieldAccess>;
+  [[nodiscard]] auto nonAddressableAccess(ExpressionAST* expression)
+      -> std::optional<NonAddressableAccess>;
+  [[nodiscard]] auto loadNonAddressable(SourceLocation loc,
+                                        const NonAddressableAccess& access,
+                                        ir::TypeRef resultType) -> ir::ValueRef;
+  void storeNonAddressable(SourceLocation loc,
+                           const NonAddressableAccess& access,
+                           ir::ValueRef value);
   [[nodiscard]] auto uncapturedStructuredBindingAlias(Symbol* symbol) const
       -> VariableSymbol*;
   [[nodiscard]] static auto bitfieldInfo(const ClassSymbol* owner,
