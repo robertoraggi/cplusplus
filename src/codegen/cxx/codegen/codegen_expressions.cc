@@ -1707,6 +1707,11 @@ auto Codegen::ExpressionVisitor::incrementedValue(SourceLocation loc,
                                                   ir::ValueRef value)
     -> ir::ValueRef {
   auto valueType = gen.convertType(type);
+  if (gen.traits.is_bool(type)) {
+    auto one = gen.emitter_.constantInt(loc, valueType, 1);
+    if (op == TokenKind::T_PLUS_PLUS) return one;
+    return gen.emitter_.binaryOp(loc, ir::BinaryOp::XorInt, value, one);
+  }
   const auto step = op == TokenKind::T_MINUS_MINUS ? -1 : 1;
   if (gen.traits.is_floating_point(type)) {
     auto amount = gen.emitter_.constantLiteral(
@@ -2496,7 +2501,7 @@ auto Codegen::ExpressionVisitor::emitUnaryOpIncrDecr(UnaryExpressionAST* ast)
     return emitUnaryOpIncrDecrFloat(ast, expressionResult);
   }
 
-  if (gen.traits.is_arithmetic(ast->expression->type)) {
+  if (gen.traits.is_integral_or_unscoped_enum(ast->expression->type)) {
     return emitUnaryOpIncrDecrIntegral(ast, expressionResult);
   }
 
