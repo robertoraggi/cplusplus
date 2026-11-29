@@ -572,9 +572,11 @@ auto ASTRewriter::paste(TranslationUnit* unit, ScopeSymbol* scope,
 }
 
 void ASTRewriter::adoptPastedSymbol(Symbol* symbol) {
-  auto scope = binder_.scope();
-  symbol->setParent(scope);
-  scope->addSymbol(symbol);
+  auto declaringScope = symbol->parent();
+  auto pastedScope = symbol_cast<ScopeSymbol>(remapSymbol(declaringScope));
+  if (!pastedScope || pastedScope == declaringScope) return;
+  symbol->setParent(pastedScope);
+  pastedScope->addSymbol(symbol);
 }
 
 auto ASTRewriter::substituteDefaultTypeId(

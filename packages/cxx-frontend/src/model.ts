@@ -503,7 +503,14 @@ function decodeMeta_Parameter(value: any, owner: ModelOwner): Meta_Parameter {
 function decodeVariant(
   value: any,
   owner: ModelOwner,
-): Type | Symbol | Meta_ConstExpr | Meta_Parameter | ConstAddress | undefined {
+):
+  | Type
+  | Symbol
+  | Meta_ConstExpr
+  | Meta_Parameter
+  | ConstAddress
+  | DataMemberDescription
+  | undefined {
   switch (value.index) {
     case 0:
       return typeOf(value.value, owner);
@@ -515,6 +522,8 @@ function decodeVariant(
       return decodeMeta_Parameter(value.value, owner);
     case 4:
       return objOf(value.value, owner, ConstAddress);
+    case 5:
+      return objOf(value.value, owner, DataMemberDescription);
     default:
       return value.value;
   }
@@ -843,7 +852,8 @@ const ConstComplexSlotBase = InitializerListSlotBase + 4;
 const ConstObjectSlotBase = ConstComplexSlotBase + 2;
 const ConstStorageSlotBase = ConstObjectSlotBase + 6;
 const MetaSlotBase = ConstStorageSlotBase + 4;
-const ConstAddressSlotBase = MetaSlotBase + 1;
+const DataMemberDescriptionSlotBase = MetaSlotBase + 1;
+const ConstAddressSlotBase = DataMemberDescriptionSlotBase + 6;
 const ConstLabelAddressSlotBase = ConstAddressSlotBase + 18;
 const ASTSlotBase = 0;
 const AttributeSpecifierASTSlotBase = ASTSlotBase + 3;
@@ -1338,10 +1348,50 @@ export class ConstStorage extends ModelObject {
 /** @category Constant Values */
 export class Meta extends ModelObject {
   get value():
-    Type | Symbol | Meta_ConstExpr | Meta_Parameter | ConstAddress | undefined {
+    | Type
+    | Symbol
+    | Meta_ConstExpr
+    | Meta_Parameter
+    | ConstAddress
+    | DataMemberDescription
+    | undefined {
     return decodeVariant(
       cxx.readMiscVal(this.handle, MetaSlotBase + 0),
       this.modelOwner,
+    );
+  }
+}
+/** @category Constant Values */
+export class DataMemberDescription extends ModelObject {
+  get type(): Type | undefined {
+    return typeOf(
+      cxx.readMisc(this.handle, DataMemberDescriptionSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get name(): Identifier | undefined {
+    return nameOf(
+      cxx.readMisc(this.handle, DataMemberDescriptionSlotBase + 1),
+      this.modelOwner,
+    );
+  }
+  get alignment(): number | undefined {
+    return cxx.readMiscVal(this.handle, DataMemberDescriptionSlotBase + 2) as
+      number | undefined;
+  }
+  get bitWidth(): number | undefined {
+    return cxx.readMiscVal(this.handle, DataMemberDescriptionSlotBase + 3) as
+      number | undefined;
+  }
+  get noUniqueAddress(): boolean {
+    return cxx.readMisc(this.handle, DataMemberDescriptionSlotBase + 4) !== 0;
+  }
+  get annotations(): Iterable<Meta> {
+    return miscItems(
+      this.modelOwner,
+      this.handle,
+      DataMemberDescriptionSlotBase + 5,
+      (item: any) => objAt(item, this.modelOwner, Meta),
     );
   }
 }
@@ -14229,7 +14279,10 @@ export type WellKnownName =
   | "type_order"
   | "exception"
   | "_S_exception_cvt_to_utf8"
-  | "_S_exception_cvt_from_utf8";
+  | "_S_exception_cvt_from_utf8"
+  | "data_member_spec"
+  | "is_data_member_spec"
+  | "define_aggregate";
 const wellKnownNameNames: Record<number, WellKnownName> = {
   0: "none",
   1: "std",
@@ -14492,6 +14545,9 @@ const wellKnownNameNames: Record<number, WellKnownName> = {
   258: "exception",
   259: "_S_exception_cvt_to_utf8",
   260: "_S_exception_cvt_from_utf8",
+  261: "data_member_spec",
+  262: "is_data_member_spec",
+  263: "define_aggregate",
 };
 /** @category Enumerations */
 export type AccessSpecifier = "Public" | "Protected" | "Private";

@@ -1525,8 +1525,10 @@ auto ASTInterpreter::executeFunction(
       if (argument == frame.locals.end()) return {};
       arguments.push_back(argument->second->value());
     }
+    frames_.push_back(std::move(frame));
     auto value = reflection.call(builtin, arguments, evaluationScope_, this,
                                  object, function);
+    popFrame();
     if (!value) {
       if (!aborted_) reflection.throwFailure(function, evaluationScope_, this);
       return {};

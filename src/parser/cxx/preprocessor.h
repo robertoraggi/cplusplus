@@ -64,6 +64,7 @@ class Preprocessor final : public SourceResolver {
   [[nodiscard]] auto diagnosticsClient() const -> DiagnosticsClient*;
 
   [[nodiscard]] auto language() const -> LanguageKind;
+  [[nodiscard]] auto isIdentifier(std::string_view spelling) const -> bool;
   void setLanguage(LanguageKind lang);
 
   [[nodiscard]] auto cplusplusVersion() const -> long;

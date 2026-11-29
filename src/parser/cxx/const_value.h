@@ -43,7 +43,9 @@
 
 namespace cxx {
 class TypeTraits;
+class Identifier;
 class Meta;
+class DataMemberDescription;
 class InitializerList;
 class ConstComplex;
 class ConstObject;
@@ -288,8 +290,19 @@ class Meta {
   };
 
   std::variant<const Type*, const Symbol*, ConstExpr, Parameter,
-               std::shared_ptr<ConstAddress>>
+               std::shared_ptr<ConstAddress>,
+               std::shared_ptr<DataMemberDescription>>
       value;
+};
+
+class DataMemberDescription {
+ public:
+  const Type* type = nullptr;
+  const Identifier* name = nullptr;
+  std::optional<int> alignment;
+  std::optional<int> bitWidth;
+  bool noUniqueAddress = false;
+  std::vector<Meta> annotations;
 };
 
 class ConstAddress {

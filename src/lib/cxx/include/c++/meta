@@ -30,6 +30,7 @@
 #include <exception>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <source_location>
 #include <span>
@@ -349,7 +350,31 @@ consteval info reflect_object(T& expr);
 template <class T>
 consteval info reflect_function(T& fn);
 
-struct data_member_options;
+struct data_member_options {
+  struct __name_type {
+    template <class T>
+      requires constructible_from<u8string, T>
+    consteval __name_type(T&& value)
+        : __is_u8_(true), __u8_(std::forward<T>(value)) {}
+
+    template <class T>
+      requires constructible_from<string, T>
+    consteval __name_type(T&& value)
+        : __is_u8_(false), __ordinary_(std::forward<T>(value)) {}
+
+   private:
+    bool __is_u8_;
+    u8string __u8_;
+    string __ordinary_;
+    info __consteval_only_ = {};
+  };
+
+  optional<__name_type> name;
+  optional<int> alignment;
+  optional<int> bit_width;
+  bool no_unique_address = false;
+  vector<info> annotations;
+};
 consteval info data_member_spec(info type, data_member_options options);
 consteval bool is_data_member_spec(info r);
 template <reflection_range R = initializer_list<info>>

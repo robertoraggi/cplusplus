@@ -1156,7 +1156,10 @@ class Token;
   V(TYPE_ORDER, "type_order")                                                 \
   V(EXCEPTION, "exception")                                                   \
   V(_S_EXCEPTION_CVT_TO_UTF8, "_S_exception_cvt_to_utf8")                     \
-  V(_S_EXCEPTION_CVT_FROM_UTF8, "_S_exception_cvt_from_utf8")
+  V(_S_EXCEPTION_CVT_FROM_UTF8, "_S_exception_cvt_from_utf8")                 \
+  V(DATA_MEMBER_SPEC, "data_member_spec")                                     \
+  V(IS_DATA_MEMBER_SPEC, "is_data_member_spec")                               \
+  V(DEFINE_AGGREGATE, "define_aggregate")
 
 #define FOR_EACH_TOKEN_ALIAS(V)    \
   V(RESTRICT, __RESTRICT__)        \

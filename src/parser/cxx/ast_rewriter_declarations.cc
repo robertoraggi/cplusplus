@@ -606,6 +606,11 @@ auto ASTRewriter::DeclarationVisitor::operator()(AliasDeclarationAST* ast)
 
 auto ASTRewriter::DeclarationVisitor::operator()(OpaqueEnumDeclarationAST* ast)
     -> DeclarationAST* {
+  if (rewrite.pastingCheckedBody_ && ast->symbol) {
+    rewrite.adoptPastedSymbol(ast->symbol);
+    return ast;
+  }
+
   auto copy = OpaqueEnumDeclarationAST::create(arena());
 
   copy->enumLoc = ast->enumLoc;

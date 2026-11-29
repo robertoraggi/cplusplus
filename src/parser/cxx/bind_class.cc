@@ -23,6 +23,7 @@
 #include <cxx/binder.h>
 #include <cxx/control.h>
 #include <cxx/decl_specs.h>
+#include <cxx/memory_layout.h>
 #include <cxx/name_lookup.h>
 #include <cxx/names.h>
 #include <cxx/substitution.h>
@@ -74,6 +75,51 @@ struct [[nodiscard]] Binder::BindClass {
 
 void Binder::bind(ClassSpecifierAST* ast, DeclSpecs& declSpecs) {
   BindClass{*this, ast, declSpecs}.bind();
+}
+
+auto Binder::defineAggregate(
+    ClassSymbol* classSymbol,
+    std::span<const std::shared_ptr<DataMemberDescription>> members,
+    SourceLocation location) -> std::expected<bool, std::string> {
+  if (auto primary = classSymbol->primaryTemplateSymbol())
+    primary->clearPendingInstantiation(classSymbol);
+  classSymbol->setInstantiationPattern(nullptr);
+  setDefinition(classSymbol->canonical(), classSymbol);
+
+  auto _ = ScopeGuard{this};
+  setScope(classSymbol);
+
+  if (classSymbol->name()) {
+    auto injected =
+        control()->newInjectedClassNameSymbol(classSymbol, location);
+    injected->setName(classSymbol->name());
+    injected->setType(classSymbol->type());
+    injected->setClassSymbol(classSymbol);
+    classSymbol->addSymbol(injected);
+  }
+
+  {
+    ClassBodyGuard classBody{this, classSymbol, AccessSpecifier::kPublic};
+    for (const auto& member : members) {
+      auto field = control()->newFieldSymbol(classSymbol, location);
+      applyAccessSpecifier(field);
+      field->setName(member->name);
+      field->setType(member->type);
+      field->setNoUniqueAddress(member->noUniqueAddress);
+      if (auto alignment = control()->memoryLayout()->alignmentOf(member->type))
+        field->setAlignment(*alignment);
+      if (member->bitWidth) {
+        field->setBitField(true);
+        field->setBitFieldWidth(
+            ConstValue{ConstInt{std::intmax_t{*member->bitWidth}}});
+      }
+      if (member->alignment) field->setExplicitAlignment(*member->alignment);
+      classSymbol->addSymbol(field);
+    }
+    complete(classSymbol);
+  }
+
+  return buildRecordLayout(classSymbol);
 }
 
 auto Binder::resolveClassSpecialization(ClassSymbol* primary,

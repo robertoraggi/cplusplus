@@ -102,9 +102,14 @@ class SemanticEncoder final : public SemanticEncoderBase {
     return ConstRef{constNodeRef(value, 5)};
   }
 
+  [[nodiscard]] auto constRef(
+      const std::shared_ptr<cxx::DataMemberDescription>& value) -> ConstRef {
+    return ConstRef{constNodeRef(value, 6)};
+  }
+
   [[nodiscard]] auto constRef(const std::shared_ptr<cxx::ConstStorage>& value)
       -> ConstRef {
-    return ConstRef{constNodeRef(value, 6)};
+    return ConstRef{constNodeRef(value, 7)};
   }
 
   template <typename T>
@@ -785,6 +790,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
   void writecxxConstComplex(ByteWriter& out, const cxx::ConstComplex* self);
   void writecxxConstFloat16(ByteWriter& out, const cxx::ConstFloat16* self);
   void writecxxMetaParameter(ByteWriter& out, const cxx::Meta::Parameter* self);
+  void writecxxDataMemberDescription(ByteWriter& out,
+                                     const cxx::DataMemberDescription* self);
   void writecxxTemplateSpecialization(ByteWriter& out,
                                       const cxx::TemplateSpecialization* self);
   void writecxxInstantiationError(ByteWriter& out,
@@ -1498,6 +1505,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
   void readcxxConstComplex(ByteReader& in, cxx::ConstComplex* self);
   void readcxxConstFloat16(ByteReader& in, cxx::ConstFloat16* self);
   void readcxxMetaParameter(ByteReader& in, cxx::Meta::Parameter* self);
+  void readcxxDataMemberDescription(ByteReader& in,
+                                    cxx::DataMemberDescription* self);
   void readcxxTemplateSpecialization(ByteReader& in,
                                      cxx::TemplateSpecialization* self);
   void readcxxInstantiationError(ByteReader& in, cxx::InstantiationError* self);

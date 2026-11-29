@@ -61,6 +61,14 @@ class ASTInterpreter {
     return evaluationPoint_;
   }
 
+  [[nodiscard]] auto constevalBlock() const -> ConstevalBlockDeclarationAST* {
+    return constevalBlock_;
+  }
+
+  void setConstevalBlock(ConstevalBlockDeclarationAST* block) {
+    constevalBlock_ = block;
+  }
+
   void setDefaultInitializerContext(DefaultInitializerContext context) {
     defaultInitializerContext_ = context;
     if (context.scope) evaluationScope_ = context.scope;
@@ -1090,6 +1098,7 @@ class ASTInterpreter {
   FunctionSymbol* currentFunction_ = nullptr;
   ScopeSymbol* evaluationScope_ = nullptr;
   SourceLocation evaluationPoint_;
+  ConstevalBlockDeclarationAST* constevalBlock_ = nullptr;
   DefaultInitializerContext defaultInitializerContext_;
 
   [[nodiscard]] auto hasConstantEvaluationContext(

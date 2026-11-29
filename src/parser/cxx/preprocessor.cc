@@ -4607,6 +4607,17 @@ void Preprocessor::setLanguage(LanguageKind lang) {
   }
 }
 
+auto Preprocessor::isIdentifier(std::string_view spelling) const -> bool {
+  Lexer lexer{spelling, d->language_};
+  lexer.setPreprocessing(true);
+  if (lexer.next() != TokenKind::T_IDENTIFIER) return false;
+  if (lexer.tokenPos() != 0 || lexer.tokenLength() != spelling.size())
+    return false;
+  if (!lexer.tokenIsClean()) return false;
+  return Lexer::classifyKeyword(spelling, d->language_, d->targetArch_) ==
+         TokenKind::T_IDENTIFIER;
+}
+
 auto Preprocessor::cplusplusVersion() const -> long {
   return d->cplusplusVersion_;
 }

@@ -833,7 +833,7 @@ auto TypeTraits::parent_of(Symbol* symbol) const -> Symbol* {
 
 auto TypeTraits::is_enumerable(const Type* type) -> bool {
   if (!type) return false;
-  if (is_class_or_union(type)) return is_complete(type);
+  if (is_class_or_union(type)) return require_complete_class(type);
   auto entity = entity_of(type);
   return entity && visit(EnumerationScope{}, entity) != nullptr;
 }
