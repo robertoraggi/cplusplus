@@ -307,8 +307,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(SimpleDeclarationAST* ast)
     -> DeclarationAST* {
   auto copy = SimpleDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto declSpecifierListCtx = DeclSpecs{rewrite.unit_};
   declSpecifierListCtx.templateHead = templateHead;
@@ -376,8 +375,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(AsmDeclarationAST* ast)
     -> DeclarationAST* {
   auto copy = AsmDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->asmQualifierList =
       rewrite.rewriteList(ast->asmQualifierList, &ASTRewriter::asmQualifier);
@@ -481,8 +479,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(UsingDirectiveAST* ast)
     -> DeclarationAST* {
   auto copy = UsingDirectiveAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->usingLoc = ast->usingLoc;
   copy->namespaceLoc = ast->namespaceLoc;
@@ -559,13 +556,12 @@ auto ASTRewriter::DeclarationVisitor::operator()(AliasDeclarationAST* ast)
   copy->usingLoc = ast->usingLoc;
   copy->identifierLoc = ast->identifierLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->equalLoc = ast->equalLoc;
 
-  copy->gnuAttributeList = rewrite.rewriteList(
-      ast->gnuAttributeList, &ASTRewriter::attributeSpecifier);
+  copy->gnuAttributeList =
+      rewrite.attributeSpecifierList(ast->gnuAttributeList);
 
   copy->typeId = rewrite.typeId(ast->typeId);
   copy->semicolonLoc = ast->semicolonLoc;
@@ -615,8 +611,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(OpaqueEnumDeclarationAST* ast)
   copy->enumLoc = ast->enumLoc;
   copy->classLoc = ast->classLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->nestedNameSpecifier =
       rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);
@@ -665,8 +660,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
     functionTemplateHead = rewrite.rewriteMemberTemplateHead(patternFunction);
   }
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto declSpecifierListCtx = DeclSpecs{rewrite.unit_};
   declSpecifierListCtx.templateHead = functionTemplateHead;
@@ -883,8 +877,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(DeductionGuideAST* ast)
     -> DeclarationAST* {
   auto copy = DeductionGuideAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
   copy->explicitSpecifier = rewrite.specifier(ast->explicitSpecifier);
   copy->identifierLoc = ast->identifierLoc;
   copy->lparenLoc = ast->lparenLoc;
@@ -960,8 +953,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(NamespaceDefinitionAST* ast)
   copy->inlineLoc = ast->inlineLoc;
   copy->namespaceLoc = ast->namespaceLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->nestedNamespaceSpecifierList =
       rewrite.rewriteList(ast->nestedNamespaceSpecifierList,
@@ -969,8 +961,8 @@ auto ASTRewriter::DeclarationVisitor::operator()(NamespaceDefinitionAST* ast)
 
   copy->identifierLoc = ast->identifierLoc;
 
-  copy->extraAttributeList = rewrite.rewriteList(
-      ast->extraAttributeList, &ASTRewriter::attributeSpecifier);
+  copy->extraAttributeList =
+      rewrite.attributeSpecifierList(ast->extraAttributeList);
 
   copy->lbraceLoc = ast->lbraceLoc;
 
@@ -998,8 +990,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(AttributeDeclarationAST* ast)
     -> DeclarationAST* {
   auto copy = AttributeDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->semicolonLoc = ast->semicolonLoc;
 
@@ -1013,8 +1004,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(
   copy->importLoc = ast->importLoc;
   copy->importName = rewrite.importName(ast->importName);
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->semicolonLoc = ast->semicolonLoc;
 
@@ -1025,8 +1015,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(ParameterDeclarationAST* ast)
     -> DeclarationAST* {
   auto copy = ParameterDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->thisLoc = ast->thisLoc;
 
@@ -1126,8 +1115,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(
     StructuredBindingDeclarationAST* ast) -> DeclarationAST* {
   auto copy = StructuredBindingDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto declSpecifierListCtx = DeclSpecs{rewrite.unit_};
   copy->declSpecifierList = rewrite.rewriteSpecifierList(ast->declSpecifierList,

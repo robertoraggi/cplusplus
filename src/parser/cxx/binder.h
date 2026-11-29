@@ -770,11 +770,18 @@ class Binder {
   void applyFunctionDefinitionKind(FunctionSymbol* functionSymbol,
                                    FunctionBodyAST* functionBody);
 
-  void applyDeclarationAttributes(Symbol* symbol,
-                                  List<AttributeSpecifierAST*>* attributes,
-                                  DeclaratorAST* declarator = nullptr);
+  void applyDeclarationAttributes(
+      Symbol* symbol, List<AttributeSpecifierAST*>* attributes,
+      DeclaratorAST* declarator = nullptr,
+      List<AttributeSpecifierAST*>* typeAttributes = nullptr);
 
-  void applyDeclarationAttributes(SimpleDeclarationAST* ast);
+  void applyDeclarationAttributes(
+      SimpleDeclarationAST* ast,
+      List<AttributeSpecifierAST*>* typeAttributes = nullptr);
+
+  void rejectDisallowedAlignment(Symbol* symbol,
+                                 List<AttributeSpecifierAST*>* attributes,
+                                 List<AttributeSpecifierAST*>* typeAttributes);
 
   void inheritDeclarationAttributes(Symbol* symbol, Symbol* pattern);
 

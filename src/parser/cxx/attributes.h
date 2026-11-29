@@ -164,6 +164,11 @@ struct AttributeRef {
   explicit operator bool() const { return spelling != nullptr; }
 };
 
+void rejectAlignmentSpecifiers(TranslationUnit* unit,
+                               List<AttributeSpecifierAST*>* attributes,
+                               std::string_view subject,
+                               List<AttributeSpecifierAST*>* end = nullptr);
+
 [[nodiscard]] auto knownAttributes(TranslationUnit* unit,
                                    List<AttributeSpecifierAST*>* attributeList)
     -> std::vector<AttributeRef>;

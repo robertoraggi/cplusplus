@@ -708,8 +708,7 @@ auto ASTRewriter::PtrOperatorVisitor::operator()(PointerOperatorAST* ast)
 
   copy->starLoc = ast->starLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->cvQualifierList =
       rewrite.rewriteList(ast->cvQualifierList, &ASTRewriter::specifier);
@@ -724,8 +723,7 @@ auto ASTRewriter::PtrOperatorVisitor::operator()(ReferenceOperatorAST* ast)
   copy->refLoc = ast->refLoc;
   copy->restrictLoc = ast->restrictLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->refOp = ast->refOp;
   copy->isRestrict = ast->isRestrict;
@@ -741,8 +739,7 @@ auto ASTRewriter::PtrOperatorVisitor::operator()(PtrToMemberOperatorAST* ast)
       rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);
   copy->starLoc = ast->starLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->cvQualifierList =
       rewrite.rewriteList(ast->cvQualifierList, &ASTRewriter::specifier);
@@ -756,12 +753,11 @@ auto ASTRewriter::CoreDeclaratorVisitor::operator()(BitfieldDeclaratorAST* ast)
 
   copy->unqualifiedId =
       ast_cast<NameIdAST>(rewrite.unqualifiedId(ast->unqualifiedId));
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
   copy->colonLoc = ast->colonLoc;
   copy->sizeExpression = rewrite.constantExpression(ast->sizeExpression);
-  copy->trailingAttributeList = rewrite.rewriteList(
-      ast->trailingAttributeList, &ASTRewriter::attributeSpecifier);
+  copy->trailingAttributeList =
+      rewrite.attributeSpecifierList(ast->trailingAttributeList);
 
   return copy;
 }
@@ -785,8 +781,7 @@ auto ASTRewriter::CoreDeclaratorVisitor::operator()(IdDeclaratorAST* ast)
   copy->templateLoc = ast->templateLoc;
   copy->unqualifiedId = rewrite.unqualifiedId(ast->unqualifiedId);
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->isTemplateIntroduced = ast->isTemplateIntroduced;
 
@@ -830,8 +825,7 @@ auto ASTRewriter::DeclaratorChunkVisitor::operator()(
       rewrite.exceptionSpecifier(ast->exceptionSpecifier);
   copy->refOp = ast->refOp;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->trailingReturnType =
       rewrite.trailingReturnType(ast->trailingReturnType);
@@ -859,8 +853,7 @@ auto ASTRewriter::DeclaratorChunkVisitor::operator()(
   copy->evaluationScope = binder()->scope();
   copy->rbracketLoc = ast->rbracketLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   if (isDependent(translationUnit(), ast->expression))
     checkArrayBound(translationUnit(), copy);

@@ -4656,6 +4656,7 @@ auto Parser::parse_maybe_statement(StatementAST*& yyast, bool isSubstatement)
 
   List<AttributeSpecifierAST*>* attributes = nullptr;
   parse_optional_attribute_specifier_seq(attributes);
+  rejectAlignmentSpecifiers(unit_, attributes, "a statement");
 
   if (!extensionLoc) {
     match(TokenKind::T___EXTENSION__, extensionLoc);
@@ -5750,6 +5751,21 @@ auto Parser::enterOrCreateNamespace(const Identifier* identifier,
 void Parser::enterFunctionScope(
     FunctionDeclaratorChunkAST* functionDeclarator) {}
 
+auto Parser::allowsAttributeDeclaration(BindingContext ctx) -> bool {
+  switch (ctx) {
+    case BindingContext::kNamespace:
+    case BindingContext::kLinkage:
+      return true;
+    case BindingContext::kClass:
+    case BindingContext::kTemplate:
+    case BindingContext::kBlock:
+    case BindingContext::kInitStatement:
+    case BindingContext::kCondition:
+      return false;
+  }
+  return false;
+}
+
 auto Parser::parse_empty_or_attribute_declaration(
     DeclarationAST*& yyast, List<AttributeSpecifierAST*>* attributes,
     BindingContext ctx) -> auto {
@@ -5758,6 +5774,8 @@ auto Parser::parse_empty_or_attribute_declaration(
   SourceLocation semicolonLoc;
 
   if (!match(TokenKind::T_SEMICOLON, semicolonLoc)) return false;
+
+  if (attributes && !allowsAttributeDeclaration(ctx)) return false;
 
   lookahead.commit();
 
@@ -5919,7 +5937,7 @@ auto Parser::parse_simple_declaration(DeclarationAST*& yyast,
   parse_optional_attribute_specifier_seq(attributes);
 
   if (SourceLocation semicolonLoc;
-      ctx != BindingContext::kTemplate && attributes &&
+      allowsAttributeDeclaration(ctx) && attributes &&
       match(TokenKind::T_SEMICOLON, semicolonLoc)) {
     auto ast = AttributeDeclarationAST::create(pool_);
     yyast = ast;
@@ -6067,7 +6085,8 @@ auto Parser::parse_simple_declaration(
     auto functionSymbol = declareFunction(declarator, decl);
     associatePendingNoexceptSpecifier(declarator, functionSymbol);
 
-    binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator);
+    binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator,
+                                       decl.specs.typeAttributeList);
 
     binder_.recordFunctionDefinition(functionSymbol);
 
@@ -6159,7 +6178,7 @@ auto Parser::parse_simple_declaration(
                           decl.getNestedNameSpecifier(),
                           FriendDeclarationKind::kDeclarator);
 
-  binder_.applyDeclarationAttributes(ast);
+  binder_.applyDeclarationAttributes(ast, specs.typeAttributeList);
 
   attachFunctionTemplateDeclarations(ast);
 
@@ -6236,7 +6255,8 @@ auto Parser::parse_notypespec_function_definition(
   auto functionSymbol = declareFunction(declarator, decl);
   associatePendingNoexceptSpecifier(declarator, functionSymbol);
 
-  binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator);
+  binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator,
+                                     decl.specs.typeAttributeList);
 
   setFunctionTemplateHead(functionSymbol, decl, templateHead);
 
@@ -6493,6 +6513,8 @@ void Parser::parse_optional_declaration_attributes(DeclSpecs& specs) {
   parse_optional_attribute_specifier_seq(attributes);
   if (!attributes) return;
 
+  if (!specs.typeAttributeList) specs.typeAttributeList = attributes;
+
   auto it = &specs.attributeList;
   while (*it) it = &(*it)->next;
   *it = attributes;
@@ -6672,14 +6694,15 @@ auto Parser::parse_type_specifier_seq(List<SpecifierAST*>*& yyast,
   const auto start = currentLocation();
 
   List<AttributeSpecifierAST*>* leadingAttributes = nullptr;
-  parse_optional_attribute_specifier_seq(leadingAttributes,
-                                         AllowedAttributes::kGnuAttribute);
+  parse_optional_attribute_specifier_seq(leadingAttributes);
 
   SpecifierAST* typeSpecifier = nullptr;
   if (!parse_type_specifier(typeSpecifier, specs, context)) {
     rewind(start);
     return false;
   }
+
+  rejectAttributesBeforeTypeSpecifiers(leadingAttributes);
 
   if (leadingAttributes) {
     auto attributes = &specs.attributeList;
@@ -6776,15 +6799,40 @@ auto Parser::parse_defining_type_specifier(SpecifierAST*& yyast,
   return parse_type_specifier(yyast, specs, context);
 }
 
+void Parser::rejectAttributesBeforeTypeSpecifiers(
+    List<AttributeSpecifierAST*>* attributes) {
+  for (auto attribute : ListView{attributes}) {
+    if (ast_cast<GccAttributeAST>(attribute)) continue;
+    parse_error(attribute->firstSourceLocation(),
+                "an attribute-specifier-seq cannot precede a "
+                "type-specifier-seq");
+    return;
+  }
+}
+
 auto Parser::parse_defining_type_specifier_seq(List<SpecifierAST*>*& yyast,
                                                DeclSpecs& specs) -> bool {
   auto it = &yyast;
 
+  const auto start = currentLocation();
+
+  List<AttributeSpecifierAST*>* leadingAttributes = nullptr;
+  parse_optional_attribute_specifier_seq(leadingAttributes);
+
   SpecifierAST* typeSpecifier = nullptr;
 
   if (!parse_defining_type_specifier(typeSpecifier, specs,
-                                     TypeNameContext::kTypeOnly))
+                                     TypeNameContext::kTypeOnly)) {
+    rewind(start);
     return false;
+  }
+
+  rejectAttributesBeforeTypeSpecifiers(leadingAttributes);
+  if (leadingAttributes) {
+    auto attributes = &specs.attributeList;
+    while (*attributes) attributes = &(*attributes)->next;
+    *attributes = leadingAttributes;
+  }
 
   parse_optional_declaration_attributes(specs);
 
@@ -9105,6 +9153,9 @@ auto Parser::parse_opaque_enum_declaration(DeclarationAST*& yyast,
     LookaheadParser lookahead{this};
     parse_optional_attribute_specifier_seq(attributes);
     if (!parse_enum_key(enumLoc, classLoc)) return false;
+    List<AttributeSpecifierAST*>* enumAttributes = nullptr;
+    parse_optional_attribute_specifier_seq(enumAttributes);
+    appendAttributes(attributes, enumAttributes);
     if (!parse_enum_head_name(nestedNameSpecifier, name)) return false;
     (void)parse_enum_base(colonLoc, typeSpecifierList, underlyingTypeSpecs);
     if (!match(TokenKind::T_SEMICOLON, semicolonLoc)) return false;
@@ -10067,7 +10118,13 @@ auto Parser::parse_alignment_specifier(AttributeSpecifierAST*& yyast) -> bool {
     if (!parse_type_id(typeId)) return false;
 
     SourceLocation ellipsisLoc;
-    const auto isPack = match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc);
+    auto isPack = match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc);
+    if (isPackExpansion(typeId)) {
+      isPack = true;
+      ellipsisLoc =
+          ast_cast<ParameterPackAST>(typeId->declarator->coreDeclarator)
+              ->ellipsisLoc;
+    }
 
     SourceLocation rparenLoc;
     if (!match(TokenKind::T_RPAREN, rparenLoc)) return false;
@@ -10772,6 +10829,18 @@ auto Parser::parse_member_declaration_helper(DeclarationAST*& yyast) -> bool {
   List<AttributeSpecifierAST*>* attributes = nullptr;
   parse_optional_attribute_specifier_seq(attributes);
 
+  if (SourceLocation semicolonLoc;
+      attributes && match(TokenKind::T_SEMICOLON, semicolonLoc)) {
+    warning(attributes->value->firstSourceLocation(),
+            "an attribute-specifier-seq shall not appear in a "
+            "member-declaration without a member-declarator-list");
+    auto ast = SimpleDeclarationAST::create(pool_);
+    yyast = ast;
+    ast->attributeList = attributes;
+    ast->semicolonLoc = semicolonLoc;
+    return true;
+  }
+
   List<SpecifierAST*>* declSpecifierList = nullptr;
   DeclSpecs specs{unit_};
   specs.attributeList = attributes;
@@ -10869,7 +10938,8 @@ auto Parser::parse_member_declaration_helper(DeclarationAST*& yyast) -> bool {
     auto functionSymbol = declareFunction(declarator, decl);
     associatePendingNoexceptSpecifier(declarator, functionSymbol);
 
-    binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator);
+    binder_.applyDeclarationAttributes(functionSymbol, attributes, declarator,
+                                       decl.specs.typeAttributeList);
 
     if (templateHead) binder_.setTemplateHead(functionSymbol, templateHead);
 
@@ -10957,7 +11027,7 @@ auto Parser::parse_member_declaration_helper(DeclarationAST*& yyast) -> bool {
                           decl.getNestedNameSpecifier(),
                           FriendDeclarationKind::kDeclarator);
 
-  binder_.applyDeclarationAttributes(ast);
+  binder_.applyDeclarationAttributes(ast, specs.typeAttributeList);
 
   attachFunctionTemplateDeclarations(ast);
 

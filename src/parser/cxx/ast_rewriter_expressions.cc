@@ -783,16 +783,15 @@ auto ASTRewriter::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
   if (copy->templateParameterList && copy->symbol)
     copy->symbol->setTemplate(true);
 
-  copy->expressionAttributeList = rewrite.rewriteList(
-      ast->expressionAttributeList, &ASTRewriter::attributeSpecifier);
+  copy->expressionAttributeList =
+      rewrite.attributeSpecifierList(ast->expressionAttributeList);
 
   copy->lparenLoc = ast->lparenLoc;
   copy->parameterDeclarationClause =
       rewrite.parameterDeclarationClause(ast->parameterDeclarationClause);
   copy->rparenLoc = ast->rparenLoc;
 
-  copy->gnuAtributeList = rewrite.rewriteList(ast->gnuAtributeList,
-                                              &ASTRewriter::attributeSpecifier);
+  copy->gnuAtributeList = rewrite.attributeSpecifierList(ast->gnuAtributeList);
 
   copy->lambdaSpecifierList = rewrite.rewriteList(
       ast->lambdaSpecifierList, &ASTRewriter::lambdaSpecifier);
@@ -809,8 +808,7 @@ auto ASTRewriter::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
     copy->exceptionSpecifier =
         rewrite.exceptionSpecifier(ast->exceptionSpecifier);
 
-    copy->attributeList = rewrite.rewriteList(ast->attributeList,
-                                              &ASTRewriter::attributeSpecifier);
+    copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
     copy->trailingReturnType =
         rewrite.trailingReturnType(ast->trailingReturnType);
@@ -1927,8 +1925,7 @@ auto ASTRewriter::ExpressionVisitor::operator()(ConditionExpressionAST* ast)
   copy->valueCategory = ast->valueCategory;
   copy->type = ast->type;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto declSpecifierListCtx = DeclSpecs{rewrite.unit_};
   copy->declSpecifierList = rewrite.rewriteSpecifierList(ast->declSpecifierList,

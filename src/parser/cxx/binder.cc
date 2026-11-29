@@ -1026,6 +1026,7 @@ void Binder::bind(OpaqueEnumDeclarationAST* ast,
       declareEnum(get_name(control(), ast->unqualifiedId), location,
                   underlyingType, ast->classLoc && isCxx(), true, false,
                   !missingUnscopedBase && !ast->nestedNameSpecifier);
+  applyDeclarationAttributes(ast->symbol, ast->attributeList);
 }
 
 namespace {
@@ -1515,10 +1516,9 @@ void Binder::checkVirtualFunctionRequiresClause(
 }
 
 void Binder::bind(TypeExceptionDeclarationAST* ast, const Decl& decl) {
-  if (explicitAlignment(ast->attributeList, ast->firstSourceLocation())) {
-    error(ast->firstSourceLocation(),
-          "'alignas' attribute cannot be applied to an exception declaration");
-  }
+  if (!unit_->isInstantiatingTemplate())
+    rejectAlignmentSpecifiers(unit_, ast->attributeList,
+                              "an exception declaration");
 
   auto type = TypeTraits::adjusted_parameter_type(
       control(), getDeclaratorType(unit_, ast->declarator, decl.specs.type()));
@@ -1581,10 +1581,9 @@ void Binder::bind(ParameterDeclarationAST* ast, const Decl& decl,
   if (decl.specs.isConstexpr && !unit_->isInstantiatingTemplate())
     error(decl.location(), "function parameters cannot be declared constexpr");
 
-  if (explicitAlignment(ast->attributeList, decl.location())) {
-    error(decl.location(),
-          "'alignas' attribute cannot be applied to a function parameter");
-  }
+  if (inTemplateParameters && !unit_->isInstantiatingTemplate())
+    rejectAlignmentSpecifiers(unit_, ast->attributeList,
+                              "a template parameter");
 
   if (auto declId = decl.declaratorId; declId && declId->unqualifiedId) {
     auto paramName = get_name(control(), declId->unqualifiedId);
@@ -1859,6 +1858,8 @@ auto Binder::declareTypeAlias(SourceLocation identifierLoc,
                               bool addSymbolToParentScope,
                               TemplateDeclarationAST* templateHead)
     -> TypeAliasSymbol* {
+  if (!unit_->isInstantiatingTemplate())
+    rejectAlignmentSpecifiers(unit_, attributeList, "a typedef-name");
   auto symbol = control()->newTypeAliasSymbol(declaringScope(), identifierLoc);
   applyAccessSpecifier(symbol);
 
@@ -2616,10 +2617,70 @@ void Binder::applyFunctionDefinitionKind(FunctionSymbol* functionSymbol,
   if (isFirstDeclaration) functionSymbol->setConstexpr(true);
 }
 
+namespace {
+
+struct DisallowedAlignmentSubject {
+  [[nodiscard]] auto operator()(VariableSymbol*) const
+      -> std::optional<std::string_view> {
+    return std::nullopt;
+  }
+  [[nodiscard]] auto operator()(FieldSymbol* field) const
+      -> std::optional<std::string_view> {
+    if (field->isBitField()) return "a bit-field";
+    return std::nullopt;
+  }
+  [[nodiscard]] auto operator()(ClassSymbol*) const
+      -> std::optional<std::string_view> {
+    return std::nullopt;
+  }
+  [[nodiscard]] auto operator()(ParameterSymbol*) const
+      -> std::optional<std::string_view> {
+    return "a function parameter";
+  }
+  [[nodiscard]] auto operator()(FunctionSymbol*) const
+      -> std::optional<std::string_view> {
+    return "a function";
+  }
+  [[nodiscard]] auto operator()(EnumSymbol*) const
+      -> std::optional<std::string_view> {
+    return "an enumeration";
+  }
+  [[nodiscard]] auto operator()(ScopedEnumSymbol*) const
+      -> std::optional<std::string_view> {
+    return "an enumeration";
+  }
+  [[nodiscard]] auto operator()(TypeAliasSymbol*) const
+      -> std::optional<std::string_view> {
+    return "a typedef-name";
+  }
+  [[nodiscard]] auto operator()(NamespaceSymbol*) const
+      -> std::optional<std::string_view> {
+    return "a namespace";
+  }
+  [[nodiscard]] auto operator()(Symbol*) const
+      -> std::optional<std::string_view> {
+    return std::nullopt;
+  }
+};
+
+}  // namespace
+
+void Binder::rejectDisallowedAlignment(
+    Symbol* symbol, List<AttributeSpecifierAST*>* attributes,
+    List<AttributeSpecifierAST*>* typeAttributes) {
+  if (!symbol || unit_->isInstantiatingTemplate()) return;
+  auto subject = visit(DisallowedAlignmentSubject{}, symbol);
+  if (!subject) return;
+  rejectAlignmentSpecifiers(unit_, attributes, *subject, typeAttributes);
+}
+
 void Binder::applyDeclarationAttributes(
     Symbol* symbol, List<AttributeSpecifierAST*>* attributes,
-    DeclaratorAST* declarator) {
+    DeclaratorAST* declarator, List<AttributeSpecifierAST*>* typeAttributes) {
   if (!symbol) return;
+  rejectDisallowedAlignment(symbol, attributes, typeAttributes);
+  rejectDisallowedAlignment(symbol, declaratorIdAttributes(declarator),
+                            nullptr);
   if (symbol->isVariable() || symbol->isField() || symbol->isParameter()) {
     if (control()->memoryLayout()->deviceProfile() ==
             DeviceProfile::kVulkan11F32 &&
@@ -2838,12 +2899,13 @@ void Binder::applyWasmFunctionAttributes(FunctionSymbol* function,
   canonical->setUsed(true);
 }
 
-void Binder::applyDeclarationAttributes(SimpleDeclarationAST* ast) {
+void Binder::applyDeclarationAttributes(
+    SimpleDeclarationAST* ast, List<AttributeSpecifierAST*>* typeAttributes) {
   if (!ast) return;
 
   for (auto initDeclarator : ListView{ast->initDeclaratorList}) {
     applyDeclarationAttributes(initDeclarator->symbol, ast->attributeList,
-                               initDeclarator->declarator);
+                               initDeclarator->declarator, typeAttributes);
   }
 }
 
@@ -4319,11 +4381,13 @@ auto Binder::hasDependentAlignment(
     List<AttributeSpecifierAST*>* attributeList) const -> bool {
   for (auto specifier : ListView{attributeList}) {
     if (auto alignas_ = ast_cast<AlignasAttributeAST>(specifier)) {
+      if (alignas_->isPack) return true;
       if (isDependent(unit_, alignas_->expression)) return true;
       continue;
     }
 
     if (auto alignas_ = ast_cast<AlignasTypeAttributeAST>(specifier)) {
+      if (alignas_->isPack) return true;
       if (!alignas_->typeId) continue;
       if (isDependent(unit_, alignas_->typeId->type)) return true;
     }
@@ -4444,11 +4508,7 @@ void Binder::applyExplicitAlignment(FieldSymbol* field, const Decl& decl) {
   auto requested = explicitAlignment(decl.specs.attributeList, decl.location());
   if (!requested) return;
 
-  if (field->isBitField()) {
-    error(decl.location(),
-          "'alignas' attribute cannot be applied to a bit-field");
-    return;
-  }
+  if (field->isBitField()) return;
 
   if (!checkExplicitAlignment(*requested, field->type(), decl.location()))
     return;

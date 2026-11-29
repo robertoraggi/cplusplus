@@ -270,6 +270,46 @@ auto ASTRewriter::attributeSpecifier(AttributeSpecifierAST* ast)
   return visit(AttributeSpecifierVisitor{*this}, ast);
 }
 
+auto ASTRewriter::attributeSpecifierList(List<AttributeSpecifierAST*>* source)
+    -> List<AttributeSpecifierAST*>* {
+  List<AttributeSpecifierAST*>* result = nullptr;
+  ListAppender<AttributeSpecifierAST> append{arena(), result};
+  for (auto node : ListView{source}) {
+    if (expandAlignmentSpecifier(node, append)) continue;
+    append(attributeSpecifier(node));
+  }
+  return result;
+}
+
+auto ASTRewriter::expandAlignmentSpecifier(
+    AttributeSpecifierAST* ast, ListAppender<AttributeSpecifierAST>& append)
+    -> bool {
+  AST* pattern = nullptr;
+  SourceLocation ellipsisLoc;
+  if (auto alignas_ = ast_cast<AlignasAttributeAST>(ast);
+      alignas_ && alignas_->isPack) {
+    pattern = alignas_->expression;
+    ellipsisLoc = alignas_->ellipsisLoc;
+  } else if (auto alignas_ = ast_cast<AlignasTypeAttributeAST>(ast);
+             alignas_ && alignas_->isPack) {
+    pattern = alignas_->typeId;
+    ellipsisLoc = alignas_->ellipsisLoc;
+  }
+  if (!pattern || !findReferencedParameterPack(pattern)) return false;
+
+  return forEachPackElement(pattern, ellipsisLoc, [&] {
+    auto element = attributeSpecifier(ast);
+    if (auto alignas_ = ast_cast<AlignasAttributeAST>(element)) {
+      alignas_->ellipsisLoc = {};
+      alignas_->isPack = false;
+    } else if (auto alignas_ = ast_cast<AlignasTypeAttributeAST>(element)) {
+      alignas_->ellipsisLoc = {};
+      alignas_->isPack = false;
+    }
+    append(element);
+  });
+}
+
 auto ASTRewriter::attributeToken(AttributeTokenAST* ast) -> AttributeTokenAST* {
   if (!ast) return {};
   return visit(AttributeTokenVisitor{*this}, ast);
@@ -280,8 +320,7 @@ auto ASTRewriter::baseSpecifier(BaseSpecifierAST* ast) -> BaseSpecifierAST* {
 
   auto copy = BaseSpecifierAST::create(arena());
 
-  copy->attributeList =
-      rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   copy->virtualOrAccessLoc = ast->virtualOrAccessLoc;
   copy->otherVirtualOrAccessLoc = ast->otherVirtualOrAccessLoc;
@@ -378,8 +417,7 @@ auto ASTRewriter::enumerator(EnumeratorAST* ast, const Type*& previousType,
 
   copy->identifierLoc = ast->identifierLoc;
 
-  copy->attributeList =
-      rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   copy->equalLoc = ast->equalLoc;
   copy->expression = constantExpression(ast->expression);
@@ -454,8 +492,7 @@ auto ASTRewriter::typeId(TypeIdAST* ast) -> TypeIdAST* {
   const auto pendingExceptionSpecifierMark =
       this->pendingExceptionSpecifierMark();
 
-  copy->attributeList =
-      rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   auto typeSpecifierListCtx = DeclSpecs{unit_};
   typeSpecifierListCtx.attributeList = copy->attributeList;
@@ -929,8 +966,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(ElaboratedTypeSpecifierAST* ast)
 
   copy->classLoc = ast->classLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->nestedNameSpecifier =
       rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);
@@ -1058,8 +1094,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(EnumSpecifierAST* ast)
   copy->enumLoc = ast->enumLoc;
   copy->classLoc = ast->classLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->nestedNameSpecifier =
       rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);
@@ -1106,10 +1141,9 @@ auto ASTRewriter::SpecifierVisitor::operator()(ClassSpecifierAST* ast)
 
   copy->classLoc = ast->classLoc;
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
-  copy->trailingAttributeList = rewrite.rewriteList(
-      ast->trailingAttributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
+  copy->trailingAttributeList =
+      rewrite.attributeSpecifierList(ast->trailingAttributeList);
 
   copy->nestedNameSpecifier =
       rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);

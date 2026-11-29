@@ -335,8 +335,7 @@ auto ASTRewriter::StatementVisitor::operator()(ExpressionStatementAST* ast)
     -> StatementAST* {
   auto copy = ExpressionStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->expression = rewrite.expression(ast->expression);
   typeChecker().check_discarded_value(copy->expression);
@@ -351,8 +350,7 @@ auto ASTRewriter::StatementVisitor::operator()(CompoundStatementAST* ast)
 
   auto _ = Binder::ScopeGuard(binder());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->symbol = rewrite.enterBlock(ast->symbol);
 
@@ -372,8 +370,7 @@ auto ASTRewriter::StatementVisitor::operator()(IfStatementAST* ast)
 
   auto _ = Binder::ScopeGuard(binder());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->symbol = rewrite.enterBlock(ast->symbol);
 
@@ -412,8 +409,7 @@ auto ASTRewriter::StatementVisitor::operator()(ConstevalIfStatementAST* ast)
     -> StatementAST* {
   auto copy = ConstevalIfStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->ifLoc = ast->ifLoc;
   copy->exclaimLoc = ast->exclaimLoc;
@@ -442,8 +438,7 @@ auto ASTRewriter::StatementVisitor::operator()(SwitchStatementAST* ast)
     -> StatementAST* {
   auto copy = SwitchStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto _ = Binder::ScopeGuard(binder());
 
@@ -464,8 +459,7 @@ auto ASTRewriter::StatementVisitor::operator()(WhileStatementAST* ast)
     -> StatementAST* {
   auto copy = WhileStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto _ = Binder::ScopeGuard(binder());
 
@@ -485,8 +479,7 @@ auto ASTRewriter::StatementVisitor::operator()(DoStatementAST* ast)
     -> StatementAST* {
   auto copy = DoStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto _ = Binder::ScopeGuard(binder());
 
@@ -508,8 +501,7 @@ auto ASTRewriter::StatementVisitor::operator()(ForRangeStatementAST* ast)
     -> StatementAST* {
   auto copy = ForRangeStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto _ = Binder::ScopeGuard(binder());
 
@@ -558,8 +550,7 @@ auto ASTRewriter::StatementVisitor::operator()(ForStatementAST* ast)
     -> StatementAST* {
   auto copy = ForStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto _ = Binder::ScopeGuard(binder());
 
@@ -583,8 +574,7 @@ auto ASTRewriter::StatementVisitor::operator()(BreakStatementAST* ast)
     -> StatementAST* {
   auto copy = BreakStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->breakLoc = ast->breakLoc;
   copy->semicolonLoc = ast->semicolonLoc;
@@ -596,8 +586,7 @@ auto ASTRewriter::StatementVisitor::operator()(ContinueStatementAST* ast)
     -> StatementAST* {
   auto copy = ContinueStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->continueLoc = ast->continueLoc;
   copy->semicolonLoc = ast->semicolonLoc;
@@ -609,8 +598,7 @@ auto ASTRewriter::StatementVisitor::operator()(ReturnStatementAST* ast)
     -> StatementAST* {
   auto copy = ReturnStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->returnLoc = ast->returnLoc;
   copy->expression = rewrite.expression(ast->expression);
@@ -625,8 +613,7 @@ auto ASTRewriter::StatementVisitor::operator()(CoroutineReturnStatementAST* ast)
     -> StatementAST* {
   auto copy = CoroutineReturnStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->coreturnLoc = ast->coreturnLoc;
   copy->expression = rewrite.expression(ast->expression);
@@ -639,8 +626,7 @@ auto ASTRewriter::StatementVisitor::operator()(GotoStatementAST* ast)
     -> StatementAST* {
   auto copy = GotoStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->expression = rewrite.expression(ast->expression);
   copy->gotoLoc = ast->gotoLoc;
@@ -666,8 +652,7 @@ auto ASTRewriter::StatementVisitor::operator()(TryBlockStatementAST* ast)
     -> StatementAST* {
   auto copy = TryBlockStatementAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   copy->tryLoc = ast->tryLoc;
   copy->statement =
@@ -727,8 +712,7 @@ auto ASTRewriter::ExceptionDeclarationVisitor::operator()(
     TypeExceptionDeclarationAST* ast) -> ExceptionDeclarationAST* {
   auto copy = TypeExceptionDeclarationAST::create(arena());
 
-  copy->attributeList =
-      rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 
   auto typeSpecifierListCtx = DeclSpecs{rewrite.unit_};
   copy->typeSpecifierList = rewrite.rewriteSpecifierList(ast->typeSpecifierList,
