@@ -128,7 +128,7 @@ constexpr auto is_space(std::uint32_t ch) -> bool {
 }
 
 constexpr auto is_idcont(std::uint32_t ch) -> bool {
-  return ch == '_' || is_alpha(ch) || is_digit(ch);
+  return ch == '_' || ch == '$' || is_alpha(ch) || is_digit(ch);
 }
 
 constexpr auto is_plain_number_char(char ch) -> bool {
@@ -736,7 +736,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
 
   bool isRawStringLiteral = false;
 
-  if (is_alpha(ch) || ch == '_') {
+  if (is_alpha(ch) || ch == '_' || ch == '$') {
     std::string_view spelling;
     if (pos_ < end_ && *pos_ == static_cast<char>(ch)) {
       auto scan = pos_ + 1;
@@ -836,7 +836,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
 
     bool ud = false;
     if (lang_ == LanguageKind::kCXX) {
-      if (is_alpha(LA()) || LA() == '_') {
+      if (is_alpha(LA()) || LA() == '_' || LA() == '$') {
         ud = true;
         do {
           consume();
@@ -876,7 +876,8 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       consume();
     }
 
-    if (lang_ == LanguageKind::kCXX && (is_alpha(LA()) || LA() == '_')) {
+    if (lang_ == LanguageKind::kCXX &&
+        (is_alpha(LA()) || LA() == '_' || LA() == '$')) {
       do {
         consume();
       } while (pos_ != end_ && is_idcont(LA()));
