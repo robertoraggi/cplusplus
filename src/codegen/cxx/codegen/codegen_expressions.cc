@@ -1428,6 +1428,8 @@ auto Codegen::ExpressionVisitor::operator()(BracedTypeConstructionAST* ast)
     return {};
   }
 
+  if (is_glvalue(ast)) return gen.expression(ast->initialization.expression);
+
   if (gen.traits.is_class_or_union(targetType)) {
     if (ast->constructorSymbol) {
       return emitClassConstruction(
@@ -1449,15 +1451,6 @@ auto Codegen::ExpressionVisitor::operator()(BracedTypeConstructionAST* ast)
 auto Codegen::ExpressionVisitor::operator()(SpliceMemberExpressionAST* ast)
     -> ExpressionResult {
   return gen.expression(ast->splice.expression, format);
-}
-
-static auto isDerivedFrom(ClassSymbol* derived, ClassSymbol* base) -> bool {
-  if (derived == base) return true;
-  for (auto b : derived->baseClasses()) {
-    auto bs = symbol_cast<ClassSymbol>(b->symbol());
-    if (bs && isDerivedFrom(bs, base)) return true;
-  }
-  return false;
 }
 
 static auto isReachableViaAnonymous(ClassSymbol* from, ClassSymbol* target)

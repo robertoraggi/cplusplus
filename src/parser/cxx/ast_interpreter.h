@@ -204,8 +204,7 @@ class ASTInterpreter {
  private:
   using ExpressionResult = std::optional<ConstValue>;
 
-  [[nodiscard]] static auto sameObjectOperand(ExpressionAST* ast)
-      -> ExpressionAST*;
+  [[nodiscard]] auto sameObjectOperand(ExpressionAST* ast) -> ExpressionAST*;
   [[nodiscard]] auto toOffset(const ConstValue& value) const
       -> std::optional<std::intmax_t>;
 

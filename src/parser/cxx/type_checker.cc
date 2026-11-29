@@ -769,7 +769,10 @@ struct TypeChecker::Visitor {
   void check_member_pointer_access(BinaryExpressionAST* ast);
   [[nodiscard]] auto checkBuiltinAtomic(CallExpressionAST* ast) -> bool;
   void resolveBuiltinLibcall(CallExpressionAST* ast);
-  void report_invalid_c_style_cast(CastExpressionAST* ast);
+  [[nodiscard]] auto has_concrete_cast_types(ExpressionAST* expression,
+                                             const Type* targetType) -> bool;
+  void report_invalid_cast(SourceLocation loc, std::string_view cast,
+                           const Type* sourceType, const Type* targetType);
   [[nodiscard]] auto check_c_style_cast(ExpressionAST*& expr,
                                         const Type* targetType,
                                         ValueCategory targetVC) -> bool;
@@ -3888,8 +3891,6 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
 
   setResultTypeAndValueCategory(ast, functionType);
 
-  adjust_result_type(ast);
-
   if (auto function = designatedFunction(base_symbol(ast->baseExpression))) {
     if (Reflection::isScopeQuery(Reflection{check.unit_}.builtin(function)))
       ast->reflectionScope = Reflection::scope(scope());
@@ -3940,9 +3941,6 @@ void TypeChecker::Visitor::setResultTypeAndValueCategory(ExpressionAST* ast,
   auto functionType = type_cast<FunctionType>(type);
   if (!functionType) return;
   classify_reference_type(ast, functionType->returnType());
-  if (ast->valueCategory != ValueCategory::kPrValue) return;
-  if (traits.is_class_or_union(ast->type) || traits.is_array(ast->type)) return;
-  ast->type = traits.remove_cv(ast->type);
 }
 
 auto TypeChecker::Visitor::deduceConstructedPlaceholderType(
@@ -4011,7 +4009,7 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
 
   classify_reference_type(ast, constructedType);
 
-  if (traits.is_void(traits.remove_cv(ast->type))) {
+  if (traits.is_void(constructedType)) {
     if (ast->expressionList && ast->expressionList->next) {
       error(ast->expressionList->next->value->firstSourceLocation(),
             "excess elements in 'void' initializer");
@@ -4019,7 +4017,7 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
     return;
   }
 
-  if (traits.is_array(ast->type)) {
+  if (traits.is_array(constructedType)) {
     error(ast->lparenLoc,
           std::format(
               "array type '{}' cannot be initialized with a "
@@ -4029,38 +4027,19 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
     return;
   }
 
-  if (traits.is_reference(specs.type())) {
-    if (!ast->expressionList) {
-      error(ast->lparenLoc,
-            std::format(
-                "reference to type '{}' requires an initializer",
-                to_diag_string(ast->type, "", check.diagnosticPrintOptions())));
-      return;
-    }
+  const auto isReference = traits.is_reference(constructedType);
 
-    if (ast->expressionList->next) {
-      error(ast->expressionList->next->value->firstSourceLocation(),
-            "reference cannot be initialized with multiple values");
-      return;
-    }
+  if (isReference && !ast->expressionList) {
+    error(ast->lparenLoc,
+          std::format(
+              "reference to type '{}' requires an initializer",
+              to_diag_string(ast->type, "", check.diagnosticPrintOptions())));
+    return;
+  }
 
-    auto& initializer = ast->expressionList->value;
-    if (!initializer || !initializer->type) return;
-
-    if (is_dependent_type(ast->type) || is_dependent_type(initializer->type)) {
-      return;
-    }
-
-    if (!check_static_cast(initializer, ast->type, ast->valueCategory)) {
-      error(ast->lparenLoc,
-            std::format("invalid initialization of reference of type '{}' "
-                        "from expression of type '{}'",
-                        to_diag_string(specs.type(), "",
-                                       check.diagnosticPrintOptions()),
-                        to_diag_string(initializer->type, "",
-                                       check.diagnosticPrintOptions())));
-    }
-
+  if (isReference && ast->expressionList->next) {
+    error(ast->expressionList->next->value->firstSourceLocation(),
+          "reference cannot be initialized with multiple values");
     return;
   }
 
@@ -4084,7 +4063,8 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
     ast->type = deduced;
   }
 
-  if (auto classType = unqualified_cast<ClassType>(ast->type)) {
+  auto classType = unqualified_cast<ClassType>(ast->type);
+  if (classType && !isReference) {
     traits.require_complete_class(classType->symbol());
 
     if (!classType->symbol()) return;
@@ -4092,20 +4072,15 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
     ExpressionAST* initializer = nullptr;
     ast->constructorSymbol = check.check_class_initializer(
         ast->type, initializer, ast->lparenLoc, &ast->expressionList);
-  } else if (ast->expressionList && !ast->expressionList->next) {
-    auto& initializer = ast->expressionList->value;
-    if (!initializer || !initializer->type) return;
-    if (is_dependent_type(ast->type) || is_dependent_type(initializer->type))
-      return;
-    if (check_c_style_cast(initializer, ast->type, ValueCategory::kPrValue))
-      return;
-    error(ast->lparenLoc,
-          std::format(
-              "invalid functional cast of '{}' to '{}'",
-              to_diag_string(initializer->type, "",
-                             check.diagnosticPrintOptions()),
-              to_diag_string(ast->type, "", check.diagnosticPrintOptions())));
+    return;
   }
+
+  if (!ast->expressionList || ast->expressionList->next) return;
+  auto& initializer = ast->expressionList->value;
+  if (!has_concrete_cast_types(initializer, ast->type)) return;
+  if (check_c_style_cast(initializer, ast->type, ast->valueCategory)) return;
+  report_invalid_cast(ast->lparenLoc, "functional cast", initializer->type,
+                      constructedType);
 }
 
 void TypeChecker::Visitor::operator()(BracedTypeConstructionAST* ast) {
@@ -4146,14 +4121,22 @@ void TypeChecker::Visitor::operator()(BracedTypeConstructionAST* ast) {
       ast->bracedInitList->lbraceLoc);
   if (!constructedType) return;
 
-  ast->type = constructedType;
-  ast->valueCategory = ValueCategory::kPrValue;
+  classify_reference_type(ast, constructedType);
 
-  if (traits.is_void(traits.remove_cv(ast->type))) {
+  if (traits.is_void(constructedType)) {
     if (auto elements = ast->bracedInitList->expressionList) {
       error(elements->value->firstSourceLocation(),
             "excess elements in 'void' initializer");
     }
+    return;
+  }
+
+  if (traits.is_reference(constructedType)) {
+    ExpressionAST* initializer = ast->bracedInitList;
+    check.check_list_initialization(
+        constructedType, initializer,
+        InitializationKind::kDirectListInitialization);
+    ast->initialization.expression = initializer;
     return;
   }
 
@@ -4435,6 +4418,7 @@ void TypeChecker::Visitor::classify_reference_type(ExpressionAST* ast,
                                                    const Type* fullType) {
   ast->type = traits.remove_reference(fullType);
   ast->valueCategory = traits.value_category_of(fullType);
+  adjust_result_type(ast);
 }
 
 void TypeChecker::Visitor::operator()(CppCastExpressionAST* ast) {
@@ -4477,8 +4461,6 @@ void TypeChecker::Visitor::operator()(CppCastExpressionAST* ast) {
                                      check.diagnosticPrintOptions())));
     break;
   }
-
-  adjust_result_type(ast);
 }
 
 struct TypeChecker::Visitor::CheckStaticCast {
@@ -6682,24 +6664,29 @@ void TypeChecker::Visitor::operator()(CastExpressionAST* ast) {
   auto expr = ast->expression;
   if (check_c_style_cast(expr, ast->type, ast->valueCategory))
     ast->expression = expr;
-  else
-    report_invalid_c_style_cast(ast);
-
-  adjust_result_type(ast);
+  else if (has_concrete_cast_types(ast->expression, ast->type))
+    report_invalid_cast(ast->lparenLoc, "C-style cast", ast->expression->type,
+                        ast->type);
 }
 
-void TypeChecker::Visitor::report_invalid_c_style_cast(CastExpressionAST* ast) {
-  auto expression = ast->expression;
-  if (!expression || !expression->type || !ast->type) return;
-  if (is_dependent_type(ast->type) || is_dependent_type(expression->type))
-    return;
-  if (isDependent(check.unit_, expression)) return;
-  error(
-      ast->lparenLoc,
-      std::format(
-          "invalid C-style cast of '{}' to '{}'",
-          to_diag_string(expression->type, "", check.diagnosticPrintOptions()),
-          to_diag_string(ast->type, "", check.diagnosticPrintOptions())));
+auto TypeChecker::Visitor::has_concrete_cast_types(ExpressionAST* expression,
+                                                   const Type* targetType)
+    -> bool {
+  if (!expression || !expression->type || !targetType) return false;
+  if (is_dependent_type(targetType) || is_dependent_type(expression->type))
+    return false;
+  return !isDependent(check.unit_, expression);
+}
+
+void TypeChecker::Visitor::report_invalid_cast(SourceLocation loc,
+                                               std::string_view cast,
+                                               const Type* sourceType,
+                                               const Type* targetType) {
+  error(loc,
+        std::format(
+            "invalid {} of '{}' to '{}'", cast,
+            to_diag_string(sourceType, "", check.diagnosticPrintOptions()),
+            to_diag_string(targetType, "", check.diagnosticPrintOptions())));
 }
 
 auto TypeChecker::Visitor::check_reinterpret_cast_permissive(
