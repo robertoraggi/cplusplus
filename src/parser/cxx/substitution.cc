@@ -1026,7 +1026,20 @@ void Substitution::doMake() {
     if (isPackParameter(parameter)) {
       if (auto deducedPack = deducedPackAt(argumentIndex)) {
         ++argumentIndex;
-        templateArguments_.push_back(deducedPack);
+        if (auto nonTypeParam =
+                ast_cast<NonTypeTemplateParameterAST>(parameter)) {
+          std::pmr::vector<Symbol*> elements{control->scratchMemory()};
+          elements.reserve(deducedPack->elements().size());
+          for (auto element : deducedPack->elements()) {
+            auto symbol = normalizeNonTypeArgument(nonTypeParam, element);
+            if (hadError_) return;
+            elements.push_back(symbol);
+          }
+          templateArguments_.push_back(
+              control->getPackArgumentSymbol(elements));
+        } else {
+          templateArguments_.push_back(deducedPack);
+        }
         continue;
       }
       if (argumentIndex >= argCount) {

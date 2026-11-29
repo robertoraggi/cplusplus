@@ -322,7 +322,8 @@ auto StandardConversion::isNullPointerConstant(ExpressionAST* expr) const
   }
 
   if (auto integerLiteral = ast_cast<IntLiteralExpressionAST>(expr))
-    return integerLiteral->literal->integerValue() == 0;
+    return traits.is_integral(integerLiteral->type) &&
+           integerLiteral->literal->integerValue() == 0;
 
   if (!isC_) return false;
 

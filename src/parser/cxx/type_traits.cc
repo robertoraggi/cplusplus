@@ -1894,8 +1894,18 @@ auto TypeTraits::converted_integral_constant(const Type* type,
 }
 
 auto TypeTraits::converted_constant_value(const Type* type,
-                                          const ConstValue& value) const
+                                          const ConstValue& value,
+                                          const Type* fromType) const
     -> std::optional<ConstValue> {
+  if (fromType && type) {
+    auto from = remove_cv(fromType);
+    auto to = remove_cv(type);
+    if (!is_same(from, to)) {
+      if (is_enum(to)) return std::nullopt;
+      if (is_integral(to) && !is_integral_or_unscoped_enum(from))
+        return std::nullopt;
+    }
+  }
   auto number = std::get_if<ConstInt>(&value);
   if (!number) return value;
   if (!is_integral_or_enum(type)) return value;

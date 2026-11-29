@@ -610,8 +610,8 @@ auto TemplateArgumentDeduction::valueSymbol(Symbol* value,
   if (!variable || !variable->constValue()) return nullptr;
   if (!valueType) valueType = variable->type();
 
-  auto converted =
-      traits.converted_constant_value(valueType, *variable->constValue());
+  auto converted = traits.converted_constant_value(
+      valueType, *variable->constValue(), variable->type());
   if (!converted) return nullptr;
 
   if (traits.is_class_or_union(valueType))
@@ -650,19 +650,7 @@ auto TemplateArgumentDeduction::packArgument(int slot) -> TemplateArgumentAST* {
   if (!deduced)
     return symbolArgument(control_->getPackArgumentSymbol({}), nullptr);
 
-  const auto isValuePack = static_cast<bool>(
-      ast_cast<NonTypeTemplateParameterAST>(deduction_->parameter(slot)));
-  auto elementType = nonTypeParameterType(slot);
-
-  std::vector<Symbol*> elements;
-  elements.reserve(deduced->elements().size());
-  for (auto element : deduced->elements()) {
-    if (isValuePack) element = valueSymbol(element, elementType);
-    if (!element) return nullptr;
-    elements.push_back(element);
-  }
-
-  return symbolArgument(control_->getPackArgumentSymbol(elements), nullptr);
+  return symbolArgument(deduced, nullptr);
 }
 
 auto TemplateArgumentDeduction::deducedArgument(
