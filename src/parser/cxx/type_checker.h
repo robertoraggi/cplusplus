@@ -230,6 +230,7 @@ class TypeChecker {
   void error(SourceLocation loc, std::string message);
   void note(SourceLocation loc, std::string message);
   auto useFunction(FunctionSymbol* function, SourceLocation loc) -> bool;
+  void deferImmediateReference(ExpressionAST* ast);
 
   [[nodiscard]] auto rejectsUndeducedPlaceholder(Symbol* entity,
                                                  SourceLocation loc) -> bool;
@@ -372,7 +373,6 @@ class TypeChecker {
   [[nodiscard]] auto enclosingEscalatingFunction() const -> FunctionSymbol*;
 
   void deferImmediateConstantExpression(ExpressionAST* ast);
-  void deferImmediateReference(ExpressionAST* ast);
   void deferImmediateEscalation(SourceLocation location);
   [[nodiscard]] auto isEscalationContext() const -> bool;
 

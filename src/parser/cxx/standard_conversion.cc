@@ -178,13 +178,6 @@ struct SelectedFunction {
   return selected;
 }
 
-[[nodiscard]] auto stripNestedExpressions(ExpressionAST* expr)
-    -> ExpressionAST* {
-  while (auto nested = ast_cast<NestedExpressionAST>(expr))
-    expr = nested->expression;
-  return expr;
-}
-
 struct OverloadSetDesignator {
   ExpressionAST* expression = nullptr;
   bool takesAddress = false;
@@ -192,11 +185,11 @@ struct OverloadSetDesignator {
 
 [[nodiscard]] auto overloadSetDesignatorOf(ExpressionAST* expr)
     -> OverloadSetDesignator {
-  auto designator = stripNestedExpressions(expr);
+  auto designator = stripParentheses(expr);
   auto address = ast_cast<UnaryExpressionAST>(designator);
   if (!address || address->op != TokenKind::T_AMP)
     return {.expression = designator};
-  return {.expression = stripNestedExpressions(address->expression),
+  return {.expression = stripParentheses(address->expression),
           .takesAddress = true};
 }
 
@@ -600,31 +593,48 @@ void StandardConversion::adjustCv(ExpressionAST* expr) {
   expr->type = traits.adjusted_cv_type(expr->type);
 }
 
-void StandardConversion::bindDesignatedFunction(ExpressionAST* expr) {
+auto StandardConversion::bindDesignatedFunction(ExpressionAST* expr) -> bool {
+  if (!expr) return true;
   auto overloadSet = symbol_cast<OverloadSetSymbol>(namedEntity(expr));
-  if (!overloadSet) return;
-  auto function = designatedFunction(overloadSet);
-  if (!function) {
-    auto resolution = resolveOverloadSet(expr);
-    if (resolution.isOverloaded) return;
-    function = resolution.function;
+  if (auto function = designatedFunction(overloadSet)) {
+    setResolvedFunction(expr, function);
+    return true;
   }
-  if (!function) return;
-  setResolvedFunction(expr, function);
+  auto operand = traits.overload_set_operand(expr->type);
+  if (!operand.type) return true;
+  if (auto function = resolveOverloadSet(expr)) {
+    applyResolvedFunction(expr, function);
+    if (checker_)
+      checker_->deferImmediateReference(
+          overloadSetDesignatorOf(expr).expression);
+    return true;
+  }
+  error(get_name_location(overloadSetDesignatorOf(expr).expression),
+        std::format("overload set '{}' does not select exactly one function",
+                    to_diag_string(operand.type->symbol()->name())));
+  expr->type = nullptr;
+  return false;
+}
+
+void StandardConversion::error(SourceLocation loc, std::string message) {
+  if (checker_) {
+    checker_->error(loc, std::move(message));
+    return;
+  }
+  unit_->error(loc, std::move(message));
 }
 
 void StandardConversion::prepareOperand(ExpressionAST*& expr) {
-  bindDesignatedFunction(expr);
+  if (!bindDesignatedFunction(expr)) return;
   if (auto step = valueTransformation(expr)) {
     if (step->kind == ImplicitCastKind::kFunctionToPointerConversion) {
       auto function = designatedFunction(namedEntity(expr));
       if (function && !hasConstantTrueEnableIfConditions(unit_, function)) {
-        unit_->error(expr->firstSourceLocation(),
-                     "cannot take the address of a function whose enable_if "
-                     "conditions are not constant true");
+        error(expr->firstSourceLocation(),
+              "cannot take the address of a function whose enable_if "
+              "conditions are not constant true");
         return;
       }
-      bindDesignatedFunction(expr);
       requireNamedFunction(expr);
     }
     wrapWithImplicitCast(step->kind, step->type, expr);
@@ -648,6 +658,7 @@ void StandardConversion::promoteOperand(ExpressionAST*& expr) {
 void StandardConversion::discardedValue(ExpressionAST*& expr) {
   if (!expr || !expr->type) return;
   if (isDependent(unit_, expr)) return;
+  if (!bindDesignatedFunction(expr)) return;
   if (!traits.is_volatile(expr->type)) return;
   if (!isDiscardedValueRead(expr)) return;
   if (traits.is_class_or_union(traits.remove_reference(expr->type))) {
@@ -1616,19 +1627,22 @@ auto StandardConversion::listInitializationSequence(
 }
 
 auto StandardConversion::resolveOverloadSet(ExpressionAST* expr,
-                                            const Type* targetType)
-    -> OverloadSetResolution {
+                                            const Type* targetType,
+                                            OverloadSetUse use)
+    -> FunctionSymbol* {
   auto functions = referencedFunctions(unit_, expr);
-  if (!functions) return {};
+  if (!functions) return nullptr;
   auto designator = overloadSetDesignatorOf(expr);
   auto templateId =
       writtenTemplateIdOf(unit_->control(), designator.expression);
   auto target = overloadSetTargetOf(unit_, targetType);
-  if (targetType && !target) return {};
+  if (targetType && !target) return nullptr;
+  const auto deducing = !target && use == OverloadSetUse::kDeduction;
 
   std::vector<SelectedFunction> selected;
   for (auto function : views::each_function(functions)) {
-    if (!target && function->templateDeclaration() && !templateId) return {};
+    if (deducing && function->templateDeclaration() && !templateId)
+      return nullptr;
     auto candidate = selectedFunctionFor(unit_, function, target, templateId,
                                          expr->firstSourceLocation());
     if (!candidate) continue;
@@ -1637,10 +1651,10 @@ auto StandardConversion::resolveOverloadSet(ExpressionAST* expr,
     if (std::ranges::contains(selected, candidate->function,
                               &SelectedFunction::function))
       continue;
-    if (!target && !selected.empty() &&
+    if (deducing && !selected.empty() &&
         !traits.is_same(selected.front().function->type(),
                         candidate->function->type()))
-      return {};
+      return nullptr;
     selected.push_back(*candidate);
   }
 
@@ -1655,14 +1669,14 @@ auto StandardConversion::resolveOverloadSet(ExpressionAST* expr,
     });
   });
 
-  if (survivors.size() != 1) return {};
+  if (survivors.size() != 1) return nullptr;
 
   auto match = survivors.front();
   if (target)
     ASTRewriter::instantiateSelectedSpecializationDefinition(
         unit_, match.function, match.deducedArguments);
 
-  return {.function = match.function, .isOverloaded = selected.size() > 1};
+  return match.function;
 }
 
 auto StandardConversion::overloadSetConversionSequence(ExpressionAST* expr,
@@ -1692,7 +1706,7 @@ auto StandardConversion::overloadSetConversionSequence(ExpressionAST* expr,
     if (target->isMemberPointer && !sourceIsAddressOfOverloadSet) return seq;
     if (traits.is_reference(targetType) && sourceIsAddressOfOverloadSet)
       return seq;
-    resolved = resolveOverloadSet(expr, targetType).function;
+    resolved = resolveOverloadSet(expr, targetType);
     if (!resolved) return seq;
   } else if (traits.is_bool(targetType)) {
     resolved = designatedFunction(overloadSet);
@@ -2899,7 +2913,7 @@ void StandardConversion::applyResolvedFunction(ExpressionAST* expr,
   } else {
     ASTRewriter::requireFunctionDefinition(unit_, function);
   }
-  auto stripped = stripNestedExpressions(expr);
+  auto stripped = stripParentheses(expr);
   auto addressOf = ast_cast<UnaryExpressionAST>(stripped);
   if (addressOf && addressOf->op == TokenKind::T_AMP) {
     setResolvedFunction(addressOf->expression, function);

@@ -821,20 +821,15 @@ auto TypeChecker::deducePlaceholderReplacement(const Type* declaredType,
     if (!instance) return nullptr;
     braced->type = instance->type();
   }
-  if (unit_->typeTraits().overload_set_operand(initializer->type).type) {
-    auto resolution = StandardConversion{unit_}.resolveOverloadSet(initializer);
-    if (type_cast<DecltypeAutoType>(declaredType) && resolution.isOverloaded)
-      resolution = {};
-    if (auto function = resolution.function) {
-      auto traits = unit_->typeTraits();
-      auto operand = traits.overload_set_operand(initializer->type);
+  auto traits = unit_->typeTraits();
+  if (auto operand = traits.overload_set_operand(initializer->type);
+      operand.type) {
+    if (type_cast<DecltypeAutoType>(declaredType)) {
+      if (auto type = traits.decltype_of(initializer)) return type;
+    } else if (auto function = StandardConversion{unit_}.resolveOverloadSet(
+                   initializer, nullptr, OverloadSetUse::kDeduction)) {
       auto type = operand.takesAddress ? traits.address_of_function(function)
                                        : function->type();
-      if (type_cast<DecltypeAutoType>(declaredType)) {
-        auto resolved = initializer->clone(unit_->arena());
-        resolved->type = type;
-        return traits.decltype_of(resolved);
-      }
       return deduceReplacementFromType(
           declaredType, type,
           bindsLvalueToForwardingPlaceholder(declaredType, initializer));
@@ -845,7 +840,7 @@ auto TypeChecker::deducePlaceholderReplacement(const Type* declaredType,
     return nullptr;
   }
   if (type_cast<DecltypeAutoType>(declaredType))
-    return unit_->typeTraits().decltype_of(initializer);
+    return traits.decltype_of(initializer);
   return deduceReplacementFromType(
       declaredType, initializer->type,
       bindsLvalueToForwardingPlaceholder(declaredType, initializer));

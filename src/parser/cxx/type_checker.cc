@@ -4291,6 +4291,7 @@ void TypeChecker::Visitor::operator()(MemberExpressionAST* ast) {
   }
 
   if (!ast->baseExpression->type) return;
+  if (!stdconv_.bindDesignatedFunction(ast->baseExpression)) return;
 
   auto objectExpressionType = ast->baseExpression->type;
   if (ast->accessOp == TokenKind::T_MINUS_GREATER) {
@@ -5647,6 +5648,7 @@ void TypeChecker::Visitor::operator()(TypeidExpressionAST* ast) {
   }
 
   if (!ast->expression->type) return;
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
 
   if (!requireRuntimeTypeInformation(ast->firstSourceLocation(), "typeid"))
     return;
@@ -6081,6 +6083,7 @@ void TypeChecker::Visitor::operator()(AwaitExpressionAST* ast) {
 }
 
 void TypeChecker::Visitor::operator()(SizeofExpressionAST* ast) {
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 
@@ -6111,11 +6114,13 @@ void TypeChecker::Visitor::operator()(AlignofTypeExpressionAST* ast) {
 }
 
 void TypeChecker::Visitor::operator()(AlignofExpressionAST* ast) {
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 }
 
 void TypeChecker::Visitor::operator()(NoexceptExpressionAST* ast) {
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
   ast->type = control()->getBoolType();
   ast->valueCategory = ValueCategory::kPrValue;
 
@@ -6587,6 +6592,7 @@ void TypeChecker::Visitor::operator()(DeleteExpressionAST* ast) {
   ast->valueCategory = ValueCategory::kPrValue;
 
   if (!ast->expression) return;
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
 
   auto operandType = traits.remove_cv(ast->expression->type);
   auto pointerType = type_cast<PointerType>(operandType);
@@ -7205,7 +7211,7 @@ void TypeChecker::Visitor::operator()(BinaryExpressionAST* ast) {
     }
     if (resolve_binary_overload(ast)) return;
     stdconv_.discardedValue(ast->leftExpression);
-    ast->type = rightType;
+    ast->type = ast->rightExpression->type;
     ast->valueCategory = ast->rightExpression->valueCategory;
     return;
   }
@@ -7365,10 +7371,13 @@ void TypeChecker::Visitor::CheckConditionalExpression::operator()() {
     stdconv.prepareOperand(ast->iffalseExpression);
   }
 
-  if (checkVoidOperand()) return;
+  const auto trueSelected =
+      stdconv.bindDesignatedFunction(ast->iftrueExpression);
+  const auto falseSelected =
+      stdconv.bindDesignatedFunction(ast->iffalseExpression);
+  if (!trueSelected || !falseSelected) return;
 
-  stdconv.bindDesignatedFunction(ast->iftrueExpression);
-  stdconv.bindDesignatedFunction(ast->iffalseExpression);
+  if (checkVoidOperand()) return;
 
   convertClassOperands();
 
@@ -7812,6 +7821,7 @@ void TypeChecker::Visitor::operator()(ThrowExpressionAST* ast) {
 
   if (!ast->expression || !ast->expression->type) return;
   if (is_dependent_type(ast->expression->type)) return;
+  if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
 
   stdconv_.decayOperand(ast->expression);
 
@@ -9447,7 +9457,13 @@ auto TypeChecker::Visitor::resolve_operator_overload(
     return true;
   }
 
-  return false;
+  auto leftSelected = true;
+  if (op != TokenKind::T_AMP || rightExpr)
+    leftSelected = stdconv_.bindDesignatedFunction(leftExpr);
+  auto rightSelected = true;
+  if (op != TokenKind::T_EQUAL)
+    rightSelected = stdconv_.bindDesignatedFunction(rightExpr);
+  return !leftSelected || !rightSelected;
 }
 
 auto TypeChecker::Visitor::make_postfix_operator_argument() -> ExpressionAST* {

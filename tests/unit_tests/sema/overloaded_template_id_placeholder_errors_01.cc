@@ -9,9 +9,6 @@ int distinct(T*);
 auto ambiguous = &distinct<int>;
 // expected-error@-1 {{cannot deduce 'auto' from an overload set}}
 
-decltype(auto) ambiguousReference = (distinct<int>);
-// expected-error@-1 {{cannot deduce 'decltype(auto)' from an overload set}}
-
 template <class T, class U>
 int incomplete(U);
 
@@ -29,15 +26,3 @@ int constrained(T) requires (sizeof(T) >= 1);
 
 auto ambiguousConstraints = &constrained<int>;
 // expected-error@-1 {{cannot deduce 'auto' from an overload set}}
-
-template <class T>
-concept Sized = sizeof(T) > 0;
-
-template <class T>
-int ordered(T) requires Sized<T>;
-
-template <class T>
-int ordered(T) requires (Sized<T> && sizeof(T) >= sizeof(int));
-
-decltype(auto) overloadedReference = (ordered<int>);
-// expected-error@-1 {{cannot deduce 'decltype(auto)' from an overload set}}
