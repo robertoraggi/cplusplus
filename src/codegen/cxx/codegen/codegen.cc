@@ -2424,14 +2424,16 @@ auto Codegen::isImplicitlyInitializedSubobject(ClassSymbol* classSymbol,
   return !is_anonymous_union_member(field);
 }
 
-auto Codegen::defaultConstructorArguments(FunctionSymbol* constructor)
+auto Codegen::defaultArguments(FunctionSymbol* function,
+                               std::size_t firstParameter)
     -> std::vector<ExpressionResult> {
   std::vector<ExpressionResult> args;
 
-  for (auto parameter : constructor->parameters()) {
+  for (auto parameter :
+       function->parameters() | std::views::drop(firstParameter)) {
     auto defaultArgument =
         ASTRewriter::requireDefaultArgument(unit_, parameter);
-    if (!defaultArgument) continue;
+    if (!defaultArgument) break;
     args.push_back(expression(defaultArgument));
   }
 
@@ -2457,8 +2459,9 @@ void Codegen::emitSubobjectDefaultConstruction(SourceLocation loc,
 
   emitSubobjectConstruction(
       loc, subobjectPtr, *shape, completeObject, [&](ir::ValueRef element) {
+        auto fullExpression = FullExpression{*this, loc};
         (void)emitCtorCall(loc, defaultConstructor, element,
-                           defaultConstructorArguments(defaultConstructor),
+                           defaultArguments(defaultConstructor, 0),
                            completeObject);
       });
 }

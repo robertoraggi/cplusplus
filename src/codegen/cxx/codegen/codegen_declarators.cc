@@ -488,11 +488,13 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
        gen.traits.is_vector(gen.traits.remove_cv(targetType)) ||
        gen.traits.is_complex(gen.traits.remove_cv(targetType)));
 
+  List<ExpressionAST*>* arguments = nullptr;
+  if (!aggregateInit)
+    arguments = writtenBraced ? gen.constructorArgumentList(bracedInitList)
+                              : expressionList;
+
   auto evaluateArguments = [&] {
     std::vector<ExpressionResult> values;
-    if (aggregateInit) return values;
-    auto arguments = writtenBraced ? gen.constructorArgumentList(bracedInitList)
-                                   : expressionList;
     for (auto node : ListView{arguments})
       values.push_back(gen.expression(node));
     return values;
@@ -536,24 +538,25 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
     return {};
   }
 
-  auto args = evaluateArguments();
-
   if (ast->constructor) {
     const auto completeObject = symbol_cast<FieldSymbol>(symbol) != nullptr;
     auto shape = gen.classSubobjectShape(targetType);
     if (!shape) return {};
-    if (isWritten && args.empty() &&
+    if (isWritten && !arguments &&
         gen.requiresZeroInitialization(shape->elementType, ast->constructor)) {
       gen.emitZeroInitialization(loc, fieldPtr, targetType, symbol);
     }
     gen.emitSubobjectConstruction(
         loc, fieldPtr, *shape, completeObject, [&](ir::ValueRef element) {
-          (void)gen.emitCtorCall(loc, ast->constructor, element, args,
-                                 completeObject, {},
+          auto fullExpression = FullExpression{gen, loc};
+          (void)gen.emitCtorCall(loc, ast->constructor, element,
+                                 evaluateArguments(), completeObject, {},
                                  is_potentially_overlapping_subobject(symbol));
         });
     return {};
   }
+
+  auto args = evaluateArguments();
 
   if (aggregateInit) {
     gen.emitAggregateInit(fieldPtr, targetType, bracedInitList);
