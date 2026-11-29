@@ -53,15 +53,10 @@ struct CalledFunction {
 
 [[nodiscard]] auto calledFunction(ExpressionAST* expression) -> CalledFunction;
 
-[[nodiscard]] auto invokedFunction(ExpressionAST* expression)
-    -> FunctionSymbol*;
-
 struct PlaceholderReplacement {
   Symbol* declaration = nullptr;
   const Type* type = nullptr;
 };
-
-void markUntypedAfterError(ExpressionAST* expr);
 
 [[nodiscard]] auto fold_concept_id(TranslationUnit* unit, ExpressionAST* ast)
     -> ExpressionAST*;

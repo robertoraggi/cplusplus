@@ -431,23 +431,6 @@ void InitDeclaratorChecker::checkListPlaceholderReplacement(
                         to_diag_string(declaration->name())));
 }
 
-[[nodiscard]] auto isInitializedInClass(VariableSymbol* variable) -> bool {
-  return Binder::isInitializedInClass(variable);
-}
-
-[[nodiscard]] auto isInitializedInClass(FieldSymbol* field) -> bool {
-  return field->hasInitializer();
-}
-
-template <typename S>
-[[nodiscard]] auto hasDependentInitializer(TranslationUnit* unit, S* var)
-    -> bool {
-  if constexpr (std::is_same_v<S, VariableSymbol>)
-    if (var->templateParameters()) return true;
-  return isDependent(unit, var->type()) ||
-         isDependent(unit, var->initializer());
-}
-
 template <typename S>
 void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
                                           SourceLocation location,
@@ -478,7 +461,12 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
   const auto initializationEnd =
       initializer ? initializer->lastSourceLocation() : location;
 
-  const auto initializesHere = initializer || !isInitializedInClass(var);
+  auto initializedInClass = false;
+  if constexpr (std::is_same_v<S, VariableSymbol>)
+    initializedInClass = Binder::isInitializedInClass(var);
+  else
+    initializedInClass = var->hasInitializer();
+  const auto initializesHere = initializer || !initializedInClass;
   if (initializesHere && !checkInitialization(var, initializer, location))
     return;
 
@@ -508,7 +496,11 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
           "immediate object must be associated with a constexpr variable");
   }
 
-  if (var->constValue() || hasDependentInitializer(ctx.unit, var)) return;
+  if (var->constValue()) return;
+  if constexpr (std::is_same_v<S, VariableSymbol>)
+    if (var->templateParameters()) return;
+  if (isDependent(ctx.unit, var->type())) return;
+  if (isDependent(ctx.unit, var->initializer())) return;
   if (var->isConstexpr())
     ctx.error(location, "constexpr variable must be initialized");
   if (var->isConstinit() && (initializer || var->constructor()))

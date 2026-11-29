@@ -66,8 +66,13 @@ namespace cxx {
 
 namespace {
 
-[[nodiscard]] auto isTruthValueOperator(TokenKind op) -> bool {
-  switch (op) {
+[[nodiscard]] auto yieldsTruthValue(ExpressionAST* expr) -> bool {
+  if (!expr || !type_cast<BoolType>(expr->type)) return false;
+  if (auto unary = ast_cast<UnaryExpressionAST>(expr))
+    return !unary->symbol && unary->op == TokenKind::T_EXCLAIM;
+  auto binary = ast_cast<BinaryExpressionAST>(expr);
+  if (!binary || binary->symbol) return false;
+  switch (binary->op) {
     case TokenKind::T_LESS:
     case TokenKind::T_GREATER:
     case TokenKind::T_LESS_EQUAL:
@@ -82,20 +87,6 @@ namespace {
   }
 }
 
-[[nodiscard]] auto yieldsTruthValue(ExpressionAST* expr) -> bool {
-  if (!expr || !type_cast<BoolType>(expr->type)) return false;
-  if (auto binary = ast_cast<BinaryExpressionAST>(expr))
-    return !binary->symbol && isTruthValueOperator(binary->op);
-  auto unary = ast_cast<UnaryExpressionAST>(expr);
-  return unary && !unary->symbol && unary->op == TokenKind::T_EXCLAIM;
-}
-
-void promoteTruthValue(TranslationUnit* unit, ExpressionAST*& expr) {
-  if (unit->language() != LanguageKind::kC) return;
-  if (!yieldsTruthValue(expr)) return;
-  StandardConversion{unit, true}.promoteOperand(expr);
-}
-
 [[nodiscard]] auto changesAddressSpace(const TypeTraits& traits,
                                        const Type* source, const Type* target,
                                        ValueCategory targetCategory) -> bool {
@@ -107,14 +98,6 @@ void promoteTruthValue(TranslationUnit* unit, ExpressionAST*& expr) {
   if (!sourcePointer) return false;
   return address_space(sourcePointer->elementType()) !=
          address_space(targetPointer->elementType());
-}
-
-[[nodiscard]] auto object_member_value_category(MemberExpressionAST* ast)
-    -> ValueCategory {
-  if (is_lvalue(ast->baseExpression)) return ValueCategory::kLValue;
-  if (ast->accessOp == TokenKind::T_MINUS_GREATER)
-    return ValueCategory::kLValue;
-  return ValueCategory::kXValue;
 }
 
 }  // namespace
@@ -170,78 +153,6 @@ constexpr std::uintmax_t kMaximumAlignment = 1ULL << 32;
     default:
       return {};
   }
-}
-
-[[nodiscard]] auto hasWeakOperand(BuiltinFunctionKind kind) -> bool {
-  switch (kind) {
-    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE_N:
-    case BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE:
-      return true;
-    default:
-      return false;
-  }
-}
-
-[[nodiscard]] auto isBarrierAddressSpaceSet(std::intmax_t spaces) -> bool {
-  constexpr std::intmax_t supported =
-      (std::intmax_t{1} << kDeviceAddressSpace) |
-      (std::intmax_t{1} << kThreadgroupAddressSpace);
-  return (spaces & ~supported) == 0;
-}
-
-[[nodiscard]] auto operatorSpelling(TokenKind op) -> std::string_view {
-  switch (op) {
-    case TokenKind::T_LPAREN:
-      return "()";
-    case TokenKind::T_LBRACKET:
-      return "[]";
-    default:
-      return Token::spell(op);
-  }
-}
-
-[[nodiscard]] auto qualified_namespace_name(Symbol* symbol) -> std::string {
-  std::string name;
-  for (auto current = symbol; current; current = current->parent()) {
-    auto enclosing = symbol_cast<NamespaceSymbol>(current);
-    if (!enclosing) break;
-    auto spelling = to_diag_string(enclosing->name());
-    if (spelling.empty()) break;
-    if (name.empty())
-      name = std::move(spelling);
-    else
-      name = std::format("{}::{}", spelling, name);
-  }
-  return name;
-}
-
-[[nodiscard]] auto describe_scope(Symbol* symbol) -> std::string {
-  auto namespaceSymbol = symbol_cast<NamespaceSymbol>(symbol);
-  if (!namespaceSymbol)
-    return std::format("'{}'", to_diag_string(symbol->name()));
-
-  const auto name = qualified_namespace_name(namespaceSymbol);
-  if (!name.empty()) return std::format("namespace '{}'", name);
-
-  if (!namespaceSymbol->parent()) return "the global namespace";
-
-  return "the unnamed namespace";
-}
-
-[[nodiscard]] auto delegationReaches(FunctionSymbol* target,
-                                     FunctionSymbol* origin) -> bool {
-  std::unordered_set<FunctionSymbol*> visited;
-  for (auto current = target; current;
-       current = current->delegatingConstructor()) {
-    if (current == origin) return true;
-    if (!visited.insert(current).second) return false;
-  }
-  return false;
-}
-
-[[nodiscard]] auto is_unresolved_id(ExpressionAST* expr) -> bool {
-  auto idExpr = ast_cast<IdExpressionAST>(expr);
-  return idExpr && !idExpr->symbol;
 }
 
 struct IsPotentiallyThrowing {
@@ -484,21 +395,6 @@ struct IsPotentiallyThrowing {
 auto TypeChecker::isPotentiallyThrowing(ExpressionAST* expr,
                                         TranslationUnit* unit) -> bool {
   return IsPotentiallyThrowing{unit}.apply(expr);
-}
-
-[[nodiscard]] auto namedMemberOwner(FieldSymbol* field) -> ClassSymbol* {
-  auto owner = symbol_cast<ClassSymbol>(field->parent());
-  while (owner && !owner->name()) {
-    auto enclosing = symbol_cast<ClassSymbol>(owner->parent());
-    if (!enclosing) return owner;
-    auto fields = views::members(enclosing) | views::non_static_fields;
-    if (!std::ranges::any_of(fields, [owner](FieldSymbol* candidate) {
-          return anonymous_member_class(candidate) == owner;
-        }))
-      return owner;
-    owner = enclosing;
-  }
-  return owner;
 }
 
 struct SpliceableEntity {
@@ -1299,24 +1195,16 @@ void TypeChecker::Visitor::operator()(NestedExpressionAST* ast) {
   ast->valueCategory = ast->expression->valueCategory;
 }
 
-namespace {
-
-[[nodiscard]] auto denotesNonStaticDataMember(FieldSymbol* field) -> bool {
-  auto owner = field->parent();
-  for (auto unnamed = symbol_cast<ClassSymbol>(owner);
-       unnamed && !unnamed->name(); unnamed = symbol_cast<ClassSymbol>(owner))
-    owner = unnamed->parent();
-  return symbol_cast<ClassSymbol>(owner) != nullptr;
-}
-
-}  // namespace
-
 auto TypeChecker::Visitor::check_non_static_data_member_use(
     IdExpressionAST* ast, FieldSymbol* field) -> bool {
   if (!check.unit_->isPotentiallyEvaluated()) return true;
   if (check.unit_->isInstantiatedUse()) return true;
   if (ast->nestedNameSpecifier && check.addressOfOperand_) return true;
-  if (!denotesNonStaticDataMember(field)) return true;
+  auto owner = field->parent();
+  for (auto unnamed = symbol_cast<ClassSymbol>(owner);
+       unnamed && !unnamed->name(); unnamed = symbol_cast<ClassSymbol>(owner))
+    owner = unnamed->parent();
+  if (!symbol_cast<ClassSymbol>(owner)) return true;
   auto thisType = Binder{check.unit_}.enclosingThisType(scope());
   if (thisType && is_dependent_type(thisType)) return true;
   if (thisType &&
@@ -1325,7 +1213,7 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
   error(get_name_location(ast),
         std::format("invalid use of non-static data member '{}'",
                     to_diag_string(field->name())));
-  markUntypedAfterError(ast);
+  ast->type = nullptr;
   return false;
 }
 
@@ -1460,7 +1348,7 @@ void TypeChecker::Visitor::operator()(LambdaExpressionAST* ast) {
   }
 
   error(ast->lbracketLoc, "closure type was not built for this lambda");
-  markUntypedAfterError(ast);
+  ast->type = nullptr;
 }
 
 void TypeChecker::Visitor::operator()(FoldExpressionAST* ast) {
@@ -2207,7 +2095,7 @@ auto TypeChecker::Visitor::ResolveCallOverload::reportNoMatch()
 
   noteRejectedCandidates();
 
-  markUntypedAfterError(ast);
+  ast->type = nullptr;
 
   return CallResolution::kFailed;
 }
@@ -2218,7 +2106,7 @@ auto TypeChecker::Visitor::ResolveCallOverload::reportAmbiguous()
 
   noteViableCandidates();
 
-  markUntypedAfterError(ast);
+  ast->type = nullptr;
 
   return CallResolution::kFailed;
 }
@@ -3288,7 +3176,9 @@ void TypeChecker::Visitor::foldAtomicOrderOperands(CallExpressionAST* ast,
        argument = argument->next, ++index) {
     auto& expression = argument->value;
     if (!expression || isDependent(check.unit_, expression)) continue;
-    if (index == 3 && hasWeakOperand(kind)) {
+    if (index == 3 &&
+        (kind == BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE_N ||
+         kind == BuiltinFunctionKind::T___ATOMIC_COMPARE_EXCHANGE)) {
       (void)foldIntegerConstant(expression);
       continue;
     }
@@ -3346,7 +3236,10 @@ void TypeChecker::Visitor::validateBuiltinDeviceBarrier(
     return;
   }
   auto spaces = operands[scopes + 1];
-  if (!isBarrierAddressSpaceSet(spaces)) {
+  constexpr std::intmax_t supportedSpaces =
+      (std::intmax_t{1} << kDeviceAddressSpace) |
+      (std::intmax_t{1} << kThreadgroupAddressSpace);
+  if ((spaces & ~supportedSpaces) != 0) {
     error(ast->firstSourceLocation(),
           "device barrier address spaces must name device (1) and/or "
           "threadgroup (3) storage");
@@ -3795,7 +3688,7 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
   if (!ast->baseExpression) return;
 
   if (isUntypedAfterError(ast->baseExpression)) {
-    markUntypedAfterError(ast);
+    ast->type = nullptr;
     return;
   }
 
@@ -3849,7 +3742,7 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
   }
 
   if (std::ranges::any_of(ListView{ast->expressionList}, isUntypedAfterError)) {
-    markUntypedAfterError(ast);
+    ast->type = nullptr;
     return;
   }
 
@@ -3883,7 +3776,7 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
       member ? symbol_cast<FunctionSymbol>(member->symbol) : nullptr;
   if (function) {
     if (!checkMemberSelection(member, function)) {
-      markUntypedAfterError(ast);
+      ast->type = nullptr;
       return;
     }
     if (function->isImplicitObjectMemberFunction())
@@ -3937,12 +3830,12 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
             std::format("call to implicit object member function '{}' without "
                         "an object",
                         to_diag_string(funcSym->name())));
-      markUntypedAfterError(ast);
+      ast->type = nullptr;
       return;
     }
 
     if (check.useFunction(funcSym, get_name_location(ast->baseExpression))) {
-      markUntypedAfterError(ast);
+      ast->type = nullptr;
       return;
     }
 
@@ -4081,7 +3974,7 @@ void TypeChecker::Visitor::operator()(TypeConstructionAST* ast) {
   }
 
   if (std::ranges::any_of(ListView{ast->expressionList}, isUntypedAfterError)) {
-    markUntypedAfterError(ast);
+    ast->type = nullptr;
     return;
   }
 
@@ -4217,7 +4110,7 @@ void TypeChecker::Visitor::operator()(BracedTypeConstructionAST* ast) {
 
   if (std::ranges::any_of(ListView{ast->bracedInitList->expressionList},
                           isUntypedAfterError)) {
-    markUntypedAfterError(ast);
+    ast->type = nullptr;
     return;
   }
 
@@ -5726,7 +5619,8 @@ void TypeChecker::Visitor::operator()(TypeidExpressionAST* ast) {
   }
 
   if (!ast->expression->type) {
-    if (!is_unresolved_id(ast->expression)) {
+    if (auto id = ast_cast<IdExpressionAST>(ast->expression);
+        !id || id->symbol) {
       error(ast->expression->firstSourceLocation(),
             "invalid operand to typeid");
     }
@@ -5777,7 +5671,8 @@ void TypeChecker::Visitor::operator()(SpliceExpressionAST* ast) {
   }
 
   if (!ast->splicer->expression->type) {
-    if (!is_unresolved_id(ast->splicer->expression)) {
+    if (auto id = ast_cast<IdExpressionAST>(ast->splicer->expression);
+        !id || id->symbol) {
       error(ast->splicer->firstSourceLocation(), "invalid splicer expression");
     }
     return;
@@ -8013,14 +7908,6 @@ void TypeChecker::Visitor::operator()(RightExpressionAST* ast) {
     ast->valueCategory = ValueCategory::kPrValue;
 }
 
-namespace {
-auto synthesizedOperandPlaceholder(ExpressionAST* ast) -> ExpressionAST* {
-  while (auto cast = ast_cast<ImplicitCastExpressionAST>(ast))
-    ast = cast->expression;
-  return ast;
-}
-}  // namespace
-
 void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
   if (!ast->targetExpression) {
     error(ast->firstSourceLocation(), "expected a target expression");
@@ -8037,8 +7924,8 @@ void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
     return;
   }
 
-  ast->leftExpression = synthesizedOperandPlaceholder(ast->leftExpression);
-  ast->adjustExpression = synthesizedOperandPlaceholder(ast->adjustExpression);
+  ast->leftExpression = stripImplicitCasts(ast->leftExpression);
+  ast->adjustExpression = stripImplicitCasts(ast->adjustExpression);
 
   if (!ast->targetExpression->type || !ast->rightExpression->type) return;
 
@@ -8190,26 +8077,25 @@ void TypeChecker::Visitor::report_unresolved_qualified_id(
   if (!scope) return;
 
   const auto name = to_diag_string(get_name(control(), ast->unqualifiedId));
+  std::string scopeName;
+  if (!symbol_cast<NamespaceSymbol>(scope))
+    scopeName = std::format("'{}'", to_diag_string(scope->name()));
+  else if (!scope->parent())
+    scopeName = "the global namespace";
+  else
+    scopeName = std::format("namespace '{}'", to_diag_string(scope));
   error(get_name_location(ast),
-        std::format("no member named '{}' in {}", name, describe_scope(scope)));
+        std::format("no member named '{}' in {}", name, scopeName));
 }
-
-namespace {
-
-[[nodiscard]] auto namesCplusplusBuiltin(const Name* name) -> bool {
-  auto id = name_cast<Identifier>(name);
-  if (!id) return false;
-  auto signature = builtinSignatureOf(id->builtinFunction());
-  return contains(signature.flags, BuiltinFlags::kCplusplus);
-}
-
-}  // namespace
 
 void TypeChecker::Visitor::report_unresolved_id(IdExpressionAST* ast) {
   const auto name = get_lookup_name(control(), ast->unqualifiedId);
   const auto spelling = to_diag_string(name);
 
-  if (namesCplusplusBuiltin(name)) {
+  auto identifier = name_cast<Identifier>(name);
+  if (identifier &&
+      contains(builtinSignatureOf(identifier->builtinFunction()).flags,
+               BuiltinFlags::kCplusplus)) {
     error(get_name_location(ast),
           std::format("builtin function '{}' is only available in C++",
                       spelling));
@@ -8297,7 +8183,6 @@ struct InvokedFunction {
 
   auto operator()(ExpressionAST*) -> FunctionSymbol* { return nullptr; }
 };
-}  // namespace
 
 [[nodiscard]] auto invokedFunction(TranslationUnit* unit,
                                    ExpressionAST* expression)
@@ -8305,6 +8190,7 @@ struct InvokedFunction {
   if (!expression) return nullptr;
   return visit(InvokedFunction{unit}, expression);
 }
+}  // namespace
 
 auto stripParentheses(ExpressionAST* expr) -> ExpressionAST* {
   while (auto nested = ast_cast<NestedExpressionAST>(expr))
@@ -8350,10 +8236,6 @@ auto fold_concept_id(TranslationUnit* unit, ExpressionAST* ast)
   folded->type = unit->control()->getBoolType();
   folded->valueCategory = ValueCategory::kPrValue;
   return folded;
-}
-
-void markUntypedAfterError(ExpressionAST* expr) {
-  if (expr) expr->type = nullptr;
 }
 
 TypeChecker::TypeChecker(TranslationUnit* unit) : unit_(unit) {}
@@ -8430,7 +8312,8 @@ auto TypeChecker::introducesVolatileExpression(ExpressionAST* ast) const
 void TypeChecker::check(ExpressionAST** ast) {
   if (!ast || !*ast) return;
   visit(Visitor{*this}, *ast);
-  promoteTruthValue(unit_, *ast);
+  if (unit_->language() == LanguageKind::kC && yieldsTruthValue(*ast))
+    StandardConversion{unit_, true}.promoteOperand(*ast);
   if (introducesVolatileExpression(*ast))
     unit_->error((*ast)->firstSourceLocation(),
                  "volatile-qualified expressions are not supported by the "
@@ -8484,56 +8367,6 @@ void TypeChecker::check_consteval_block(ConstevalBlockDeclarationAST* ast) {
         "not a constant expression");
 }
 
-namespace {
-[[nodiscard]] auto lookupBaseClassType(ClassSymbol* classSymbol,
-                                       const Identifier* name,
-                                       const TypeTraits& traits)
-    -> const ClassType* {
-  for (auto scope = static_cast<ScopeSymbol*>(classSymbol); scope;
-       scope = scope->parent()) {
-    auto found = qualifiedLookupType(scope, name);
-    if (!found || !found->type()) continue;
-    if (auto classType = unqualified_cast<ClassType>(found->type()))
-      return classType;
-  }
-  return nullptr;
-}
-
-[[nodiscard]] auto enclosingTemplateTypeParameter(Symbol* symbol,
-                                                  const Name* name)
-    -> TypeParameterSymbol* {
-  for (auto scope = symbol; scope; scope = scope->parent()) {
-    auto parameters = template_parameters_of(scope);
-    if (!parameters) continue;
-    for (auto candidate : parameters->find(name)) {
-      if (auto typeParameter = symbol_cast<TypeParameterSymbol>(candidate))
-        return typeParameter;
-    }
-  }
-  return nullptr;
-}
-
-[[nodiscard]] auto hasDeducedReturnType(ScopeSymbol* functionScope,
-                                        const Type* returnType) -> bool {
-  if (containsPlaceholderType(returnType)) return true;
-  return functionScope && functionScope->hasDeducedReturnType();
-}
-
-void applyDeducedFunctionType(ScopeSymbol* functionScope, const Type* type) {
-  functionScope->setType(type);
-  functionScope->setDeducedReturnType(true);
-
-  auto function = symbol_cast<FunctionSymbol>(functionScope);
-  if (!function) return;
-
-  for (auto declaration : function->declarations()) {
-    declaration->setType(type);
-    declaration->setDeducedReturnType(true);
-  }
-}
-
-}  // namespace
-
 void TypeChecker::bind_template_parameter_base_initializers(
     FunctionBodyAST* ast) {
   auto functionSymbol = symbol_cast<FunctionSymbol>(scope_);
@@ -8559,9 +8392,17 @@ void TypeChecker::bind_template_parameter_base_initializers(
       break;
     }
 
-    if (memInit->symbol) continue;
-
-    memInit->symbol = enclosingTemplateTypeParameter(functionSymbol, name);
+    for (Symbol* scope = functionSymbol; scope && !memInit->symbol;
+         scope = scope->parent()) {
+      auto parameters = template_parameters_of(scope);
+      if (!parameters) continue;
+      for (auto candidate : parameters->find(name)) {
+        auto typeParameter = symbol_cast<TypeParameterSymbol>(candidate);
+        if (!typeParameter) continue;
+        memInit->symbol = typeParameter;
+        break;
+      }
+    }
   }
 }
 
@@ -8961,7 +8802,11 @@ auto TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
     return true;
   }
 
-  if (delegationReaches(delegate, functionSymbol)) {
+  std::unordered_set<FunctionSymbol*> visited;
+  auto reached = delegate;
+  while (reached && reached != functionSymbol && visited.insert(reached).second)
+    reached = reached->delegatingConstructor();
+  if (reached == functionSymbol) {
     check.error(memInit->firstSourceLocation(),
                 "constructor delegates to itself");
     return true;
@@ -9014,10 +8859,17 @@ auto TypeChecker::CheckMemInitializers::findMember(
   if (!member && !qualifier) member = findInAnonymousMember(classSymbol, name);
 
   if (!member) {
-    auto denoted = namesBaseClassType
-                       ? qualifiedType
-                       : lookupBaseClassType(
-                             classSymbol, name_cast<Identifier>(name), traits);
+    auto denoted = qualifiedType;
+    if (!namesBaseClassType) {
+      denoted = nullptr;
+      auto identifier = name_cast<Identifier>(name);
+      for (ScopeSymbol* scope = classSymbol; scope && !denoted;
+           scope = scope->parent()) {
+        auto found = qualifiedLookupType(scope, identifier);
+        if (found && found->type())
+          denoted = unqualified_cast<ClassType>(found->type());
+      }
+    }
 
     for (auto base : classSymbol->baseClasses()) {
       if (!base->symbol()) continue;
@@ -9575,7 +9427,7 @@ auto TypeChecker::Visitor::resolve_operator_overload(
 
   if (check.wasLastOperatorLookupAmbiguous()) {
     error(opLoc, std::format("call to overloaded operator '{}' is ambiguous",
-                             operatorSpelling(op)));
+                             Token::spell(op)));
     return true;
   }
 
@@ -9888,7 +9740,7 @@ auto TypeChecker::Visitor::checkCalleeConstraints(CallExpressionAST* ast)
                     to_diag_string(function->name())));
   check.note(function->location(),
              "candidate function not viable: constraints not satisfied");
-  markUntypedAfterError(ast);
+  ast->type = nullptr;
   return false;
 }
 
@@ -10015,7 +9867,10 @@ struct TypeChecker::Visitor::CheckMemberAccess {
   void setMemberResult(Symbol* symbol);
 
   [[nodiscard]] auto memberValueCategory() const -> ValueCategory {
-    return object_member_value_category(ast);
+    if (is_lvalue(ast->baseExpression)) return ValueCategory::kLValue;
+    if (ast->accessOp == TokenKind::T_MINUS_GREATER)
+      return ValueCategory::kLValue;
+    return ValueCategory::kXValue;
   }
 };
 
@@ -10035,8 +9890,20 @@ auto TypeChecker::Visitor::splicedMember(SpliceMemberExpressionAST* ast)
   auto objectType = access.objectType;
   if (!traits.is_member_of_object_type(objectType, ast->symbol)) return nullptr;
   auto field = symbol_cast<FieldSymbol>(ast->symbol);
-  if (field && !field->isStatic())
-    convertMemberObject(member, namedMemberOwner(field));
+  if (field && !field->isStatic()) {
+    auto owner = symbol_cast<ClassSymbol>(field->parent());
+    while (owner && !owner->name()) {
+      auto enclosing = symbol_cast<ClassSymbol>(owner->parent());
+      if (!enclosing) break;
+      auto fields = views::members(enclosing) | views::non_static_fields;
+      if (!std::ranges::any_of(fields, [owner](FieldSymbol* candidate) {
+            return anonymous_member_class(candidate) == owner;
+          }))
+        break;
+      owner = enclosing;
+    }
+    convertMemberObject(member, owner);
+  }
   access.setMemberResult(ast->symbol);
   return member;
 }
@@ -10045,14 +9912,6 @@ auto TypeChecker::Visitor::check_member_access(MemberExpressionAST* ast)
     -> bool {
   return CheckMemberAccess{*this, ast}();
 }
-
-namespace {
-
-[[nodiscard]] auto hasFailedQualifier(MemberExpressionAST* ast) -> bool {
-  return ast->nestedNameSpecifier && !ast->nestedNameSpecifier->symbol;
-}
-
-}  // namespace
 
 auto TypeChecker::Visitor::CheckMemberAccess::namesResolvedMember(
     Symbol* symbol) -> bool {
@@ -10078,7 +9937,8 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
 
   auto designatingClass = visitor.designatingClassOf(ast);
   if (!designatingClass) {
-    if (hasFailedQualifier(ast)) return true;
+    if (ast->nestedNameSpecifier && !ast->nestedNameSpecifier->symbol)
+      return true;
     visitor.error(
         get_name_location(ast),
         "member qualifier does not name a class or member enumeration");
@@ -10324,17 +10184,6 @@ auto TypeChecker::deducesReturnTypeAtInstantiation(ScopeSymbol* function,
   return isEnclosedInDependentTemplate(unit_, function, true);
 }
 
-namespace {
-[[nodiscard]] auto isInFunctionTryHandler(ScopeSymbol* scope,
-                                          ScopeSymbol* functionScope) -> bool {
-  for (; scope && scope != functionScope; scope = scope->parent()) {
-    auto block = symbol_cast<BlockSymbol>(scope);
-    if (block && block->isFunctionTryHandler()) return true;
-  }
-  return false;
-}
-}  // namespace
-
 auto TypeChecker::returnPlaceholder(ScopeSymbol* function,
                                     const Type* returnType) const
     -> const Type* {
@@ -10382,7 +10231,14 @@ auto TypeChecker::deduceReturnType(ScopeSymbol* function,
       funcType->isVariadic(), funcType->cvQualifiers(),
       funcType->refQualifier(), funcType->exceptionSpecification());
   unit_->setPlaceholderReturnType(function, placeholder);
-  applyDeducedFunctionType(function, newFuncType);
+  function->setType(newFuncType);
+  function->setDeducedReturnType(true);
+  if (auto functionSymbol = symbol_cast<FunctionSymbol>(function)) {
+    for (auto declaration : functionSymbol->declarations()) {
+      declaration->setType(newFuncType);
+      declaration->setDeducedReturnType(true);
+    }
+  }
   return true;
 }
 
@@ -10407,11 +10263,15 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
 
   if (auto function = symbol_cast<FunctionSymbol>(functionScope);
       function && (function->isConstructor() || function->isDestructor())) {
-    if (function->isConstructor() &&
-        isInFunctionTryHandler(scope_, functionScope)) {
-      error(ast->returnLoc,
-            "a return statement shall not appear in a handler of the "
-            "function-try-block of a constructor");
+    for (auto scope = scope_; scope && scope != functionScope;
+         scope = scope->parent()) {
+      auto block = symbol_cast<BlockSymbol>(scope);
+      if (!block || !block->isFunctionTryHandler()) continue;
+      if (function->isConstructor())
+        error(ast->returnLoc,
+              "a return statement shall not appear in a handler of the "
+              "function-try-block of a constructor");
+      break;
     }
     if (ast->expression) {
       error(ast->expression->firstSourceLocation(),
@@ -10422,8 +10282,11 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     return;
   }
 
+  const auto deducedReturnType = containsPlaceholderType(targetType) ||
+                                 functionScope->hasDeducedReturnType();
+
   if (!ast->expression) {
-    if (isDiscarded && hasDeducedReturnType(functionScope, targetType)) return;
+    if (isDiscarded && deducedReturnType) return;
     if (auto placeholder = returnPlaceholder(functionScope, targetType);
         placeholder && !isDiscarded) {
       if (!deducesReturnTypeAtInstantiation(functionScope, targetType))
@@ -10449,7 +10312,7 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
     return;
   }
 
-  if (isDiscarded && hasDeducedReturnType(functionScope, targetType)) return;
+  if (isDiscarded && deducedReturnType) return;
 
   treatMoveEligibleOperandAsRvalue(ast->expression, functionScope);
 
