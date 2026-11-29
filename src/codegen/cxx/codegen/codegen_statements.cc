@@ -159,7 +159,21 @@ void Codegen::StatementVisitor::operator()(CompoundStatementAST* ast) {
   gen.popCleanup(ast->rbraceLoc);
 }
 
+namespace {
+
+[[nodiscard]] auto discarded_substatement(IfStatementAST* ast)
+    -> StatementAST* {
+  if (!ast->constexprLoc) return nullptr;
+  auto constant = ast_cast<ConstExpressionAST>(ast->condition);
+  if (!constant || !constant->constValue) return nullptr;
+  if (std::get<ConstInt>(*constant->constValue).isZero()) return ast->statement;
+  return ast->elseStatement;
+}
+
+}  // namespace
+
 void Codegen::StatementVisitor::operator()(IfStatementAST* ast) {
+  auto discarded = discarded_substatement(ast);
   auto trueBlock = gen.newBlock();
   auto falseBlock = gen.newBlock();
   auto mergeBlock = gen.newBlock();
@@ -174,12 +188,12 @@ void Codegen::StatementVisitor::operator()(IfStatementAST* ast) {
   gen.conditionWithCleanups(ast->condition, trueBlock, falseBlock);
 
   gen.emitter_.setInsertionBlock(trueBlock);
-  gen.statement(ast->statement);
+  if (ast->statement != discarded) gen.statement(ast->statement);
   gen.branch(
       ast->statement ? lastTokenLocation(ast->statement) : ast->rparenLoc,
       mergeBlock);
   gen.emitter_.setInsertionBlock(falseBlock);
-  gen.statement(ast->elseStatement);
+  if (ast->elseStatement != discarded) gen.statement(ast->elseStatement);
   gen.branch(
       ast->elseStatement ? lastTokenLocation(ast->elseStatement) : ast->elseLoc,
       mergeBlock);

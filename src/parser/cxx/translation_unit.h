@@ -174,9 +174,35 @@ class TranslationUnit {
     bool saved_;
   };
 
-  [[nodiscard]] auto requiresDefinitions() const -> bool {
+  [[nodiscard]] auto isOdrUseContext() const -> bool {
     return potentiallyEvaluated_ && !templatedContext_ && !definitionsDeferred_;
   }
+
+  [[nodiscard]] auto requiresDefinitions() const -> bool {
+    return isOdrUseContext() && !discardedStatement_;
+  }
+
+  [[nodiscard]] auto inDiscardedStatement() const -> bool {
+    return discardedStatement_;
+  }
+
+  class DiscardedStatementScope {
+   public:
+    DiscardedStatementScope(const DiscardedStatementScope&) = delete;
+    auto operator=(const DiscardedStatementScope&)
+        -> DiscardedStatementScope& = delete;
+
+    DiscardedStatementScope(TranslationUnit* unit, bool discarded)
+        : unit_(unit), saved_(unit->discardedStatement_) {
+      unit_->discardedStatement_ = discarded;
+    }
+
+    ~DiscardedStatementScope() { unit_->discardedStatement_ = saved_; }
+
+   private:
+    TranslationUnit* unit_;
+    bool saved_;
+  };
 
   class DeferredDefinitionsScope {
    public:
@@ -278,6 +304,7 @@ class TranslationUnit {
     TranslationUnit* unit_;
     std::size_t savedFrame_;
     bool savedImmediateFunctionContext_;
+    bool savedDiscardedStatement_;
     DeferredInitializer savedDeferredInitializer_;
   };
 
@@ -381,6 +408,7 @@ class TranslationUnit {
           templatedContext_(unit, false),
           potentiallyEvaluated_(unit, true),
           definitionsDeferred_(unit, false),
+          discardedStatement_(unit, false),
           immediateEscalation_(unit) {}
 
     [[nodiscard]] auto exceedsMaximumDepth() const -> bool {
@@ -392,6 +420,7 @@ class TranslationUnit {
     TemplatedContextScope templatedContext_;
     PotentiallyEvaluatedScope potentiallyEvaluated_;
     DeferredDefinitionsScope definitionsDeferred_;
+    DiscardedStatementScope discardedStatement_;
     ImmediateEscalationScope immediateEscalation_;
   };
 
@@ -642,6 +671,7 @@ class TranslationUnit {
   bool potentiallyEvaluated_ = true;
   bool templatedContext_ = false;
   bool definitionsDeferred_ = false;
+  bool discardedStatement_ = false;
   bool immediateFunctionContext_ = false;
   DeferredInitializer deferredInitializer_ = DeferredInitializer::kNone;
 };

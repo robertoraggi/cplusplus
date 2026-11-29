@@ -202,6 +202,7 @@ TranslationUnit::ImmediateEscalationScope::ImmediateEscalationScope(
                                 unit->pendingImmediateEscalations_.size())),
       savedImmediateFunctionContext_(
           std::exchange(unit->immediateFunctionContext_, false)),
+      savedDiscardedStatement_(std::exchange(unit->discardedStatement_, false)),
       savedDeferredInitializer_(std::exchange(unit->deferredInitializer_,
                                               DeferredInitializer::kNone)) {}
 
@@ -221,6 +222,7 @@ TranslationUnit::ImmediateEscalationScope::~ImmediateEscalationScope() {
   pending.resize(unit_->immediateEscalationFrame_);
   unit_->immediateEscalationFrame_ = savedFrame_;
   unit_->immediateFunctionContext_ = savedImmediateFunctionContext_;
+  unit_->discardedStatement_ = savedDiscardedStatement_;
   unit_->deferredInitializer_ = savedDeferredInitializer_;
 }
 

@@ -256,10 +256,6 @@ auto Binder::inTemplate() const -> bool {
 
 void Binder::enterExplicitTemplateHead() { ++explicitTemplateHeadDepth_; }
 
-auto Binder::inDiscardedStatement() const -> bool {
-  return discardedStatementDepth_ > 0;
-}
-
 void Binder::leaveExplicitTemplateHead() { --explicitTemplateHeadDepth_; }
 
 void Binder::enterExplicitInstantiation(bool isDefinition) {
