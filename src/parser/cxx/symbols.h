@@ -853,11 +853,11 @@ class Symbol {
   [[nodiscard]] auto isTrivialAbi() const -> bool { return isTrivialAbi_; }
   void setTrivialAbi(bool isTrivialAbi) { isTrivialAbi_ = isTrivialAbi; }
 
-  [[nodiscard]] auto hasDeducedReturnType() const -> bool {
-    return hasDeducedReturnType_;
+  [[nodiscard]] auto placeholderDeduction() const -> PlaceholderDeduction {
+    return placeholderDeduction_;
   }
-  void setDeducedReturnType(bool hasDeducedReturnType) {
-    hasDeducedReturnType_ = hasDeducedReturnType;
+  void setPlaceholderDeduction(PlaceholderDeduction placeholderDeduction) {
+    placeholderDeduction_ = placeholderDeduction;
   }
 
   [[nodiscard]] auto discriminator() const -> int { return discriminator_; }
@@ -919,7 +919,7 @@ class Symbol {
   bool isUsed_ = false;
   bool isExcludedFromExplicitInstantiation_ = false;
   bool isTrivialAbi_ = false;
-  bool hasDeducedReturnType_ = false;
+  PlaceholderDeduction placeholderDeduction_ = PlaceholderDeduction::kNone;
   AccessSpecifier accessSpecifier_ = AccessSpecifier::kPublic;
 };
 

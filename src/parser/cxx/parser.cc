@@ -6064,7 +6064,8 @@ auto Parser::parse_simple_declaration(
       unit_->markFunctionBodyUnparsed(ast);
       pendingFunctionDefinitions_.push_back(ast);
     } else if (body_statement(functionBody)) {
-      if (!binder_.inTemplate()) binder_.finishAutoReturnType(functionSymbol);
+      if (!binder_.inTemplate())
+        binder_.finishAutoReturnType(functionSymbol, functionBody);
       check_function_body(functionSymbol, functionBody);
     }
     if (!classDepth_ && !binder_.inTemplate())
@@ -13707,7 +13708,8 @@ void Parser::completeFunctionDefinition(FunctionDefinitionAST* ast) {
     }
   }
 
-  if (!binder_.inTemplate()) binder_.finishAutoReturnType(ast->symbol);
+  if (!binder_.inTemplate())
+    binder_.finishAutoReturnType(ast->symbol, ast->functionBody);
 
   check_function_body(ast->symbol, ast->functionBody);
 

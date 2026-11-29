@@ -1938,7 +1938,7 @@ namespace {
   auto functionType = type_cast<FunctionType>(function->type());
   if (!functionType) return false;
 
-  if (!function->hasDeducedReturnType() &&
+  if (function->placeholderDeduction() != PlaceholderDeduction::kDeduced &&
       type_has_internal_linkage(functionType->returnType()))
     return true;
 

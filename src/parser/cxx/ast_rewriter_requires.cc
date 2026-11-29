@@ -456,6 +456,7 @@ auto ASTRewriter::check(ExpressionAST* ast, bool addressOfOperand)
     -> ExpressionAST* {
   if (!ast) return ast;
   if (isDependent(unit_, ast, nonDependentExpressions_)) return ast;
+  if (isDependent(unit_, ast->type)) ast->type = nullptr;
 
   TranslationUnit::PotentiallyEvaluatedScope evaluated{
       unit_, unevaluatedOperandDepth_ == 0};

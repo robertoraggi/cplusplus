@@ -2109,8 +2109,8 @@ void SemanticEncoder::writeSymbolSymbol(ByteWriter& out,
   out.boolean(self->isExcludedFromExplicitInstantiation());
   // ::cxx::Symbol::isTrivialAbi_
   out.boolean(self->isTrivialAbi());
-  // ::cxx::Symbol::hasDeducedReturnType_
-  out.boolean(self->hasDeducedReturnType());
+  // ::cxx::Symbol::placeholderDeduction_
+  out.varU32(static_cast<std::uint32_t>(self->placeholderDeduction()));
   // ::cxx::Symbol::accessSpecifier_
   out.varU32(static_cast<std::uint32_t>(self->accessSpecifier()));
 }
@@ -10075,9 +10075,13 @@ void SemanticDecoder::readSymbolSymbol([[maybe_unused]] ByteReader& in,
   // ::cxx::Symbol::isTrivialAbi_
   bool value13 = in.boolean();
   self->setTrivialAbi(std::move(value13));
-  // ::cxx::Symbol::hasDeducedReturnType_
-  bool value14 = in.boolean();
-  self->setDeducedReturnType(std::move(value14));
+  // ::cxx::Symbol::placeholderDeduction_
+  static_assert(
+      static_cast<std::uint32_t>(::cxx::PlaceholderDeduction::kFailed) + 1 ==
+      3);
+  ::cxx::PlaceholderDeduction value14 =
+      static_cast<::cxx::PlaceholderDeduction>(readEnum(in, 3));
+  self->setPlaceholderDeduction(std::move(value14));
   // ::cxx::Symbol::accessSpecifier_
   static_assert(
       static_cast<std::uint32_t>(::cxx::AccessSpecifier::kPrivate) + 1 == 3);

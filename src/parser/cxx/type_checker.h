@@ -89,6 +89,8 @@ class TypeChecker {
   void check_return_statement(ReturnStatementAST* ast,
                               bool isDiscarded = false);
 
+  void check_closing_brace(FunctionSymbol* function, SourceLocation location);
+
   [[nodiscard]] auto isMoveEligibleOperand(ExpressionAST* expr,
                                            ScopeSymbol* functionScope) const
       -> bool;
@@ -229,6 +231,9 @@ class TypeChecker {
   void note(SourceLocation loc, std::string message);
   auto useFunction(FunctionSymbol* function, SourceLocation loc) -> bool;
 
+  [[nodiscard]] auto namesUndeducedPlaceholder(Symbol* entity,
+                                               SourceLocation loc) -> bool;
+
   void useConversionFunction(ExpressionAST* expr);
 
   void requireFunctionDefinition(FunctionSymbol* function);
@@ -309,6 +314,10 @@ class TypeChecker {
                                       const Type* placeholder,
                                       ExpressionAST* expression,
                                       SourceLocation location) -> bool;
+
+  void recordReturnTypeDeduction(ScopeSymbol* function,
+                                 const FunctionType* functionType,
+                                 PlaceholderDeduction outcome);
 
   [[nodiscard]] auto deducesReturnTypeAtInstantiation(
       ScopeSymbol* function, const Type* returnType) const -> bool;

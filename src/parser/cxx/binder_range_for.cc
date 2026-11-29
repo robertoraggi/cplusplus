@@ -272,12 +272,18 @@ void Binder::finishForRangeDeclaration(ForRangeStatementAST* ast,
   }
 
   const bool needsDeduction = var && containsPlaceholderType(var->type());
+  auto failDeduction = [&] {
+    if (needsDeduction)
+      var->setPlaceholderDeduction(PlaceholderDeduction::kFailed);
+  };
 
   if (!rangeInitializer || !rangeInitializer->type ||
       isDependent(unit_, rangeInitializer->type)) {
     if (!isEnclosedInDependentTemplate(unit_, scope(),
-                                       /*stopAtConcreteSpecialization=*/true))
+                                       /*stopAtConcreteSpecialization=*/true)) {
+      failDeduction();
       return;
+    }
 
     if (needsDeduction) var->setType(control()->getDependentType());
 
@@ -293,12 +299,18 @@ void Binder::finishForRangeDeclaration(ForRangeStatementAST* ast,
 
   RangeForRewrite rewrite{*this, ast, check, rangeInitializer};
   auto elementExpression = rewrite();
-  if (!elementExpression || !elementExpression->type) return;
+  if (!elementExpression || !elementExpression->type) {
+    failDeduction();
+    return;
+  }
   auto elementType = elementExpression->type;
 
   if (elementType && needsDeduction) {
     auto deduced = check.deducePlaceholderType(var->type(), elementExpression);
-    if (!deduced) return;
+    if (!deduced) {
+      failDeduction();
+      return;
+    }
 
     var->setType(deduced);
 

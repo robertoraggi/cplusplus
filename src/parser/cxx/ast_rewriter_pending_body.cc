@@ -940,10 +940,7 @@ void ASTRewriter::completeDeducedReturnType(TranslationUnit* unit,
                                             Symbol* symbol) {
   auto function = symbol_cast<FunctionSymbol>(symbol);
   if (!function || !function->hasPendingBody()) return;
-
-  auto functionType = type_cast<FunctionType>(function->type());
-  if (!functionType) return;
-  if (!containsPlaceholderType(functionType->returnType())) return;
+  if (!unit->typeTraits().has_undeduced_placeholder_type(function)) return;
 
   (void)completePendingBodyFor(unit, function);
 }
@@ -1102,7 +1099,6 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
     rewriter.binder_.synthesizeDefaultedMemberBody(func);
   } else if (auto statement = body_statement(newAst->functionBody)) {
     rewriter.checkMemInitializers(func, newAst->functionBody);
-    rewriter.binder_.finishAutoReturnType(func);
     rewriter.binder_.resolveDeferredCaptures(func, statement);
   }
 

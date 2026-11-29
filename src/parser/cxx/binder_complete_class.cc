@@ -1487,6 +1487,8 @@ void Binder::CompleteClass::deduceDefaultedThreeWayReturnType(
     binder.error(function->location(),
                  "you need to include <compare> before using the '<=>' "
                  "operator");
+    for (auto declaration : function->declarations())
+      declaration->setPlaceholderDeduction(PlaceholderDeduction::kFailed);
     return;
   }
   auto deducedType = control()->getFunctionType(
@@ -1495,7 +1497,7 @@ void Binder::CompleteClass::deduceDefaultedThreeWayReturnType(
       type->exceptionSpecification());
   for (auto declaration : function->declarations()) {
     declaration->setType(deducedType);
-    declaration->setDeducedReturnType(true);
+    declaration->setPlaceholderDeduction(PlaceholderDeduction::kDeduced);
   }
 }
 

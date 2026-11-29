@@ -260,12 +260,16 @@ auto TypeDeducer::deduceAutoType(S* var) -> const Type* {
 
   if (!var->initializer()) {
     ctx.error(var->location(), "variable with 'auto' type must be initialized");
+    var->setPlaceholderDeduction(PlaceholderDeduction::kFailed);
     return nullptr;
   }
 
   auto replacement = ctx.checker.deduceDeclaredPlaceholderReplacement(
       declType, var->initializer(), var->location());
-  if (!replacement) return nullptr;
+  if (!replacement) {
+    var->setPlaceholderDeduction(PlaceholderDeduction::kFailed);
+    return nullptr;
+  }
   var->setType(ctx.traits.replace_placeholder_types(declType, replacement));
 
   if (auto classType =

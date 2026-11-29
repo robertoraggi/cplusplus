@@ -9367,8 +9367,10 @@ export abstract class Symbol extends ModelObject {
   get isTrivialAbi(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 20) !== 0;
   }
-  get hasDeducedReturnType(): boolean {
-    return cxx.readSymbol(this.handle, SymbolSlotBase + 21) !== 0;
+  get placeholderDeduction(): PlaceholderDeduction {
+    return placeholderDeductionNames[
+      cxx.readSymbol(this.handle, SymbolSlotBase + 21)
+    ]!;
   }
   get discriminator(): number {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 22);
@@ -14572,6 +14574,13 @@ const accessSpecifierNames: Record<number, AccessSpecifier> = {
   0: "Public",
   1: "Protected",
   2: "Private",
+};
+/** @category Enumerations */
+export type PlaceholderDeduction = "None" | "Deduced" | "Failed";
+const placeholderDeductionNames: Record<number, PlaceholderDeduction> = {
+  0: "None",
+  1: "Deduced",
+  2: "Failed",
 };
 /** @category Enumerations */
 export type Severity = "Message" | "Note" | "Warning" | "Error" | "Fatal";
