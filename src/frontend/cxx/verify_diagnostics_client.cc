@@ -22,6 +22,8 @@
 
 #include <cxx/source_location.h>
 
+#include <algorithm>
+
 namespace cxx {
 
 auto VerifyDiagnosticsClient::verify() const -> bool { return verify_; }
@@ -71,10 +73,18 @@ void VerifyDiagnosticsClient::handleComment(Preprocessor* preprocessor,
       {token, severity, std::string(pos.fileName), message, line});
 }
 
+namespace {
+
+[[nodiscard]] auto isError(const Diagnostic& diagnostic) -> bool {
+  return diagnostic.severity() == Severity::Error ||
+         diagnostic.severity() == Severity::Fatal;
+}
+
+}  // namespace
+
 auto VerifyDiagnosticsClient::hasErrors() const -> bool {
-  if (!reportedDiagnostics_.empty()) return true;
-  if (!expectedDiagnostics_.empty()) return true;
-  return hasErrors_;
+  if (hasErrors_) return true;
+  return std::ranges::any_of(reportedDiagnostics_, isError);
 }
 
 void VerifyDiagnosticsClient::report(const Diagnostic& diagnostic) {
