@@ -1624,8 +1624,7 @@ auto Codegen::ExpressionVisitor::emitMemberAccess(MemberExpressionAST* ast)
 
 auto Codegen::ExpressionVisitor::emitBitFieldAccess(ExpressionAST* ast)
     -> std::optional<Codegen::BitFieldAccess> {
-  while (auto nested = ast_cast<NestedExpressionAST>(ast))
-    ast = nested->expression;
+  ast = stripParentheses(ast);
   auto idExpr = ast_cast<IdExpressionAST>(ast);
   auto member = ast_cast<MemberExpressionAST>(ast);
   if (!idExpr && !member) return std::nullopt;
@@ -1727,8 +1726,7 @@ auto Codegen::ExpressionVisitor::vectorValue(ExpressionAST* expression,
 
 auto Codegen::ExpressionVisitor::emitVectorElementAccess(ExpressionAST* ast)
     -> std::optional<VectorElementAccess> {
-  while (auto nested = ast_cast<NestedExpressionAST>(ast))
-    ast = nested->expression;
+  ast = stripParentheses(ast);
   if (StandardConversion::nonAddressableDesignation(ast) !=
       NonAddressableDesignation::kVectorElement)
     return std::nullopt;

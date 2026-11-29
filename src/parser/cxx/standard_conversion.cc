@@ -2640,8 +2640,7 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
 
 auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)
     -> NonAddressableDesignation {
-  if (auto nested = ast_cast<NestedExpressionAST>(expr))
-    return nonAddressableDesignation(nested->expression);
+  expr = stripParentheses(expr);
 
   if (auto conditional = ast_cast<ConditionalExpressionAST>(expr)) {
     if (!is_glvalue(conditional)) return NonAddressableDesignation::kNone;
