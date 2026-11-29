@@ -5853,6 +5853,29 @@ struct Binder::ResolveCurrentInstantiationMembers {
     return changed;
   }
 
+  void templateParameters(List<TemplateParameterAST*>* list) {
+    for (auto parameter : ListView{list}) {
+      if (auto templ = ast_cast<TemplateTypeParameterAST>(parameter)) {
+        templateParameters(templ->templateParameterList);
+        continue;
+      }
+
+      auto nonType = ast_cast<NonTypeTemplateParameterAST>(parameter);
+      if (!nonType || !nonType->declaration) continue;
+      auto symbol = symbol_cast<NonTypeParameterSymbol>(nonType->symbol);
+      if (!symbol) continue;
+
+      auto declaration = nonType->declaration;
+      auto type = binder.resolveMemberOfCurrentInstantiation(
+          declaration->type, currentInstantiation);
+      if (type == declaration->type) continue;
+      type = unqualified_type(
+          TypeTraits::adjusted_parameter_type(binder.control(), type));
+      declaration->type = type;
+      symbol->setObjectType(type);
+    }
+  }
+
   [[nodiscard]] auto typeId(TypeIdAST* ast) -> bool {
     if (!ast) return false;
     if (!specifierList(ast->typeSpecifierList)) return false;
@@ -6026,6 +6049,24 @@ struct Binder::MemberOfCurrentInstantiationType {
     return control()->getRvalueReferenceType(elementType);
   }
 
+  [[nodiscard]] auto operator()(const MemberObjectPointerType* type) const
+      -> const Type* {
+    auto classType = resolve(type->classType());
+    auto elementType = resolve(type->elementType());
+    if (classType == type->classType() && elementType == type->elementType())
+      return type;
+    return control()->getMemberObjectPointerType(classType, elementType);
+  }
+
+  [[nodiscard]] auto operator()(const MemberFunctionPointerType* type) const
+      -> const Type* {
+    auto classType = resolve(type->classType());
+    auto functionType = resolve(type->functionType());
+    if (classType == type->classType() && functionType == type->functionType())
+      return type;
+    return control()->getMemberPointerType(classType, functionType);
+  }
+
   [[nodiscard]] auto operator()(const BoundedArrayType* type) const
       -> const Type* {
     auto elementType = resolve(type->elementType());
@@ -6067,6 +6108,13 @@ auto Binder::resolveMemberOfCurrentInstantiation(
   if (!type || !currentInstantiation) return type;
   return visit(MemberOfCurrentInstantiationType{*this, currentInstantiation},
                type);
+}
+
+void Binder::resolveTemplateParameterTypes(TemplateDeclarationAST* head,
+                                           ClassSymbol* currentInstantiation) {
+  if (!head || !currentInstantiation) return;
+  ResolveCurrentInstantiationMembers{*this, currentInstantiation}
+      .templateParameters(head->templateParameterList);
 }
 
 auto isExplicitSpecializationHead(TemplateDeclarationAST* templateHead)

@@ -870,6 +870,9 @@ class Binder {
   [[nodiscard]] auto resolveMemberOfCurrentInstantiation(
       const Type* type, ClassSymbol* currentInstantiation) -> const Type*;
 
+  void resolveTemplateParameterTypes(TemplateDeclarationAST* head,
+                                     ClassSymbol* currentInstantiation);
+
   [[nodiscard]] auto resolveMemberOfCurrentInstantiation(
       NestedNameSpecifierAST* nestedNameSpecifier,
       UnqualifiedIdAST* unqualifiedId, ClassSymbol* currentInstantiation)

@@ -6011,6 +6011,7 @@ auto Parser::parse_simple_declaration(
     if (auto scope = decl.getScope()) {
       enterDeclaratorScopeChain(scope);
       auto currentInstantiation = binder_.currentInstantiationOf(scope);
+      binder_.resolveTemplateParameterTypes(templateHead, currentInstantiation);
       if (binder_.resolveMembersOfCurrentInstantiation(declSpecifierList,
                                                        currentInstantiation)) {
         DeclSpecs rebound{unit_};

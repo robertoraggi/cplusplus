@@ -104,8 +104,6 @@ class TemplateEquivalence {
   [[nodiscard]] auto sameCallee(CallExpressionAST* a,
                                 CallExpressionAST* b) const -> bool;
   [[nodiscard]] auto sameEntity(Symbol* a, Symbol* b) const -> bool;
-  [[nodiscard]] auto same(NamedTypeSpecifierAST* a,
-                          NamedTypeSpecifierAST* b) const -> bool;
   [[nodiscard]] auto same(TypenameSpecifierAST* a,
                           TypenameSpecifierAST* b) const -> bool;
   [[nodiscard]] auto same(NonTypeTemplateParameterAST* a,
