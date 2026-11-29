@@ -1334,15 +1334,15 @@ auto required_parameter_count(FunctionSymbol* function, int parameterCount)
   auto scope = function->functionParameters();
   if (!scope) return parameterCount;
 
-  int trailingDefaultCount = 0;
+  int trailingOptionalCount = 0;
   for (auto parameter : views::members(scope) | views::parameters) {
-    if (parameter->hasDefaultArgument())
-      ++trailingDefaultCount;
+    if (parameter->hasDefaultArgument() || parameter->isParameterPack())
+      ++trailingOptionalCount;
     else
-      trailingDefaultCount = 0;
+      trailingOptionalCount = 0;
   }
 
-  return parameterCount - trailingDefaultCount;
+  return parameterCount - trailingOptionalCount;
 }
 
 auto is_potentially_overlapping_subobject(Symbol* symbol) -> bool {
