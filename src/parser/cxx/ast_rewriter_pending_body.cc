@@ -508,14 +508,12 @@ void ASTRewriter::requireDefinitionsNeededBy(TranslationUnit* unit,
   }
   requireFunctionDefinition(unit, function->inheritedConstructor());
   auto definition = function->resolvedDefinition();
-  const bool definesBody =
-      definition->isDefined() || definition->hasPendingBody();
-
   if (definition->isDefaulted())
     if (auto declaration = definition->declaration())
       requireDefinitionsNamedBy(unit, declaration->functionBody);
 
-  if (definesBody) requirePotentiallyInvokedDestructors(unit, definition);
+  if (definition->isDefined())
+    requirePotentiallyInvokedDestructors(unit, definition);
 
   if (auto deleting = definition->deletingDtorVariant())
     requireDefinitionsNamedBy(unit, deleting->declaration());
@@ -1048,6 +1046,8 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
 
     if (instantiatesATemplate) return finish();
 
+    requirePotentiallyInvokedDestructors(unit_, func);
+
     return finish(rewriter.takeBodyErrors());
   }
 
@@ -1097,6 +1097,8 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
     rewriter.binder_.finishAutoReturnType(func);
     rewriter.binder_.resolveDeferredCaptures(func, statement);
   }
+
+  requirePotentiallyInvokedDestructors(unit_, func);
 
   if (bodyErrors.empty() && !deferDiagnostics) {
     if (!rewriter.binder_.inTemplate())
