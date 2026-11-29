@@ -33,6 +33,7 @@
 #include <cxx/time_trace.h>
 #include <cxx/token.h>
 #include <cxx/type_traits.h>
+#include <cxx/util.h>
 
 #include <algorithm>
 #include <format>
@@ -620,7 +621,7 @@ class TranslationUnit {
   std::unordered_set<FunctionDefinitionAST*> unparsedFunctionBodies_;
   std::unordered_map<Symbol*, ConstraintSatisfactionCache>
       constraintSatisfactionCaches_;
-  std::unordered_map<UnqualifiedIdAST*, TemplateParametersSymbol*>
+  PointerMap<UnqualifiedIdAST*, TemplateParametersSymbol*>
       nonDependentTemplateArguments_;
   std::unordered_map<const Symbol*, bool> immediateObjectVariables_;
   std::unordered_map<const ScopeSymbol*, const Type*> placeholderReturnTypes_;

@@ -22,6 +22,7 @@
 
 #include <cxx/ast.h>
 #include <cxx/types_fwd.h>
+#include <cxx/util.h>
 
 #include <unordered_set>
 
@@ -58,7 +59,7 @@ class BaseClassSymbol;
 [[nodiscard]] auto isDependent(TranslationUnit* unit, ExpressionAST* ast)
     -> bool;
 
-using NonDependentExpressions = std::unordered_set<ExpressionAST*>;
+using NonDependentExpressions = PointerSet<ExpressionAST*>;
 
 [[nodiscard]] auto isDependent(TranslationUnit* unit, ExpressionAST* ast,
                                NonDependentExpressions& nonDependent) -> bool;

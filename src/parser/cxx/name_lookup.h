@@ -56,30 +56,7 @@ struct ClassMemberLookup {
                                      const std::function<bool(Symbol*)>& accept)
     -> ClassMemberLookup;
 
-class VisitedScopes {
- public:
-  [[nodiscard]] auto contains(ScopeSymbol* scope) const -> bool {
-    if (!overflow_.empty()) return overflow_.contains(scope);
-    return std::ranges::contains(inline_.begin(), inline_.begin() + size_,
-                                 scope);
-  }
-
-  auto insert(ScopeSymbol* scope) -> bool {
-    if (contains(scope)) return false;
-    if (overflow_.empty() && size_ < inline_.size()) {
-      inline_[size_++] = scope;
-      return true;
-    }
-    if (overflow_.empty()) overflow_.insert(inline_.begin(), inline_.end());
-    overflow_.insert(scope);
-    return true;
-  }
-
- private:
-  std::array<ScopeSymbol*, 32> inline_;
-  std::unordered_set<ScopeSymbol*> overflow_;
-  std::size_t size_ = 0;
-};
+using VisitedScopes = InlinePointerSet<ScopeSymbol*, 32>;
 
 namespace detail {
 [[nodiscard]] inline auto isReachableAlongSeveralPaths(ScopeSymbol* scope)

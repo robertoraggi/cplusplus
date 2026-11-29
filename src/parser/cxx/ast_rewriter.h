@@ -826,7 +826,7 @@ class [[nodiscard]] ASTRewriter {
   std::vector<DeferredAccessCheck>* deferredAccessChecks_ = nullptr;
   ScopeSymbol* accessCheckScope_ = nullptr;
   std::unordered_map<Symbol*, ParameterPackSymbol*> declarationPacks_;
-  std::unordered_map<Symbol*, Symbol*> symbolRemap_;
+  PointerMap<Symbol*, Symbol*> symbolRemap_;
   std::vector<std::unordered_map<Symbol*, FieldSymbol*>> lambdaCaptureFields_;
   TemplateDeclarationAST* currentTemplatePatternHead_ = nullptr;
   TemplateDeclarationAST* currentTemplateHead_ = nullptr;
