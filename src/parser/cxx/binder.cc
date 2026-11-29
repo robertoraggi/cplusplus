@@ -1968,11 +1968,14 @@ struct TerminalNestedNameSpecifierName {
 
 auto Binder::usingDeclaratorNamesConstructor(UsingDeclaratorAST* ast) -> bool {
   if (!ast->nestedNameSpecifier || ast->typenameLoc) return false;
+  auto nameId = ast_cast<NameIdAST>(ast->unqualifiedId);
+  if (!nameId) return false;
+  if (auto base = symbol_cast<ClassSymbol>(ast->nestedNameSpecifier->symbol);
+      base && base->name() == nameId->identifier)
+    return true;
   auto terminal =
       visit(TerminalNestedNameSpecifierName{}, ast->nestedNameSpecifier);
-  if (!terminal) return false;
-  auto nameId = ast_cast<NameIdAST>(ast->unqualifiedId);
-  return nameId && nameId->identifier == terminal;
+  return terminal && nameId->identifier == terminal;
 }
 
 auto Binder::bindInheritedConstructors(UsingDeclaratorAST* ast) -> bool {
