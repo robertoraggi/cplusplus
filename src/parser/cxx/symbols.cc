@@ -894,20 +894,6 @@ auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol* {
   return parent;
 }
 
-auto has_intervening_lambda_scope(const TypeTraits& traits, Symbol* entity,
-                                  ScopeSymbol* scope) -> bool {
-  if (!entity) return false;
-  if (!symbol_cast<ParameterSymbol>(entity)) {
-    if (!is_block_variable(entity)) return false;
-    if (traits.has_static_storage_duration(entity)) return false;
-    if (traits.has_thread_storage_duration(entity)) return false;
-  }
-  for (; scope && scope != entity->parent(); scope = scope->parent())
-    if (symbol_cast<LambdaSymbol>(scope) || traits.is_closure_type(scope))
-      return true;
-  return false;
-}
-
 auto has_internal_linkage(Symbol* symbol, LanguageKind language) -> bool {
   if (!symbol) return false;
   if (auto variable = symbol_cast<VariableSymbol>(symbol);

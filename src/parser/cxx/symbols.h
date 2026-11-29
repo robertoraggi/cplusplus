@@ -183,10 +183,6 @@ void rebuild_specialization_index(Symbol* symbol);
 
 [[nodiscard]] auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol*;
 
-[[nodiscard]] auto has_intervening_lambda_scope(const TypeTraits& traits,
-                                                Symbol* entity,
-                                                ScopeSymbol* scope) -> bool;
-
 [[nodiscard]] auto is_templated_class(ClassSymbol* classSymbol) -> bool;
 
 [[nodiscard]] auto is_templated_function(FunctionSymbol* function) -> bool;

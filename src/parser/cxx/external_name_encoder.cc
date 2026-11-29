@@ -1449,10 +1449,12 @@ auto ExternalNameEncoder::encodeTypeInfoName(const Type* type) -> std::string {
 
 auto ExternalNameEncoder::isUnmangledData(Symbol* symbol) -> bool {
   if (has_c_language_linkage(symbol)) return true;
-  if (auto variable = symbol_cast<VariableSymbol>(symbol);
-      variable &&
-      ast_cast<StructuredBindingDeclarationAST>(variable->declaration()))
-    return false;
+  if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
+    auto declaration =
+        ast_cast<StructuredBindingDeclarationAST>(variable->declaration());
+    if (declaration && declaration->binding.hiddenVariable->symbol == variable)
+      return false;
+  }
   if (!is_global_namespace(enclosing_class_or_namespace(symbol))) return false;
   if (template_name(symbol)) return false;
   if (needsInternalLinkageMarker(symbol)) return false;
@@ -1942,8 +1944,9 @@ auto ExternalNameEncoder::encodeAnonymousUnionName(ClassSymbol* classSymbol)
 
 void ExternalNameEncoder::encodeUnqualifiedName(Symbol* symbol) {
   if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
-    if (auto binding = ast_cast<StructuredBindingDeclarationAST>(
-            variable->declaration())) {
+    if (auto binding =
+            ast_cast<StructuredBindingDeclarationAST>(variable->declaration());
+        binding && binding->binding.hiddenVariable->symbol == variable) {
       if (needsInternalLinkageMarker(symbol)) out("L");
       out("DC");
       for (auto name : ListView{binding->bindingList}) {

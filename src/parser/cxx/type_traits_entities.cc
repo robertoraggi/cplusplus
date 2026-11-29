@@ -600,6 +600,26 @@ auto TypeTraits::has_automatic_storage_duration(Symbol* symbol) const -> bool {
          !has_thread_storage_duration(symbol);
 }
 
+auto TypeTraits::is_local_entity(Symbol* symbol) const -> bool {
+  if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
+    auto declaration =
+        ast_cast<StructuredBindingDeclarationAST>(variable->declaration());
+    if (declaration && declaration->binding.hiddenVariable)
+      return has_automatic_storage_duration(
+          declaration->binding.hiddenVariable->symbol);
+  }
+  return has_automatic_storage_duration(symbol);
+}
+
+auto TypeTraits::has_intervening_lambda_scope(Symbol* entity,
+                                              ScopeSymbol* scope) const
+    -> bool {
+  if (!is_local_entity(entity)) return false;
+  for (; scope && scope != entity->parent(); scope = scope->parent())
+    if (symbol_cast<LambdaSymbol>(scope) || is_closure_type(scope)) return true;
+  return false;
+}
+
 auto TypeTraits::is_conversion_function(Symbol* symbol) const -> bool {
   auto function = concreteFunction(symbol);
   return function && name_cast<ConversionFunctionId>(function->name());

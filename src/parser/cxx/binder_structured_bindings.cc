@@ -244,6 +244,8 @@ struct Binder::DecomposeStructuredBinding {
   }
 
   void appendBinding(InitDeclaratorAST* declarator) {
+    if (auto binding = symbol_cast<VariableSymbol>(declarator->symbol))
+      binding->setDeclaration(ast);
     *bindingTail = make_list_node<InitDeclaratorAST>(arena, declarator);
     bindingTail = &(*bindingTail)->next;
   }
