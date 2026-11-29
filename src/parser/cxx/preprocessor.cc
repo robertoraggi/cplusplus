@@ -4609,6 +4609,7 @@ void Preprocessor::setLanguage(LanguageKind lang) {
 }
 
 auto Preprocessor::isIdentifier(std::string_view spelling) const -> bool {
+  if (spelling.find('$') != std::string_view::npos) return false;
   Lexer lexer{spelling, d->language_};
   lexer.setPreprocessing(true);
   if (lexer.next() != TokenKind::T_IDENTIFIER) return false;
