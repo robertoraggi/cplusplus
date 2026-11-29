@@ -678,6 +678,9 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   const auto pendingExceptionSpecifierMark =
       rewrite.pendingExceptionSpecifierMark();
   copy->declarator = rewrite.declarator(ast->declarator);
+  if (ast->symbol && isDependent(translationUnit(), ast->symbol->type()))
+    checkDeclaratorType(translationUnit(), copy->declarator,
+                        declSpecifierListCtx.type());
 
   if (rewrite.shouldStopSubstitution()) return nullptr;
 
@@ -1032,6 +1035,9 @@ auto ASTRewriter::DeclarationVisitor::operator()(ParameterDeclarationAST* ast)
   const auto pendingExceptionSpecifierMark =
       rewrite.pendingExceptionSpecifierMark();
   copy->declarator = rewrite.declarator(ast->declarator);
+  if (isDependent(translationUnit(), ast->type))
+    checkDeclaratorType(translationUnit(), copy->declarator,
+                        typeSpecifierListCtx.type());
 
   auto declaratorDecl = Decl{typeSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,

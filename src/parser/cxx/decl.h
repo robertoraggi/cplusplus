@@ -78,13 +78,17 @@ class Decl {
                                      DeclaratorAST* declarator,
                                      const Type* type) -> const Type*;
 
+void checkDeclaratorType(TranslationUnit* unit, DeclaratorAST* declarator,
+                         const Type* type);
+
 /**
  * Applies the attributes that appertain to a type, per [dcl.type.general]/2,
  * to the type they were written on.
  */
 [[nodiscard]] auto applyTypeAttributes(
     TranslationUnit* unit, List<AttributeSpecifierAST*>* attributeList,
-    const Type* type, SourceLocation location) -> const Type*;
+    const Type* type, SourceLocation location, bool diagnose = true)
+    -> const Type*;
 
 [[nodiscard]] auto getGenericSelectionExpression(
     GenericSelectionExpressionAST* ast) -> ExpressionAST*;

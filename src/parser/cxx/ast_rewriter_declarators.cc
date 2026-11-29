@@ -486,6 +486,8 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   const auto pendingExceptionSpecifierMark =
       this->pendingExceptionSpecifierMark();
   copy->declarator = declarator(ast->declarator);
+  if (ast->symbol && isDependent(unit_, ast->symbol->type()))
+    checkDeclaratorType(unit_, copy->declarator, declSpecs.type());
 
   if (shouldStopSubstitution()) return nullptr;
 
@@ -512,11 +514,12 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
                                               addSymbolToParentScope);
     copy->symbol = symbol;
 
-    if (auto newField = symbol_cast<FieldSymbol>(symbol)) {
-      if (auto oldField = symbol_cast<FieldSymbol>(ast->symbol);
-          oldField && oldField->isNoUniqueAddress()) {
-        newField->setNoUniqueAddress(true);
-      }
+    auto newField = symbol_cast<FieldSymbol>(symbol);
+    auto oldField = symbol_cast<FieldSymbol>(ast->symbol);
+    if (newField && oldField) {
+      if (oldField->isNoUniqueAddress()) newField->setNoUniqueAddress(true);
+      if (!oldField->isStatic() && isDependent(unit_, oldField->type()))
+        binder_.checkNonStaticDataMemberType(newField->type(), decl.location());
     }
   } else {
     if (auto declId = decl.declaratorId; declId) {

@@ -39,9 +39,24 @@ namespace cxx {
 
 void checkFunctionType(TranslationUnit* unit, const FunctionType* type,
                        SourceLocation location) {
-  if (!type || unit->control()->memoryLayout()->isAArch64()) return;
+  if (!type) return;
 
-  if (unqualified_cast<HalfType>(type->returnType()))
+  const auto returnType = type->returnType();
+
+  if (unit->typeTraits().is_array(returnType)) {
+    unit->error(location,
+                std::format("function returning array type '{}' is not allowed",
+                            to_diag_string(returnType)));
+  } else if (unit->typeTraits().is_function(returnType)) {
+    unit->error(
+        location,
+        std::format("function returning function type '{}' is not allowed",
+                    to_diag_string(returnType)));
+  }
+
+  if (unit->control()->memoryLayout()->isAArch64()) return;
+
+  if (unqualified_cast<HalfType>(returnType))
     unit->error(location,
                 "function return value cannot have __fp16 type on this target");
 
@@ -177,9 +192,9 @@ class GetFunctionPrototype {
 
 struct GetDeclaratorType {
   TranslationUnit* unit = nullptr;
+  bool diagnoses = false;
   const Type* type_ = nullptr;
-
-  explicit GetDeclaratorType(TranslationUnit* unit) : unit(unit) {}
+  bool formedReference_ = false;
 
   auto control() const -> Control* { return unit->control(); }
 
@@ -198,43 +213,9 @@ struct GetDeclaratorType {
   void operator()(DeclaratorAST* ast) {
     for (auto it = ast->ptrOpList; it; it = it->next) visit(*this, it->value);
 
-    auto nestedNameSpecifier = getNestedNameSpecifier(ast->coreDeclarator);
-
     std::invoke(*this, ast->declaratorChunkList);
 
     if (ast->coreDeclarator) visit(*this, ast->coreDeclarator);
-  }
-
-  auto getNestedNameSpecifier(CoreDeclaratorAST* ast) const
-      -> NestedNameSpecifierAST* {
-    struct {
-      auto operator()(DeclaratorAST* ast) const -> NestedNameSpecifierAST* {
-        if (ast->coreDeclarator) return visit(*this, ast->coreDeclarator);
-        return nullptr;
-      }
-
-      auto operator()(BitfieldDeclaratorAST* ast) const
-          -> NestedNameSpecifierAST* {
-        return nullptr;
-      }
-
-      auto operator()(ParameterPackAST* ast) const -> NestedNameSpecifierAST* {
-        return nullptr;
-      }
-
-      auto operator()(IdDeclaratorAST* ast) const -> NestedNameSpecifierAST* {
-        return ast->nestedNameSpecifier;
-      }
-
-      auto operator()(NestedDeclaratorAST* ast) const
-          -> NestedNameSpecifierAST* {
-        if (!ast->declarator) return nullptr;
-        return std::invoke(*this, ast->declarator);
-      }
-    } v;
-
-    if (!ast) return nullptr;
-    return visit(v, ast);
   }
 
   void operator()(List<DeclaratorChunkAST*>* chunks) {
@@ -244,6 +225,16 @@ struct GetDeclaratorType {
   }
 
   void operator()(PointerOperatorAST* ast) {
+    if (unit->typeTraits().is_reference(type_)) {
+      if (diagnoses) {
+        unit->error(ast->firstSourceLocation(),
+                    std::format("pointer to reference type '{}' is not allowed",
+                                to_diag_string(type_)));
+      }
+      type_ = unit->typeTraits().remove_reference(type_);
+    }
+
+    formedReference_ = false;
     type_ = control()->getPointerType(type_);
 
     for (auto it = ast->cvQualifierList; it; it = it->next) {
@@ -255,13 +246,25 @@ struct GetDeclaratorType {
     }
 
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(ReferenceOperatorAST* ast) {
     if (unit->typeTraits().is_void(type_)) {
-      unit->error(ast->firstSourceLocation(),
-                  "reference to void type is not allowed");
+      if (diagnoses) {
+        unit->error(ast->firstSourceLocation(),
+                    "reference to void type is not allowed");
+      }
+      return;
+    }
+
+    if (formedReference_) {
+      if (diagnoses) {
+        unit->error(
+            ast->firstSourceLocation(),
+            std::format("reference to reference type '{}' is not allowed",
+                        to_diag_string(type_)));
+      }
       return;
     }
 
@@ -271,11 +274,14 @@ struct GetDeclaratorType {
       type_ = unit->typeTraits().add_lvalue_reference(type_);
     }
 
+    formedReference_ = true;
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(PtrToMemberOperatorAST* ast) {
+    formedReference_ = false;
+
     if (!type_) return;
 
     auto symbol = ast->nestedNameSpecifier->symbol;
@@ -283,6 +289,20 @@ struct GetDeclaratorType {
 
     auto classType = symbol->type();
     if (!classType) return;
+
+    if (unit->typeTraits().is_reference(type_)) {
+      if (diagnoses) {
+        unit->error(
+            ast->firstSourceLocation(),
+            std::format(
+                "pointer to member of reference type '{}' is not allowed",
+                to_diag_string(type_)));
+      }
+      type_ = unit->typeTraits().remove_reference(type_);
+    } else if (diagnoses && unit->typeTraits().is_void(type_)) {
+      unit->error(ast->firstSourceLocation(),
+                  "pointer to member of void type is not allowed");
+    }
 
     type_ = control()->getMemberPointerType(classType, type_);
 
@@ -295,7 +315,7 @@ struct GetDeclaratorType {
     }
 
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(BitfieldDeclaratorAST* ast) {}
@@ -306,7 +326,7 @@ struct GetDeclaratorType {
 
   void operator()(IdDeclaratorAST* ast) {
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(NestedDeclaratorAST* ast) {
@@ -314,6 +334,8 @@ struct GetDeclaratorType {
   }
 
   void operator()(FunctionDeclaratorChunkAST* ast) {
+    formedReference_ = false;
+
     auto returnType = type_;
     auto parameterTypes =
         getParameterTypes(unit, ast->parameterDeclarationClause);
@@ -368,17 +390,42 @@ struct GetDeclaratorType {
     auto functionType = control()->getFunctionType(
         returnType, std::move(parameterTypes), isVariadic, cvQualifiers,
         refQualifier, exceptionSpecification);
-    checkFunctionType(unit, functionType, ast->firstSourceLocation());
+    if (diagnoses)
+      checkFunctionType(unit, functionType, ast->firstSourceLocation());
     type_ = functionType;
 
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(ArrayDeclaratorChunkAST* ast) {
+    auto traits = unit->typeTraits();
+    const auto location = ast->firstSourceLocation();
+
+    if (traits.is_reference(type_)) {
+      if (diagnoses) {
+        unit->error(location,
+                    std::format("array element type '{}' is a reference type",
+                                to_diag_string(type_)));
+      }
+      type_ = traits.remove_reference(type_);
+    } else if (diagnoses && traits.is_function(type_)) {
+      unit->error(location,
+                  std::format("array element type '{}' is a function type",
+                              to_diag_string(type_)));
+    } else if (diagnoses && traits.is_unbounded_array(type_)) {
+      unit->error(
+          location,
+          std::format("array element type '{}' is an array of unknown bound",
+                      to_diag_string(type_)));
+    } else if (diagnoses && traits.is_void(type_)) {
+      unit->error(location, "array element type 'void' is void");
+    }
+
+    formedReference_ = false;
     type_ = arrayTypeOf(ast);
-    type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation());
+    type_ = applyTypeAttributes(unit, ast->attributeList, type_, location,
+                                diagnoses);
   }
 
   [[nodiscard]] auto arrayTypeOf(ArrayDeclaratorChunkAST* ast) -> const Type* {
@@ -493,8 +540,14 @@ auto getParameterTypes(TranslationUnit* unit,
 [[nodiscard]] auto getDeclaratorType(TranslationUnit* unit,
                                      DeclaratorAST* declarator,
                                      const Type* type) -> const Type* {
-  GetDeclaratorType getDeclaratorType{unit};
-  return getDeclaratorType(declarator, type);
+  return GetDeclaratorType{.unit = unit}(declarator, type);
+}
+
+void checkDeclaratorType(TranslationUnit* unit, DeclaratorAST* declarator,
+                         const Type* type) {
+  if (isDependent(unit, getDeclaratorType(unit, declarator, type))) return;
+  std::ignore =
+      GetDeclaratorType{.unit = unit, .diagnoses = true}(declarator, type);
 }
 
 namespace {
@@ -527,7 +580,7 @@ namespace {
 
 [[nodiscard]] auto applyVectorTypeAttributes(
     TranslationUnit* unit, std::span<const AttributeRef> attributes,
-    const Type* type, SourceLocation location) -> const Type* {
+    const Type* type, SourceLocation location, bool diagnose) -> const Type* {
   if (!type) return type;
 
   auto found = std::ranges::find_if(attributes, isVectorTypeAttribute,
@@ -544,8 +597,9 @@ namespace {
   auto sizeExpression = attributeArgumentExpression(attribute.argumentClause);
 
   if (!sizeExpression) {
-    unit->error(
-        at, std::format("'{}' attribute takes one argument", attributeName));
+    if (diagnose)
+      unit->error(
+          at, std::format("'{}' attribute takes one argument", attributeName));
     return type;
   }
 
@@ -557,8 +611,9 @@ namespace {
   }
 
   if (!unit->typeTraits().is_vector_element_type(type, vectorKind)) {
-    unit->error(at, std::format("invalid vector element type '{}'",
-                                to_diag_string(type)));
+    if (diagnose)
+      unit->error(at, std::format("invalid vector element type '{}'",
+                                  to_diag_string(type)));
     return type;
   }
 
@@ -567,13 +622,14 @@ namespace {
   auto size = constValue ? interp.toInt(*constValue) : std::nullopt;
 
   if (!size) {
-    unit->error(at, std::format("'{}' attribute requires an integer constant",
-                                attributeName));
+    if (diagnose)
+      unit->error(at, std::format("'{}' attribute requires an integer constant",
+                                  attributeName));
     return type;
   }
 
   if (*size < 0) {
-    unit->error(at, "vector must have non-negative size");
+    if (diagnose) unit->error(at, "vector must have non-negative size");
     return type;
   }
 
@@ -582,19 +638,22 @@ namespace {
   if (sizeKind == VectorSizeKind::kBytes) {
     auto elementSize = control->memoryLayout()->sizeOf(type);
     if (!elementSize || *elementSize == 0) {
-      unit->error(at, std::format("invalid vector element type '{}'",
-                                  to_diag_string(type)));
+      if (diagnose)
+        unit->error(at, std::format("invalid vector element type '{}'",
+                                    to_diag_string(type)));
       return type;
     }
     if (elementCount % *elementSize != 0) {
-      unit->error(at, "vector size not an integral multiple of component size");
+      if (diagnose)
+        unit->error(at,
+                    "vector size not an integral multiple of component size");
       return type;
     }
     elementCount /= *elementSize;
   }
 
   if (elementCount == 0) {
-    unit->error(at, "zero vector size");
+    if (diagnose) unit->error(at, "zero vector size");
     return type;
   }
 
@@ -604,37 +663,39 @@ namespace {
 [[nodiscard]] auto applyAddressSpaceAttribute(TranslationUnit* unit,
                                               const AttributeRef& attribute,
                                               const Type* type,
-                                              SourceLocation location)
-    -> const Type* {
+                                              SourceLocation location,
+                                              bool diagnose) -> const Type* {
   const auto at = attribute.location ? attribute.location : location;
   auto expression = attributeArgumentExpression(attribute.argumentClause);
   if (!expression) {
-    unit->error(at, "'address_space' attribute takes one argument");
+    if (diagnose)
+      unit->error(at, "'address_space' attribute takes one argument");
     return type;
   }
   auto traits = unit->typeTraits();
   if (traits.is_reference(type) || traits.is_function(type)) {
-    unit->error(at,
-                "address space cannot qualify a reference or function type");
+    if (diagnose)
+      unit->error(at,
+                  "address space cannot qualify a reference or function type");
     return type;
   }
-  if (isDependent(unit, expression)) {
-    unit->error(at, "'address_space' attribute requires an integer constant");
-    return type;
-  }
+  if (isDependent(unit, expression)) return type;
   ASTInterpreter interpreter{unit};
   auto value = interpreter.evaluate(expression);
   auto number = value ? std::get_if<ConstInt>(&*value) : nullptr;
   if (!number) {
-    unit->error(at, "'address_space' attribute requires an integer constant");
+    if (diagnose)
+      unit->error(at, "'address_space' attribute requires an integer constant");
     return type;
   }
   if (number->isNegative() || number->toUWide() > QualType::MaxAddressSpace) {
-    unit->error(at, "address space must be between 0 and 16777215");
+    if (diagnose)
+      unit->error(at, "address space must be between 0 and 16777215");
     return type;
   }
   const auto space = std::uint32_t(number->toUIntMax());
   if (auto previous = address_space(type)) {
+    if (!diagnose) return type;
     if (*previous == space)
       unit->warning(at, "duplicate address space qualifier");
     else
@@ -648,15 +709,16 @@ namespace {
 
 auto applyTypeAttributes(TranslationUnit* unit,
                          List<AttributeSpecifierAST*>* attributeList,
-                         const Type* type, SourceLocation location)
-    -> const Type* {
+                         const Type* type, SourceLocation location,
+                         bool diagnose) -> const Type* {
   if (!type || !attributeList) return type;
   const auto attributes = knownAttributes(unit, attributeList);
   for (const auto& attribute : attributes) {
     if (attribute.kind() != AttributeKind::kAddressSpace) continue;
-    type = applyAddressSpaceAttribute(unit, attribute, type, location);
+    type =
+        applyAddressSpaceAttribute(unit, attribute, type, location, diagnose);
   }
-  return applyVectorTypeAttributes(unit, attributes, type, location);
+  return applyVectorTypeAttributes(unit, attributes, type, location, diagnose);
 }
 
 [[nodiscard]] auto getGenericSelectionExpression(

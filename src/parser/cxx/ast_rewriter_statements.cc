@@ -719,6 +719,9 @@ auto ASTRewriter::ExceptionDeclarationVisitor::operator()(
                                                          typeSpecifierListCtx);
 
   copy->declarator = rewrite.declarator(ast->declarator);
+  if (ast->symbol && isDependent(translationUnit(), ast->symbol->type()))
+    checkDeclaratorType(translationUnit(), copy->declarator,
+                        typeSpecifierListCtx.type());
 
   binder()->bind(copy, Decl{typeSpecifierListCtx, copy->declarator});
 

@@ -7913,14 +7913,21 @@ void Parser::parse_optional_declarator_or_abstract_declarator(
 
 auto Parser::parse_declarator(DeclaratorAST*& yyast, Decl& decl,
                               DeclaratorKind declaratorKind) -> bool {
+  if (!parse_ptr_declarator(yyast, decl, declaratorKind)) return false;
+  checkDeclaratorType(unit_, yyast, decl.specs.type());
+  return true;
+}
+
+auto Parser::parse_ptr_declarator(DeclaratorAST*& yyast, Decl& decl,
+                                  DeclaratorKind declaratorKind) -> bool {
   if (declaratorKind == DeclaratorKind::kDeclaratorOrAbstractDeclarator) {
     if (Decl tempDecl{decl};
-        parse_declarator(yyast, tempDecl, DeclaratorKind::kDeclarator)) {
+        parse_ptr_declarator(yyast, tempDecl, DeclaratorKind::kDeclarator)) {
       decl = tempDecl;
       return true;
     }
 
-    if (Decl tempDecl{decl}; parse_declarator(
+    if (Decl tempDecl{decl}; parse_ptr_declarator(
             yyast, tempDecl, DeclaratorKind::kAbstractDeclarator)) {
       decl = tempDecl;
       return true;
@@ -8421,7 +8428,7 @@ auto Parser::parse_nested_declarator(CoreDeclaratorAST*& yyast, Decl& decl,
   if (!match(TokenKind::T_LPAREN, lparenLoc)) return false;
 
   DeclaratorAST* declarator = nullptr;
-  if (!parse_declarator(declarator, decl, declaratorKind)) return false;
+  if (!parse_ptr_declarator(declarator, decl, declaratorKind)) return false;
 
   SourceLocation rparenLoc;
 

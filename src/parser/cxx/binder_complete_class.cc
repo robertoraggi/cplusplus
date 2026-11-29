@@ -4278,6 +4278,9 @@ auto Binder::BuildRecordLayout::layoutFields()
     if (!field->alignment()) {
       if (isDependent(binder.unit_, field->type())) return false;
       if (binder.traits.is_variable_length_array(field->type())) return false;
+      if (!binder.traits.is_complete(
+              binder.traits.remove_all_extents(field->type())))
+        return false;
       return std::unexpected(
           std::format("alignment of incomplete type '{}'",
                       to_diag_string(field->type(), field->name())));
