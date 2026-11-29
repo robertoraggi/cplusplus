@@ -309,7 +309,8 @@ class [[nodiscard]] ASTRewriter {
   void warning(SourceLocation loc, std::string message);
   void note(SourceLocation loc, std::string message);
 
-  [[nodiscard]] auto check(ExpressionAST* ast, bool addressOfOperand = false)
+  [[nodiscard]] auto check(ExpressionAST* ast, ExpressionPosition position =
+                                                   ExpressionPosition::kOperand)
       -> ExpressionAST*;
 
   class TemplateParameterDeclarationGuard {
@@ -823,7 +824,11 @@ class [[nodiscard]] ASTRewriter {
 
   void adoptPastedSymbol(Symbol* symbol);
   int unevaluatedOperandDepth_ = 0;
-  ExpressionAST* addressOfOperand_ = nullptr;
+  struct MarkedOperand {
+    ExpressionAST* expression = nullptr;
+    ExpressionPosition position = ExpressionPosition::kOperand;
+  };
+  MarkedOperand markedOperand_;
   int immediateContextDepth_ = 0;
   struct ActiveExpansion {
     std::vector<ParameterPackSymbol*> packs;

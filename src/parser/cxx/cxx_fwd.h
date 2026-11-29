@@ -33,6 +33,13 @@ enum struct LanguageKind {
   kCXX,
 };
 
+enum class ExpressionPosition {
+  kOperand,
+  kAddressOfOperand,
+  kReflectOperand,
+  kCallee,
+};
+
 [[noreturn]] void cxx_runtime_error(const std::string& msg);
 
 }  // namespace cxx

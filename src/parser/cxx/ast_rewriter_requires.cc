@@ -452,7 +452,7 @@ auto ASTRewriter::evaluateConcept(
   return result;
 }
 
-auto ASTRewriter::check(ExpressionAST* ast, bool addressOfOperand)
+auto ASTRewriter::check(ExpressionAST* ast, ExpressionPosition position)
     -> ExpressionAST* {
   if (!ast) return ast;
   if (isDependent(unit_, ast, nonDependentExpressions_)) return ast;
@@ -461,7 +461,7 @@ auto ASTRewriter::check(ExpressionAST* ast, bool addressOfOperand)
   TranslationUnit::PotentiallyEvaluatedScope evaluated{
       unit_, unevaluatedOperandDepth_ == 0};
   auto checker = typeChecker();
-  checker.setAddressOfOperand(addressOfOperand);
+  checker.setExpressionPosition(position);
   checker.check(&ast);
   return ast;
 }

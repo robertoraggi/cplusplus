@@ -509,6 +509,9 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto designated_function_type(OverloadSetSymbol* overloadSet)
       -> const Type*;
 
+  [[nodiscard]] auto use_named_entity(ExpressionAST* ast, SourceLocation loc)
+      -> bool;
+
   [[nodiscard]] auto named_symbol_type(Symbol* symbol) -> const Type*;
   void setNamedSymbolResult(ExpressionAST* ast, Symbol* symbol);
 
@@ -1199,7 +1202,9 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
     IdExpressionAST* ast, FieldSymbol* field) -> bool {
   if (!check.unit_->isPotentiallyEvaluated()) return true;
   if (check.unit_->isInstantiatedUse()) return true;
-  if (ast->nestedNameSpecifier && check.addressOfOperand_) return true;
+  if (ast->nestedNameSpecifier &&
+      check.expressionPosition_ == ExpressionPosition::kAddressOfOperand)
+    return true;
   auto owner = field->parent();
   for (auto unnamed = symbol_cast<ClassSymbol>(owner);
        unnamed && !unnamed->name(); unnamed = symbol_cast<ClassSymbol>(owner))
@@ -1300,6 +1305,7 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
 
     ast->type = designated_function_type(overloadSet);
     ast->valueCategory = ValueCategory::kLValue;
+    if (use_named_entity(ast, get_name_location(ast))) ast->type = nullptr;
     return;
   }
 
@@ -1310,8 +1316,7 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
   }
 
   setNamedSymbolResult(ast, ast->symbol);
-  if (traits.is_variable(ast->symbol) &&
-      check.namesUndeducedPlaceholder(ast->symbol, get_name_location(ast))) {
+  if (use_named_entity(ast, get_name_location(ast))) {
     ast->type = nullptr;
     return;
   }
@@ -1638,6 +1643,21 @@ auto TypeChecker::Visitor::designated_function_type(
   if (auto function = designatedFunction(overloadSet))
     return named_symbol_type(function);
   return overloadSet->type();
+}
+
+auto TypeChecker::Visitor::use_named_entity(ExpressionAST* ast,
+                                            SourceLocation loc) -> bool {
+  auto symbol = base_symbol(ast);
+  if (traits.is_variable(symbol))
+    return check.rejectsUndeducedPlaceholder(symbol, loc);
+
+  auto function = designatedFunction(symbol);
+  if (!function || function->isTemplatePattern()) return false;
+  if (check.expressionPosition_ == ExpressionPosition::kCallee) return false;
+  if (in_template() && isTypeDependent(check.unit_, ast)) return false;
+  if (check.expressionPosition_ == ExpressionPosition::kReflectOperand)
+    return check.rejectsUndeducedPlaceholder(function, loc);
+  return check.useFunction(function, loc);
 }
 
 auto TypeChecker::Visitor::named_symbol_type(Symbol* symbol) -> const Type* {
@@ -4290,7 +4310,10 @@ void TypeChecker::Visitor::operator()(MemberExpressionAST* ast) {
   }
 
   if (check_pseudo_destructor_access(ast)) return;
-  if (check_member_access(ast)) return;
+  if (check_member_access(ast)) {
+    if (use_named_entity(ast, get_name_location(ast))) ast->type = nullptr;
+    return;
+  }
   if (check_vector_component_access(ast, objectExpressionType)) return;
 
   error(ast->firstSourceLocation(),
@@ -5623,14 +5646,7 @@ void TypeChecker::Visitor::operator()(TypeidExpressionAST* ast) {
     return;
   }
 
-  if (!ast->expression->type) {
-    if (auto id = ast_cast<IdExpressionAST>(ast->expression);
-        !id || id->symbol) {
-      error(ast->expression->firstSourceLocation(),
-            "invalid operand to typeid");
-    }
-    return;
-  }
+  if (!ast->expression->type) return;
 
   if (!requireRuntimeTypeInformation(ast->firstSourceLocation(), "typeid"))
     return;
@@ -5675,13 +5691,7 @@ void TypeChecker::Visitor::operator()(SpliceExpressionAST* ast) {
     return;
   }
 
-  if (!ast->splicer->expression->type) {
-    if (auto id = ast_cast<IdExpressionAST>(ast->splicer->expression);
-        !id || id->symbol) {
-      error(ast->splicer->firstSourceLocation(), "invalid splicer expression");
-    }
-    return;
-  }
+  if (!ast->splicer->expression->type) return;
 
   if (ast->splice.expression) {
     ast->type = ast->splice.expression->type;
@@ -5707,6 +5717,8 @@ void TypeChecker::Visitor::operator()(SpliceExpressionAST* ast) {
   }
   ast->type = ast->splice.expression->type;
   ast->valueCategory = ast->splice.expression->valueCategory;
+  if (use_named_entity(ast->splice.expression, ast->firstSourceLocation()))
+    ast->type = nullptr;
 }
 
 auto TypeChecker::Visitor::splicedConstruct(const Meta& meta)
@@ -5852,7 +5864,6 @@ void TypeChecker::Visitor::check_address_of(UnaryExpressionAST* ast) {
   if (idExpr) {
     if (auto function = designatedFunction(idExpr->symbol)) {
       idExpr->symbol = function;
-      (void)check.useFunction(function, ast->firstSourceLocation());
       check.deferImmediateReference(idExpr);
     }
     ASTRewriter::requireFieldDefinition(
@@ -10582,8 +10593,7 @@ auto TypeChecker::useFunction(FunctionSymbol* function, SourceLocation loc)
       unit_, function, loc,
       scope_ ? scope_->enclosingFunctionOrSelf() : nullptr);
 
-  ASTRewriter::completeDeducedReturnType(unit_, function);
-  if (namesUndeducedPlaceholder(function, loc)) return true;
+  if (rejectsUndeducedPlaceholder(function, loc)) return true;
 
   if (!unit_->typeTraits().is_deleted_function(function)) return false;
 
@@ -10608,8 +10618,10 @@ auto TypeChecker::useFunction(FunctionSymbol* function, SourceLocation loc)
   return true;
 }
 
-auto TypeChecker::namesUndeducedPlaceholder(Symbol* entity, SourceLocation loc)
-    -> bool {
+auto TypeChecker::rejectsUndeducedPlaceholder(Symbol* entity,
+                                              SourceLocation loc) -> bool {
+  if (auto function = symbol_cast<FunctionSymbol>(entity))
+    ASTRewriter::completeDeducedReturnType(unit_, function);
   if (!unit_->typeTraits().has_undeduced_placeholder_type(entity)) return false;
   if (entity->placeholderDeduction() != PlaceholderDeduction::kFailed) {
     error(loc, std::format("cannot name '{}' while its placeholder type is "

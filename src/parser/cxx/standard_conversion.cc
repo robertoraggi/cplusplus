@@ -2894,7 +2894,11 @@ void StandardConversion::applyResolvedFunction(ExpressionAST* expr,
     nested->valueCategory = nested->expression->valueCategory;
     return;
   }
-  ASTRewriter::requireFunctionDefinition(unit_, function);
+  if (checker_) {
+    (void)checker_->useFunction(function, expr->firstSourceLocation());
+  } else {
+    ASTRewriter::requireFunctionDefinition(unit_, function);
+  }
   auto stripped = stripNestedExpressions(expr);
   auto addressOf = ast_cast<UnaryExpressionAST>(stripped);
   if (addressOf && addressOf->op == TokenKind::T_AMP) {

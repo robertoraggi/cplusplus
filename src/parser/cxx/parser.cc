@@ -1216,23 +1216,6 @@ auto Parser::parse_completion(SourceLocation& loc) -> bool {
 
 namespace {
 
-auto functionCandidatesOf(Symbol* symbol) -> std::vector<FunctionSymbol*> {
-  auto functions = views::each_function(symbol);
-  return std::vector<FunctionSymbol*>(functions.begin(), functions.end());
-}
-
-auto calleeCandidatesOf(ExpressionAST* callee) -> std::vector<FunctionSymbol*> {
-  if (auto idExpression = ast_cast<IdExpressionAST>(callee)) {
-    return functionCandidatesOf(idExpression->symbol);
-  }
-
-  if (auto memberExpression = ast_cast<MemberExpressionAST>(callee)) {
-    return functionCandidatesOf(memberExpression->symbol);
-  }
-
-  return {};
-}
-
 auto isOpeningDelimiter(TokenKind kind) -> bool {
   switch (kind) {
     case TokenKind::T_LPAREN:
@@ -1323,7 +1306,11 @@ void Parser::checkSignatureHelp(ExpressionAST* callee) {
   auto position = findCompletionToken(0, TokenKind::T_RPAREN);
   if (!position) return;
 
-  checkSignatureHelp(calleeCandidatesOf(callee), position->argumentIndex);
+  auto functions =
+      views::each_function(StandardConversion::namedEntity(callee));
+  checkSignatureHelp(
+      std::vector<FunctionSymbol*>(functions.begin(), functions.end()),
+      position->argumentIndex);
 }
 
 void Parser::checkSignatureHelp(std::vector<FunctionSymbol*> candidates,
@@ -1544,7 +1531,11 @@ auto Parser::parse_splicer_expression(ExpressionAST*& yyast,
   auto ast = SpliceExpressionAST::create(pool_);
   yyast = ast;
   ast->splicer = splicer;
-  check(&yyast);
+  if (lookat(TokenKind::T_LPAREN)) {
+    check(&yyast, ExpressionPosition::kCallee);
+  } else {
+    check(&yyast);
+  }
   return true;
 }
 
@@ -1583,9 +1574,14 @@ auto Parser::parse_reflect_operand(ExpressionAST*& yyast,
 
   auto lookat_expression = [&] {
     LookaheadParser lookahead{this};
+    const auto savedOperand = std::exchange(
+        markedOperand_, {.location = currentLocation(),
+                         .position = ExpressionPosition::kReflectOperand});
     IdExpressionAST* expression = nullptr;
-    if (!parse_id_expression(expression, IdExpressionContext::kExpression))
-      return false;
+    const auto parsed =
+        parse_id_expression(expression, IdExpressionContext::kExpression);
+    markedOperand_ = savedOperand;
+    if (!parsed) return false;
     lookahead.commit();
 
     auto ast = ReflectExpressionAST::create(pool_);
@@ -1681,11 +1677,15 @@ auto Parser::parse_id_expression(IdExpressionAST*& yyast,
                mayUseArgumentDependentLookup);
 
   if (ctx == IdExpressionContext::kExpression) {
-    const auto isAddressOfOperand =
-        ast->firstSourceLocation() == addressOfOperandLoc_ &&
-        !lookat_postfix_operator();
+    auto position = ExpressionPosition::kOperand;
+    if (mayUseArgumentDependentLookup) {
+      position = ExpressionPosition::kCallee;
+    } else if (ast->firstSourceLocation() == markedOperand_.location &&
+               !lookat_postfix_operator()) {
+      position = markedOperand_.position;
+    }
     ExpressionAST* expression = ast;
-    check(&expression, isAddressOfOperand);
+    check(&expression, position);
   }
 
   return true;
@@ -3024,10 +3024,12 @@ auto Parser::parse_member_expression(ExpressionAST*& yyast) -> bool {
 
   yyast = ast;
 
-  check(&yyast);
-
-  if (!lookat(TokenKind::T_LPAREN) && binder_.resolveMemberTemplateId(ast))
+  if (lookat(TokenKind::T_LPAREN)) {
+    check(&yyast, ExpressionPosition::kCallee);
+  } else {
     check(&yyast);
+    if (binder_.resolveMemberTemplateId(ast)) check(&yyast);
+  }
 
   if (requestedMemberCompletion && ast->baseExpression) {
     config().complete(MemberCompletionContext{
@@ -3712,14 +3714,16 @@ auto Parser::parse_unop_expression(ExpressionAST*& yyast,
 
   (void)parse_unary_operator(opLoc);
 
-  const auto savedAddressOfOperand = std::exchange(
-      addressOfOperandLoc_, unit_->tokenKind(opLoc) == TokenKind::T_AMP
-                                ? currentLocation()
-                                : SourceLocation{});
+  auto operand = MarkedOperand{};
+  if (unit_->tokenKind(opLoc) == TokenKind::T_AMP) {
+    operand = {.location = currentLocation(),
+               .position = ExpressionPosition::kAddressOfOperand};
+  }
+  const auto savedOperand = std::exchange(markedOperand_, operand);
 
   ExpressionAST* expression = nullptr;
   const auto parsedOperand = parse_cast_expression(expression, ctx);
-  addressOfOperandLoc_ = savedAddressOfOperand;
+  markedOperand_ = savedOperand;
   if (!parsedOperand) return false;
 
   lookahead.commit();
@@ -14059,12 +14063,12 @@ auto Parser::resolve_literal_operator_call(ExpressionAST* ast,
   return install(stringLiteral, cookedCall(arguments));
 }
 
-void Parser::check(ExpressionAST** ast, bool addressOfOperand) {
+void Parser::check(ExpressionAST** ast, ExpressionPosition position) {
   if (uncheckedInitializerDepth_) return;
   TranslationUnit::PotentiallyEvaluatedScope evaluated{
       unit_, unevaluatedOperandDepth_ == 0};
   CheckContext context{this, scope()};
-  context.check.setAddressOfOperand(addressOfOperand);
+  context.check.setExpressionPosition(position);
   context.check(ast);
 }
 
