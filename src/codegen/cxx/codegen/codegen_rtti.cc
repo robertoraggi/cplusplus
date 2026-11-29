@@ -25,6 +25,7 @@
 #include <cxx/memory_layout.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
+#include <cxx/type_checker.h>
 #include <cxx/type_traits.h>
 #include <cxx/types.h>
 
@@ -99,14 +100,6 @@ auto abiTypeInfoClassName(const Type* type) -> std::string_view {
     default:
       return "23__fundamental_type_info";
   }
-}
-
-auto isPointerDereference(ExpressionAST* expression) -> bool {
-  while (auto nested = ast_cast<NestedExpressionAST>(expression)) {
-    expression = nested->expression;
-  }
-  auto unary = ast_cast<UnaryExpressionAST>(expression);
-  return unary && unary->op == TokenKind::T_STAR;
 }
 
 auto canUseSingleInheritanceTypeInfo(ClassSymbol* classSymbol) -> bool {
@@ -783,7 +776,8 @@ auto Codegen::emitTypeid(TypeidExpressionAST* ast) -> ir::ValueRef {
 
   auto objectPtr = expression(operand).value;
 
-  if (!isPointerDereference(operand)) {
+  auto dereference = ast_cast<UnaryExpressionAST>(stripParentheses(operand));
+  if (!dereference || dereference->op != TokenKind::T_STAR) {
     return emitTypeidOfPolymorphicGlvalue(loc, objectPtr);
   }
 
