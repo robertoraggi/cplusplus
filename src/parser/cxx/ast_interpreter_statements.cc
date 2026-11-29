@@ -181,12 +181,8 @@ auto ASTInterpreter::StatementVisitor::operator()(IfStatementAST* ast)
 
 auto ASTInterpreter::StatementVisitor::operator()(ConstevalIfStatementAST* ast)
     -> StatementResult {
-  if (!ast->isNot) {
-    if (ast->statement) return interp.statement(ast->statement);
-  } else {
-    if (ast->elseStatement) return interp.statement(ast->elseStatement);
-  }
-  return {};
+  if (ast->isNot == interp.folding_) return interp.statement(ast->statement);
+  return interp.statement(ast->elseStatement);
 }
 
 namespace {
@@ -430,6 +426,7 @@ auto ASTInterpreter::StatementVisitor::operator()(
 
 auto ASTInterpreter::StatementVisitor::operator()(GotoStatementAST* ast)
     -> StatementResult {
+  interp.abortEvaluation();
   return {};
 }
 

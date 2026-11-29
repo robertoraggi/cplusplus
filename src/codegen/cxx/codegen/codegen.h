@@ -331,6 +331,8 @@ class Codegen {
                         FieldSymbol* field, ExpressionAST* init);
 
  private:
+  void emitConditionVariableInitialization(ExpressionAST* ast);
+
   struct InlineAsmBuilder;
   struct BitFieldAccess {
     ir::ValueRef address;

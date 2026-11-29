@@ -447,6 +447,14 @@ void Codegen::condition(ExpressionAST* ast, ir::BlockRef trueBlock,
                         ir::BlockRef falseBlock) {
   if (!ast) return;
 
+  if (auto constant = ast_cast<ConstExpressionAST>(ast);
+      constant && constant->constValue) {
+    const auto& value = std::get<ConstInt>(*constant->constValue);
+    emitConditionVariableInitialization(constant->expression);
+    branch(ast->firstSourceLocation(), value.isZero() ? falseBlock : trueBlock);
+    return;
+  }
+
   if (auto nested = ast_cast<NestedExpressionAST>(ast)) {
     condition(nested->expression, trueBlock, falseBlock);
     return;
@@ -3803,14 +3811,18 @@ auto Codegen::ExpressionVisitor::operator()(ImplicitCastExpressionAST* ast)
   return {op};
 }
 
+void Codegen::emitConditionVariableInitialization(ExpressionAST* ast) {
+  if (auto condition =
+          ast_cast<ConditionExpressionAST>(stripImplicitCasts(ast)))
+    emitLocalVariableInit(condition->symbol, condition->initializer);
+}
+
 auto Codegen::ExpressionVisitor::operator()(ConstExpressionAST* ast)
     -> ExpressionResult {
   if (format == ExpressionFormat::kSideEffect) return {};
   if (!ast->constValue) return gen.expression(ast->expression, format);
 
-  if (auto condition =
-          ast_cast<ConditionExpressionAST>(stripImplicitCasts(ast->expression)))
-    gen.emitLocalVariableInit(condition->symbol, condition->initializer);
+  gen.emitConditionVariableInitialization(ast->expression);
 
   auto loc = ast->firstSourceLocation();
   if (is_glvalue(ast)) {

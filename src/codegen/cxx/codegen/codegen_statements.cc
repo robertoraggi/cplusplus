@@ -252,24 +252,42 @@ void Codegen::StatementVisitor::operator()(SwitchStatementAST* ast) {
     gen.switch_.defaultDestination = endSwitchBlock;
   }
 
-  for (const auto& range : gen.switch_.ranges) {
-    auto loc = ast->firstSourceLocation();
-    auto lower = gen.emitter_.constantInt(loc, elementTy, range.lower);
-    auto upper = gen.emitter_.constantInt(loc, elementTy, range.upper);
-    auto offset = gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt,
-                                        conditionResult.value, lower);
-    auto width = gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt, upper, lower);
-    auto matches = gen.emitter_.compareInt(
-        loc, ir::IntPredicate::UnsignedLessEqual, offset, width);
-    auto next = gen.newBlock();
-    gen.emitter_.condBranch(loc, matches, range.destination, next);
-    gen.emitter_.setInsertionBlock(next);
-  }
+  if (auto constant = ast_cast<ConstExpressionAST>(ast->condition);
+      constant && constant->constValue) {
+    const auto& value = std::get<ConstInt>(*constant->constValue);
+    auto destination = gen.switch_.defaultDestination;
+    for (std::size_t i = 0; i < gen.switch_.caseValues.size(); ++i) {
+      auto candidate = ConstInt::make(gen.switch_.caseValues[i].toWide(),
+                                      value.width(), value.isSigned());
+      if (candidate && *candidate == value)
+        destination = gen.switch_.caseDestinations[i];
+    }
+    for (const auto& range : gen.switch_.ranges) {
+      if (value >= range.lower && value <= range.upper)
+        destination = range.destination;
+    }
+    gen.branch(ast->firstSourceLocation(), destination);
+  } else {
+    for (const auto& range : gen.switch_.ranges) {
+      auto loc = ast->firstSourceLocation();
+      auto lower = gen.emitter_.constantInt(loc, elementTy, range.lower);
+      auto upper = gen.emitter_.constantInt(loc, elementTy, range.upper);
+      auto offset = gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt,
+                                          conditionResult.value, lower);
+      auto width =
+          gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt, upper, lower);
+      auto matches = gen.emitter_.compareInt(
+          loc, ir::IntPredicate::UnsignedLessEqual, offset, width);
+      auto next = gen.newBlock();
+      gen.emitter_.condBranch(loc, matches, range.destination, next);
+      gen.emitter_.setInsertionBlock(next);
+    }
 
-  gen.emitter_.switchBranch(ast->firstSourceLocation(), conditionResult.value,
-                            gen.switch_.defaultDestination,
-                            gen.switch_.caseValues,
-                            gen.switch_.caseDestinations);
+    gen.emitter_.switchBranch(ast->firstSourceLocation(), conditionResult.value,
+                              gen.switch_.defaultDestination,
+                              gen.switch_.caseValues,
+                              gen.switch_.caseDestinations);
+  }
 
   std::swap(gen.switch_, previousSwitch);
   std::swap(gen.loop_, previousLoop);

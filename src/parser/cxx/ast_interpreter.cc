@@ -243,11 +243,13 @@ ASTInterpreter::EvaluationContextScope::EvaluationContextScope(
     ConstantEvaluationKind kind)
     : interpreter_(interpreter),
       saved_(interpreter.evaluationScope_),
-      savedPoint_(interpreter.evaluationPoint_) {
+      savedPoint_(interpreter.evaluationPoint_),
+      savedFolding_(interpreter.folding_) {
   if (!scope || kind == ConstantEvaluationKind::kNone) return;
   if (!interpreter.hasConstantEvaluationContext(scope, kind)) return;
   interpreter_.evaluationScope_ = interpreter.scopeOfUse(scope);
   interpreter_.evaluationPoint_ = interpreter.pointOfUse(point);
+  interpreter_.folding_ = false;
 }
 
 ASTInterpreter::EvaluationScope::EvaluationScope(ASTInterpreter& interp,
@@ -264,6 +266,14 @@ auto ASTInterpreter::control() const -> Control* { return unit_->control(); }
 auto ASTInterpreter::evaluate(ExpressionAST* ast) -> std::optional<ConstValue> {
   EvaluationScope evaluationScope{*this, ast};
   return completeEvaluation(expression(ast));
+}
+
+auto ASTInterpreter::evaluateForFolding(ExpressionAST* ast)
+    -> std::optional<ConstValue> {
+  const auto saved = std::exchange(folding_, true);
+  auto result = evaluate(ast);
+  folding_ = saved;
+  return result;
 }
 
 auto ASTInterpreter::completeEvaluation(std::optional<ConstValue> result)

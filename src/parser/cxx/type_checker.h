@@ -101,7 +101,8 @@ class TypeChecker {
   void treatMoveEligibleOperandAsRvalue(ExpressionAST*& expr,
                                         ScopeSymbol* functionScope);
 
-  auto check_bool_condition(ExpressionAST*& ast) -> bool;
+  auto check_bool_condition(ExpressionAST*& ast, bool maybeConstant = false)
+      -> bool;
   [[nodiscard]] auto fold_constexpr_condition(ExpressionAST*& ast)
       -> std::optional<bool>;
   void check_constant_expression(ExpressionAST* ast,
@@ -293,6 +294,8 @@ class TypeChecker {
   };
 
  private:
+  void fold_condition(ExpressionAST*& ast);
+
   [[nodiscard]] auto introducesVolatileExpression(ExpressionAST* ast) const
       -> bool;
   [[nodiscard]] auto deducePlaceholderReplacement(const Type* declaredType,

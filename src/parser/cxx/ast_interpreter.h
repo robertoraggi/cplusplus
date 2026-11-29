@@ -68,6 +68,8 @@ class ASTInterpreter {
   }
 
   [[nodiscard]] auto evaluate(ExpressionAST* ast) -> std::optional<ConstValue>;
+  [[nodiscard]] auto evaluateForFolding(ExpressionAST* ast)
+      -> std::optional<ConstValue>;
   [[nodiscard]] auto evaluateWithParameters(
       FunctionSymbol* function, std::span<ExpressionAST* const> arguments,
       ExpressionAST* expression) -> std::optional<ConstValue>;
@@ -1111,12 +1113,14 @@ class ASTInterpreter {
     ~EvaluationContextScope() {
       interpreter_.evaluationScope_ = saved_;
       interpreter_.evaluationPoint_ = savedPoint_;
+      interpreter_.folding_ = savedFolding_;
     }
 
    private:
     ASTInterpreter& interpreter_;
     ScopeSymbol* saved_;
     SourceLocation savedPoint_;
+    bool savedFolding_;
   };
 
   class InitializerContextGuard {
@@ -1140,6 +1144,7 @@ class ASTInterpreter {
 
   std::uint64_t steps_ = 0;
   bool aborted_ = false;
+  bool folding_ = false;
   bool nominatesUnionMembers_ = false;
   bool constructsAtAddress_ = false;
   std::optional<ThrownException> thrown_;
