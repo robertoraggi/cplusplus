@@ -44,18 +44,6 @@
 #include <optional>
 
 namespace cxx {
-namespace {
-[[nodiscard]] auto parametersOf(FunctionParametersSymbol* parameters)
-    -> std::vector<ParameterSymbol*> {
-  std::vector<ParameterSymbol*> result;
-  for (auto member : parameters->members()) {
-    if (auto parameter = symbol_cast<ParameterSymbol>(member))
-      result.push_back(parameter);
-  }
-  return result;
-}
-
-}  // namespace
 
 void ASTRewriter::remapScopeMembers(ScopeSymbol* oldScope,
                                     ScopeSymbol* newScope) {
@@ -281,12 +269,10 @@ auto ASTRewriter::instantiatedMemberTemplateFor(Symbol* pattern,
 void ASTRewriter::remapFunctionParameters(
     FunctionParametersSymbol* patternParameters,
     FunctionParametersSymbol* instanceParameters) {
-  const auto patternMembers = parametersOf(patternParameters);
-  const auto instanceMembers = parametersOf(instanceParameters);
-
-  for (auto pattern : patternMembers) {
+  for (auto pattern : views::members(patternParameters) | views::parameters) {
     std::vector<ParameterSymbol*> matches;
-    for (auto instance : instanceMembers) {
+    for (auto instance :
+         views::members(instanceParameters) | views::parameters) {
       for (auto origin = static_cast<Symbol*>(instance); origin;
            origin = origin->instantiationPattern()) {
         if (origin != pattern) continue;
@@ -888,15 +874,6 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
 }
 
 namespace {
-[[nodiscard]] auto declaredFunctionPrototype(AST* declaration)
-    -> FunctionDeclaratorChunkAST* {
-  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration))
-    return getFunctionPrototype(definition->declarator);
-  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
-  if (!simple || !simple->initDeclaratorList) return nullptr;
-  return getFunctionPrototype(simple->initDeclaratorList->value->declarator);
-}
-
 [[nodiscard]] auto parameterDeclarations(FunctionDeclaratorChunkAST* prototype)
     -> List<ParameterDeclarationAST*>* {
   if (!prototype || !prototype->parameterDeclarationClause) return nullptr;
@@ -911,8 +888,15 @@ void ASTRewriter::inheritTemplateDefaultArguments(
   auto templateDecl = template_declaration_of(primary);
   if (!templateDecl) return;
 
-  auto patterns = parameterDeclarations(
-      declaredFunctionPrototype(template_declaration_ast(primary)));
+  DeclaratorAST* declarator = nullptr;
+  auto declaration = template_declaration_ast(primary);
+  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration))
+    declarator = definition->declarator;
+  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
+  if (simple && simple->initDeclaratorList)
+    declarator = simple->initDeclaratorList->value->declarator;
+
+  auto patterns = parameterDeclarations(getFunctionPrototype(declarator));
   auto instances = parameterDeclarations(specialization);
 
   for (; patterns && instances;

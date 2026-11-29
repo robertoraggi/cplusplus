@@ -35,34 +35,19 @@
 
 namespace cxx {
 namespace {
-[[nodiscard]] auto declaredSpecializationTemplate(Symbol* symbol)
-    -> TemplateDeclarationAST* {
-  if (auto classSymbol = symbol_cast<ClassSymbol>(symbol))
-    return classSymbol->resolvedDefinition()->templateDeclaration();
-  if (auto variableSymbol = symbol_cast<VariableSymbol>(symbol))
-    return variableSymbol->templateDeclaration();
-  return nullptr;
-}
-
-[[nodiscard]] auto writtenTemplateId(ClassSymbol* specialization)
+[[nodiscard]] auto writtenTemplateId(Symbol* specialization)
     -> SimpleTemplateIdAST* {
-  auto body = ast_cast<ClassSpecifierAST>(specialization->declaration());
-  if (body) return ast_cast<SimpleTemplateIdAST>(body->unqualifiedId);
-  auto declaration =
-      ast_cast<ElaboratedTypeSpecifierAST>(specialization->declaration());
-  return declaration ? ast_cast<SimpleTemplateIdAST>(declaration->unqualifiedId)
-                     : nullptr;
-}
-
-[[nodiscard]] auto writtenTemplateId(TemplateDeclarationAST* templateDecl)
-    -> SimpleTemplateIdAST* {
-  auto declaration = ast_cast<SimpleDeclarationAST>(templateDecl->declaration);
-  if (!declaration || !declaration->initDeclaratorList) return nullptr;
+  auto declaration = template_declaration_ast(specialization);
+  if (auto body = ast_cast<ClassSpecifierAST>(declaration))
+    return ast_cast<SimpleTemplateIdAST>(body->unqualifiedId);
+  if (auto elaborated = ast_cast<ElaboratedTypeSpecifierAST>(declaration))
+    return ast_cast<SimpleTemplateIdAST>(elaborated->unqualifiedId);
+  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
+  if (!simple || !simple->initDeclaratorList) return nullptr;
   auto declaratorId =
-      getDeclaratorId(declaration->initDeclaratorList->value->declarator);
-  return declaratorId
-             ? ast_cast<SimpleTemplateIdAST>(declaratorId->unqualifiedId)
-             : nullptr;
+      getDeclaratorId(simple->initDeclaratorList->value->declarator);
+  if (!declaratorId) return nullptr;
+  return ast_cast<SimpleTemplateIdAST>(declaratorId->unqualifiedId);
 }
 }  // namespace
 
@@ -132,17 +117,14 @@ auto ASTRewriter::RewritePartialSpecialization::candidate(
     Symbol* primary, const TemplateSpecialization& specialization,
     const std::vector<TemplateArgument>& templateArguments)
     -> std::optional<Candidate> {
-  auto specTemplateDecl = declaredSpecializationTemplate(specialization.symbol);
+  auto symbol = specialization.symbol;
+  if (auto classSymbol = symbol_cast<ClassSymbol>(symbol))
+    symbol = classSymbol->resolvedDefinition();
+
+  auto specTemplateDecl = template_declaration_of(symbol);
   if (!specTemplateDecl) return std::nullopt;
 
-  auto symbol = specialization.symbol;
-  SimpleTemplateIdAST* templateId = nullptr;
-  if (auto classSymbol = symbol_cast<ClassSymbol>(symbol)) {
-    symbol = classSymbol->resolvedDefinition();
-    templateId = writtenTemplateId(classSymbol->resolvedDefinition());
-  } else {
-    templateId = writtenTemplateId(specTemplateDecl);
-  }
+  auto templateId = writtenTemplateId(symbol);
 
   TypeDeduction deduction{unit, specTemplateDecl};
   if (!deduction.deduce(specialization.arguments, templateArguments)) {

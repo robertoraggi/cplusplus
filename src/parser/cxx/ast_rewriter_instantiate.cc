@@ -81,25 +81,6 @@ namespace {
   return true;
 }
 
-[[nodiscard]] auto templateParameterCount(TemplateDeclarationAST* templateDecl)
-    -> int {
-  if (!templateDecl) return 0;
-  int count = 0;
-  for (auto parameter : ListView{templateDecl->templateParameterList}) {
-    (void)parameter;
-    ++count;
-  }
-  return count;
-}
-
-[[nodiscard]] auto computeInstantiationClassName(
-    TranslationUnit* unit, Symbol* primaryTemplate,
-    const std::vector<TemplateArgument>& templateArguments) -> std::string {
-  if (!primaryTemplate) return "template";
-  return to_diag_string(unit->control()->getTemplateId(primaryTemplate->name(),
-                                                       templateArguments));
-}
-
 struct InstantiationLabel {
   [[nodiscard]] auto operator()(FunctionSymbol*) const -> std::string_view {
     return "function template specialization";
@@ -114,8 +95,15 @@ struct InstantiationLabel {
   }
 };
 
-[[nodiscard]] auto instantiationLabel(Symbol* symbol) -> std::string_view {
-  return visit(InstantiationLabel{}, symbol);
+[[nodiscard]] auto instantiationRequestedHere(
+    TranslationUnit* unit, Symbol* primaryTemplate,
+    const std::vector<TemplateArgument>& templateArguments) -> std::string {
+  auto name = std::string{"template"};
+  if (primaryTemplate)
+    name = to_diag_string(unit->control()->getTemplateId(
+        primaryTemplate->name(), templateArguments));
+  auto label = visit(InstantiationLabel{}, primaryTemplate);
+  return std::format("in instantiation of {} '{}' requested here", label, name);
 }
 
 void noteInstantiationRequestedHere(
@@ -125,26 +113,9 @@ void noteInstantiationRequestedHere(
   if (!instantiationLoc) return;
   auto client = unit->reportingDiagnosticsClient();
   if (!client) return;
-  auto name =
-      computeInstantiationClassName(unit, primaryTemplate, templateArguments);
-  auto label = instantiationLabel(primaryTemplate);
   unit->report(
       client, instantiationLoc, Severity::Note,
-      std::format("in instantiation of {} '{}' requested here", label, name));
-}
-
-[[nodiscard]] auto hasPlaceholderReturnType(FunctionSymbol* function) -> bool {
-  auto functionType = type_cast<FunctionType>(function->type());
-  if (!functionType) return false;
-  return isPlaceholderType(functionType->returnType());
-}
-
-[[nodiscard]] auto definitionNeededAtPointOfReference(TranslationUnit* unit,
-                                                      FunctionSymbol* function)
-    -> bool {
-  if (unit->isInstantiatingTemplate()) return true;
-  if (function->isConstexpr()) return true;
-  return hasPlaceholderReturnType(function);
+      instantiationRequestedHere(unit, primaryTemplate, templateArguments));
 }
 
 void recordFunctionInstantiationRequest(Symbol* primary, Symbol* specialization,
@@ -658,12 +629,8 @@ void ASTRewriter::reportPendingInstantiationErrors(
         }
       }
       spec->instantiationErrors.clear();
-      auto name =
-          computeInstantiationClassName(unit, primaryTemplate, spec->arguments);
-      auto label = instantiationLabel(primaryTemplate);
-      unit->note(instantiationLoc,
-                 std::format("in instantiation of {} '{}' requested here",
-                             label, name));
+      unit->note(instantiationLoc, instantiationRequestedHere(
+                                       unit, primaryTemplate, spec->arguments));
     }
   }
 }
@@ -697,8 +664,11 @@ void ASTRewriter::instantiateSelectedSpecializationDefinition(
     instantiationLoc = spec->pendingInstantiationLoc;
   }
 
-  const auto declarationOnly =
-      !definitionNeededAtPointOfReference(unit, selected);
+  auto declarationOnly =
+      !unit->isInstantiatingTemplate() && !selected->isConstexpr();
+  if (auto functionType = type_cast<FunctionType>(selected->type());
+      functionType && isPlaceholderType(functionType->returnType()))
+    declarationOnly = false;
 
   auto instantiated = instantiate(
       unit, deducedArguments, primary, instantiationLoc,
@@ -794,16 +764,15 @@ auto ASTRewriter::instantiate(
   auto identifier = name_cast<Identifier>(symbol->name());
   if (identifier &&
       identifier->builtinTemplate() != BuiltinTemplateKind::T_NONE) {
-    auto builtinKind = identifier->builtinTemplate();
-    auto result = instantiateBuiltinTemplate(
-        unit, symbol, builtinKind, templateArguments, instantiationLoc,
-        sfinaeContext, argsComplete, declarationOnly);
-    return result;
+    return instantiateBuiltinTemplate(
+        unit, symbol, identifier->builtinTemplate(), templateArguments,
+        instantiationLoc, sfinaeContext, argsComplete, declarationOnly);
   }
 
   if (symbol_cast<FunctionSymbol>(symbol) &&
-      static_cast<int>(templateArguments.size()) <
-          templateParameterCount(templateDecl)) {
+      std::ssize(templateArguments) <
+          std::ranges::distance(
+              ListView{templateDecl->templateParameterList})) {
     return symbol;
   }
 
