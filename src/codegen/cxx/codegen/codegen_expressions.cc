@@ -6655,8 +6655,10 @@ auto Codegen::ExpressionVisitor::codegenBuiltinFloatComparison(
       return {};
   }
 
-  return {gen.emitter_.compareFloat(ast->firstSourceLocation(), predicate,
-                                    left.value, right.value)};
+  auto loc = ast->firstSourceLocation();
+  auto compare =
+      gen.emitter_.compareFloat(loc, predicate, left.value, right.value);
+  return {gen.emitter_.zeroExtend(loc, compare, gen.convertType(ast->type))};
 }
 
 auto Codegen::ExpressionVisitor::emitOverflowingOperation(
