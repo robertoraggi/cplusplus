@@ -62,12 +62,4 @@ namespace cxx {
   return declaration ? ctor_initializers(declaration->functionBody) : nullptr;
 }
 
-inline void set_ctor_initializers(FunctionBodyAST* body,
-                                  List<MemInitializerAST*>* initializers) {
-  if (auto compound = ast_cast<CompoundStatementFunctionBodyAST>(body))
-    compound->memInitializerList = initializers;
-  else if (auto tryBody = ast_cast<TryStatementFunctionBodyAST>(body))
-    tryBody->memInitializerList = initializers;
-}
-
 }  // namespace cxx
