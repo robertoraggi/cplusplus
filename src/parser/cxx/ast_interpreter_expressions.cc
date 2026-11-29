@@ -3074,11 +3074,13 @@ auto ASTInterpreter::ExpressionVisitor::operator()(IntLiteralExpressionAST* ast)
 auto ASTInterpreter::ExpressionVisitor::operator()(
     FloatLiteralExpressionAST* ast) -> ExpressionResult {
   if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
-  if (ast->literal->components().isLongDouble)
-    return ConstValue{interp.longDoubleFormat().literalValue(
-        ast->literal->components().literalPart)};
-  return interp.toArithmeticType(ConstValue{ast->literal->floatValue()},
-                                 ast->type);
+  auto format = memoryLayout()->floatingPointFormat(ast->type);
+  if (!format)
+    return interp.toArithmeticType(ConstValue{ast->literal->floatValue()},
+                                   ast->type);
+  return interp.toArithmeticType(
+      ConstValue{format->literalValue(ast->literal->components().literalPart)},
+      ast->type);
 }
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
