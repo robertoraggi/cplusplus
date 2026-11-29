@@ -382,7 +382,7 @@ auto ASTRewriter::StatementVisitor::operator()(IfStatementAST* ast)
     TranslationUnit::ImmediateFunctionContextScope immediate{
         translationUnit(), static_cast<bool>(ast->constexprLoc)};
     copy->condition = rewrite.expression(ast->condition);
-    typeChecker().check_bool_condition(copy->condition);
+    typeChecker().check_bool_condition(copy->condition, true);
   }
   copy->rparenLoc = ast->rparenLoc;
 
@@ -468,7 +468,7 @@ auto ASTRewriter::StatementVisitor::operator()(WhileStatementAST* ast)
   copy->whileLoc = ast->whileLoc;
   copy->lparenLoc = ast->lparenLoc;
   copy->condition = rewrite.expression(ast->condition);
-  typeChecker().check_bool_condition(copy->condition);
+  typeChecker().check_bool_condition(copy->condition, true);
   copy->rparenLoc = ast->rparenLoc;
   copy->statement = rewrite.statement(ast->statement);
 
@@ -490,7 +490,7 @@ auto ASTRewriter::StatementVisitor::operator()(DoStatementAST* ast)
   copy->whileLoc = ast->whileLoc;
   copy->lparenLoc = ast->lparenLoc;
   copy->expression = rewrite.expression(ast->expression);
-  typeChecker().check_bool_condition(copy->expression);
+  typeChecker().check_bool_condition(copy->expression, true);
   copy->rparenLoc = ast->rparenLoc;
   copy->semicolonLoc = ast->semicolonLoc;
 
@@ -560,7 +560,7 @@ auto ASTRewriter::StatementVisitor::operator()(ForStatementAST* ast)
   copy->lparenLoc = ast->lparenLoc;
   copy->initializer = rewrite.statement(ast->initializer);
   copy->condition = rewrite.expression(ast->condition);
-  typeChecker().check_bool_condition(copy->condition);
+  typeChecker().check_bool_condition(copy->condition, true);
   copy->semicolonLoc = ast->semicolonLoc;
   copy->expression = rewrite.expression(ast->expression);
   typeChecker().check_discarded_value(copy->expression);

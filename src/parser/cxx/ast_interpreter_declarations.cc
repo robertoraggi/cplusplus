@@ -257,6 +257,7 @@ auto ASTInterpreter::DeclarationVisitor::operator()(AsmDeclarationAST* ast)
     auto value = interp.asmGotoLabel(node);
   }
 
+  interp.abortEvaluation();
   return {};
 }
 

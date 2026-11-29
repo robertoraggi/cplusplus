@@ -14145,7 +14145,7 @@ void Parser::check_init_declarator(InitDeclaratorAST* ast,
 
 void Parser::check_bool_condition(ExpressionAST*& ast) {
   CheckContext context{this, scope()};
-  context.check.check_bool_condition(ast);
+  context.check.check_bool_condition(ast, true);
 }
 
 void Parser::check_constant_expression(ExpressionAST* ast,

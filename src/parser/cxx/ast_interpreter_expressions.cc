@@ -2732,6 +2732,8 @@ auto ASTInterpreter::compareAddresses(TokenKind op, const Type* type,
                                       const ConstAddress& right)
     -> std::optional<ConstValue> {
   if (left.lifetimeEnded() || right.lifetimeEnded()) return std::nullopt;
+  if (left.owner() && left.owner()->isConstexprUnknown()) return std::nullopt;
+  if (right.owner() && right.owner()->isConstexprUnknown()) return std::nullopt;
   auto lhs = typedAddress(left);
   auto rhs = typedAddress(right);
   if (op == TokenKind::T_EQUAL_EQUAL || op == TokenKind::T_EXCLAIM_EQUAL) {
@@ -3491,6 +3493,9 @@ auto ASTInterpreter::evaluateCallExpression(
   if (auto id = ast_cast<IdExpressionAST>(base)) {
     auto builtin = resolveBuiltinFunctionKind(id);
     if (builtin != BuiltinFunctionKind::T_NONE) {
+      if (folding_ &&
+          builtin == BuiltinFunctionKind::T___BUILTIN_IS_CONSTANT_EVALUATED)
+        return {ConstValue{ConstInt{false}}, nullptr};
       std::vector<ConstValue> arguments;
       if (!builtinEvaluatesItsOwnArguments(builtin)) {
         for (auto argument : ListView{ast->expressionList}) {

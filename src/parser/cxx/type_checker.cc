@@ -10338,20 +10338,40 @@ auto TypeChecker::implicit_conversion(ExpressionAST*& yyast,
   return visitor.implicit_conversion(yyast, targetType, initializationKind);
 }
 
-auto TypeChecker::check_bool_condition(ExpressionAST*& expr) -> bool {
+auto TypeChecker::check_bool_condition(ExpressionAST*& expr, bool maybeConstant)
+    -> bool {
   if (!expr || !expr->type) return false;
   if (isDependent(unit_, expr->type)) return true;
 
   auto conditionType = expr->type;
 
   Visitor visitor{*this};
-  if (visitor.contextual_conversion_to_bool(expr)) return true;
+  if (visitor.contextual_conversion_to_bool(expr)) {
+    if (maybeConstant) fold_condition(expr);
+    return true;
+  }
 
   error(
       expr->firstSourceLocation(),
       std::format("invalid condition expression of type '{}'",
                   to_diag_string(conditionType, "", diagnosticPrintOptions())));
   return false;
+}
+
+void TypeChecker::fold_condition(ExpressionAST*& expr) {
+  if (!expr || isDependent(unit_, expr)) return;
+  if (isImmediateFunctionContext()) return;
+  if (auto constant = ast_cast<ConstExpressionAST>(expr);
+      constant && constant->constValue)
+    return;
+
+  ASTInterpreter interpreter{unit_, scope_};
+  auto value = interpreter.evaluateForFolding(expr);
+  if (!value) return;
+  expr = ConstExpressionAST::create(
+      unit_->arena(), expr, unit_->arena()->make<ConstValue>(std::move(*value)),
+      false, ConstantEvaluationKind::kNone, nullptr, expr->valueCategory,
+      expr->type);
 }
 
 auto TypeChecker::fold_constexpr_condition(ExpressionAST*& expr)
@@ -10413,6 +10433,7 @@ void TypeChecker::check_integral_condition(ExpressionAST*& expr) {
   }
 
   visitor.stdconv_.promoteOperand(expr);
+  fold_condition(expr);
 }
 
 void TypeChecker::useConversionFunction(ExpressionAST* expr) {
