@@ -56,16 +56,11 @@ namespace {
   return initializerDeducesDeclaredType(variable, typeSpecifier, scope);
 }
 
-[[nodiscard]] auto redeclaresStaticDataMemberTemplate(VariableSymbol* variable)
-    -> bool {
-  return variable->canonical() != variable;
-}
-
 [[nodiscard]] auto instantiatesVariableTemplate(VariableSymbol* pattern,
                                                 const Decl& decl) -> bool {
   auto declaredScope = decl.getScope();
   if (!declaredScope || !declaredScope->isClass()) return true;
-  return redeclaresStaticDataMemberTemplate(pattern);
+  return pattern->canonical() != pattern;
 }
 
 [[nodiscard]] auto defersSpecializationInitializer(
@@ -77,11 +72,6 @@ namespace {
     return false;
   return !initializerCompletesDeclaredType(specialization, typeSpecifier,
                                            scope);
-}
-
-void applyConstexprConstness(const TypeTraits& traits, FieldSymbol* field) {
-  if (!field->isConstexpr()) return;
-  field->setType(traits.add_const(field->type()));
 }
 
 [[nodiscard]] auto isFunctionExceptionSpecifier(
@@ -596,7 +586,9 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
 
     if (canDeferInitializer) {
       addSymbolRemap(ast->symbol, copy->symbol);
-      applyConstexprConstness(unit_->typeTraits(), fieldSymbol);
+      if (fieldSymbol->isConstexpr())
+        fieldSymbol->setType(
+            unit_->typeTraits().add_const(fieldSymbol->type()));
 
       fieldSymbol->setPendingInitializer(
           pendingInstantiationOf(ast, copy, binder_.scope()));

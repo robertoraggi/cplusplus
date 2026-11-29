@@ -46,18 +46,6 @@
 namespace cxx {
 namespace {
 
-[[nodiscard]] auto memberAccessObjectType(TranslationUnit* unit,
-                                          MemberExpressionAST* ast)
-    -> const Type* {
-  if (!ast->baseExpression || !ast->baseExpression->type) return nullptr;
-
-  auto traits = unit->typeTraits();
-  if (ast->accessOp == TokenKind::T_MINUS_GREATER) {
-    return traits.remove_cv(traits.get_element_type(ast->baseExpression->type));
-  }
-  return traits.remove_cv(ast->baseExpression->type);
-}
-
 [[nodiscard]] auto memberBelongsToObjectType(TranslationUnit* unit,
                                              const Type* objectType,
                                              Symbol* member) -> bool {
@@ -1275,7 +1263,14 @@ auto ASTRewriter::ExpressionVisitor::operator()(MemberExpressionAST* ast)
   copy->accessOp = ast->accessOp;
   copy->isTemplateIntroduced = ast->isTemplateIntroduced;
 
-  auto objectType = memberAccessObjectType(translationUnit(), copy);
+  const Type* objectType = nullptr;
+  if (copy->baseExpression && copy->baseExpression->type) {
+    auto traits = translationUnit()->typeTraits();
+    objectType = copy->baseExpression->type;
+    if (copy->accessOp == TokenKind::T_MINUS_GREATER)
+      objectType = traits.get_element_type(objectType);
+    objectType = traits.remove_cv(objectType);
+  }
   auto classType = unqualified_cast<ClassType>(objectType);
   auto memberScope = classType ? classType->symbol() : nullptr;
   copy->nestedNameSpecifier =

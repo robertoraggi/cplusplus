@@ -639,21 +639,6 @@ auto ASTRewriter::DeclarationVisitor::operator()(OpaqueEnumDeclarationAST* ast)
   return copy;
 }
 
-namespace {
-
-[[nodiscard]] auto definesDefaultedFunction(FunctionDefinitionAST* ast)
-    -> bool {
-  if (ast->symbol) return ast->symbol->isDefaulted();
-  return ast_cast<DefaultFunctionBodyAST>(ast->functionBody) != nullptr;
-}
-
-[[nodiscard]] auto definesDeletedFunction(FunctionDefinitionAST* ast) -> bool {
-  if (ast->symbol) return ast->symbol->isDeleted();
-  return ast_cast<DeleteFunctionBodyAST>(ast->functionBody) != nullptr;
-}
-
-}  // namespace
-
 auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
     -> DeclarationAST* {
   const auto errorsBefore =
@@ -789,12 +774,20 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
         functionSymbol->setType(type);
       });
 
-  if (!definesExistingInstance && definesDefaultedFunction(ast)) {
+  const auto defaulted =
+      ast->symbol
+          ? ast->symbol->isDefaulted()
+          : ast_cast<DefaultFunctionBodyAST>(ast->functionBody) != nullptr;
+  if (!definesExistingInstance && defaulted) {
     functionSymbol->setDefaulted(true);
     if (!functionSymbol->isTemplatePattern())
       binder()->checkDefaultedFunction(functionSymbol);
   }
-  if (definesDeletedFunction(ast)) functionSymbol->setDeleted(true);
+  const auto deleted =
+      ast->symbol
+          ? ast->symbol->isDeleted()
+          : ast_cast<DeleteFunctionBodyAST>(ast->functionBody) != nullptr;
+  if (deleted) functionSymbol->setDeleted(true);
 
   if (ast->symbol) functionSymbol->setAbiTags(ast->symbol->abiTagList());
 

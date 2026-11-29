@@ -40,20 +40,6 @@
 #include <format>
 
 namespace cxx {
-namespace {
-[[nodiscard]] auto functionBodyPattern(FunctionDefinitionAST* definition)
-    -> FunctionDefinitionAST* {
-  while (definition && !definition->functionBody) {
-    auto function = definition->symbol;
-    if (!function || !function->hasPendingBody()) return definition;
-    auto pattern =
-        ast_cast<FunctionDefinitionAST>(function->pendingBody()->pattern);
-    if (!pattern || pattern == definition) return definition;
-    definition = pattern;
-  }
-  return definition;
-}
-}  // namespace
 
 struct ASTRewriter::SpecifierVisitor : VisitorBase {
   TemplateDeclarationAST* templateHead = nullptr;
@@ -1419,8 +1405,17 @@ void ASTRewriter::SpecifierVisitor::rewriteClassBody(ClassSpecifierAST* ast,
         if (oldFunc) oldSymbol = oldFunc->symbol;
         rewrite.addSymbolRemap(oldSymbol, newFunc->symbol);
 
+        auto bodyPattern = oldFunc;
+        while (bodyPattern && !bodyPattern->functionBody) {
+          auto function = bodyPattern->symbol;
+          if (!function || !function->hasPendingBody()) break;
+          auto pattern =
+              ast_cast<FunctionDefinitionAST>(function->pendingBody()->pattern);
+          if (!pattern || pattern == bodyPattern) break;
+          bodyPattern = pattern;
+        }
         newFunc->symbol->setPendingBody(rewrite.pendingInstantiationOf(
-            functionBodyPattern(oldFunc), nullptr, copy->symbol->parent()));
+            bodyPattern, nullptr, copy->symbol->parent()));
 
         bool isMemberFunctionTemplate = false;
         if (auto funcSymbol = symbol_cast<FunctionSymbol>(newFunc->symbol)) {

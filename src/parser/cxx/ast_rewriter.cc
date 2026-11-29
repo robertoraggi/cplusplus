@@ -43,21 +43,13 @@ auto ASTRewriter::shouldStopSubstitution() const -> bool {
   return substitutionFailed_ || diagnostics->errorCount() != 0;
 }
 
-namespace {
-
-[[nodiscard]] auto templateNameDenotes(Symbol* pattern, Symbol* instance)
-    -> bool {
-  if (primary_template_of(instance) != pattern) return true;
-  return symbol_cast<ClassSymbol>(instance) != nullptr;
-}
-
-}  // namespace
-
 void ASTRewriter::addSymbolRemap(Symbol* oldSym, Symbol* newSym) {
   if (!oldSym || !newSym || oldSym == newSym) return;
   if (!newSym->instantiationPattern()) newSym->setInstantiationPattern(oldSym);
   newSym->setDiscriminator(oldSym->discriminator());
-  if (!templateNameDenotes(oldSym, newSym)) return;
+  if (primary_template_of(newSym) == oldSym &&
+      !symbol_cast<ClassSymbol>(newSym))
+    return;
   symbolRemap_.insert_or_assign(oldSym, newSym);
 }
 

@@ -201,20 +201,6 @@ auto ASTRewriter::associatedConstraints(TranslationUnit* unit, Symbol* symbol)
   return constraints;
 }
 
-namespace {
-
-auto constrainedPrimaryTemplateOf(Symbol* symbol) -> FunctionSymbol* {
-  auto function = symbol_cast<FunctionSymbol>(symbol);
-  if (!function) return nullptr;
-  if (!function->isSpecialization()) return nullptr;
-  auto primary = function->primaryTemplateSymbol();
-  if (!primary) return nullptr;
-  if (!primary->templateDeclaration()) return nullptr;
-  return primary;
-}
-
-}  // namespace
-
 auto ASTRewriter::evaluateSpecializationConstraints(TranslationUnit* unit,
                                                     FunctionSymbol* symbol,
                                                     FunctionSymbol* primary)
@@ -232,9 +218,11 @@ auto ASTRewriter::evaluateSpecializationConstraints(TranslationUnit* unit,
 auto ASTRewriter::evaluateAssociatedConstraints(TranslationUnit* unit,
                                                 Symbol* symbol)
     -> std::optional<bool> {
-  if (auto primary = constrainedPrimaryTemplateOf(symbol)) {
-    return evaluateSpecializationConstraints(
-        unit, symbol_cast<FunctionSymbol>(symbol), primary);
+  if (auto function = symbol_cast<FunctionSymbol>(symbol);
+      function && function->isSpecialization()) {
+    auto primary = function->primaryTemplateSymbol();
+    if (primary && primary->templateDeclaration())
+      return evaluateSpecializationConstraints(unit, function, primary);
   }
 
   auto constraints = associatedConstraints(unit, symbol);
