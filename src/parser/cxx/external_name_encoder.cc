@@ -2494,9 +2494,9 @@ struct ExternalNameEncoder::EncodeExpression {
   [[nodiscard]] auto operator()(IntLiteralExpressionAST* ast) const -> bool {
     if (ast->literalOperatorCall) return encode(ast->literalOperatorCall);
     if (!ast->literal || !ast->type) return false;
-    encoder.encodeConstValue(
-        ast->type,
-        ConstValue{static_cast<std::intmax_t>(ast->literal->integerValue())});
+    auto value = ASTInterpreter{encoder.unit_}.evaluate(ast);
+    if (!value) return false;
+    encoder.encodeConstValue(ast->type, *value);
     return true;
   }
 
@@ -3295,6 +3295,23 @@ void ExternalNameEncoder::encodeConstValue(const Type* type,
                                            const ConstValue& value) {
   out("L");
   encodeType(type);
+  encodeLiteralValue(type, value);
+  out("E");
+}
+
+void ExternalNameEncoder::encodeLiteralValue(const Type* type,
+                                             const ConstValue& value) {
+  if (auto complexType = unqualified_cast<ComplexType>(type)) {
+    auto parts = std::get_if<std::shared_ptr<ConstComplex>>(&value);
+    if (!parts || !*parts) {
+      reportUnencodable(SourceLocation{}, "complex value");
+      return;
+    }
+    encodeLiteralValue(complexType->elementType(), (*parts)->real());
+    out("_");
+    encodeLiteralValue(complexType->elementType(), (*parts)->imag());
+    return;
+  }
   std::visit(
       [&](auto&& v) {
         using T = std::decay_t<decltype(v)>;
@@ -3311,7 +3328,6 @@ void ExternalNameEncoder::encodeConstValue(const Type* type,
         }
       },
       value);
-  out("E");
 }
 
 namespace {

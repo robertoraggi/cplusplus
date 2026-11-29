@@ -28,6 +28,7 @@
 #include <charconv>
 #include <cstdint>
 #include <format>
+#include <optional>
 
 namespace cxx {
 
@@ -540,6 +541,26 @@ auto classifyFloatingPointSuffix(std::string_view s) -> FloatingPointSuffix {
   }  // switch
 }
 
+[[nodiscard]] auto isComplexSuffix(int ch) -> bool {
+  return ch == 'i' || ch == 'I' || ch == 'j' || ch == 'J';
+}
+
+[[nodiscard]] auto isRealFloatingSuffix(std::string_view suffix) -> bool {
+  if (suffix.empty()) return true;
+  return classifyFloatingPointSuffix(suffix) != FloatingPointSuffix::kNone;
+}
+
+[[nodiscard]] auto realFloatingSuffixOfComplexSuffix(std::string_view suffix)
+    -> std::optional<std::string_view> {
+  if (suffix.empty()) return std::nullopt;
+  if (isComplexSuffix(suffix.front()) && isRealFloatingSuffix(suffix.substr(1)))
+    return suffix.substr(1);
+  if (isComplexSuffix(suffix.back()) &&
+      isRealFloatingSuffix(suffix.substr(0, suffix.size() - 1)))
+    return suffix.substr(0, suffix.size() - 1);
+  return std::nullopt;
+}
+
 }  // namespace
 
 Literal::~Literal() = default;
@@ -567,6 +588,7 @@ auto IntegerLiteral::Components::from(std::string_view text,
   bool hasLongSuffix = false;
   bool hasSizeSuffix = false;
   bool hasWBSuffix = false;
+  bool hasComplexSuffix = false;
 
   std::size_t pos = 0;
   auto LA = [&](int n = 0) -> int {
@@ -617,17 +639,24 @@ auto IntegerLiteral::Components::from(std::string_view text,
     return false;
   };
 
+  auto parseComplexSuffix = [&] {
+    if (hasComplexSuffix || !isComplexSuffix(LA())) return;
+    consume(1);
+    hasComplexSuffix = true;
+  };
+
   auto parseOptionalIntegerSuffix = [&] {
+    parseComplexSuffix();
     if (parseUnsignedSuffix()) {
+      parseComplexSuffix();
       if (!parseLongOrLongLongSuffix())
         if (!parseSizeSuffix()) parseWBSuffix();
-    } else if (parseWBSuffix()) {
-      parseUnsignedSuffix();
-    } else if (parseLongOrLongLongSuffix()) {
-      parseUnsignedSuffix();
-    } else if (parseSizeSuffix()) {
+    } else if (parseWBSuffix() || parseLongOrLongLongSuffix() ||
+               parseSizeSuffix()) {
+      parseComplexSuffix();
       parseUnsignedSuffix();
     }
+    parseComplexSuffix();
   };
 
   auto isDigit = [&](int ch) { return ch >= '0' && ch <= '9'; };
@@ -767,6 +796,9 @@ auto IntegerLiteral::Components::from(std::string_view text,
     hasLongSuffix = false;
     hasSizeSuffix = false;
     hasWBSuffix = false;
+    hasComplexSuffix = false;
+  } else if (hasComplexSuffix) {
+    pos = numericPartEnd;
   }
 
   int base = 10;
@@ -802,6 +834,7 @@ auto IntegerLiteral::Components::from(std::string_view text,
       .isLong = hasLongSuffix,
       .hasSizeSuffix = hasSizeSuffix,
       .isWB = hasWBSuffix,
+      .hasComplexSuffix = hasComplexSuffix,
       .bitIntWidth = bitIntWidth,
   };
 }
@@ -885,15 +918,20 @@ auto FloatLiteral::Components::from(std::string_view text,
     return {};
   };
 
-  auto parseOptionalFloatingPointSuffix = [&]() -> std::string_view {
+  auto parseOptionalFloatingPointSuffix = [&] {
     const auto suffix = text.substr(pos);
+    if (auto realSuffix = realFloatingSuffixOfComplexSuffix(suffix)) {
+      components.suffix = classifyFloatingPointSuffix(*realSuffix);
+      components.userSuffix = suffix;
+      components.hasComplexSuffix = true;
+      return;
+    }
     components.suffix = classifyFloatingPointSuffix(suffix);
     if (components.suffix == FloatingPointSuffix::kNone) {
       components.userSuffix = suffix;
-      return {};
+      return;
     }
     pos += suffix.size();
-    return suffix;
   };
 
   auto parseDecimalFloatPointLiteral = [&] {

@@ -1148,6 +1148,17 @@ class Parser final {
   void resolve_user_defined_literal(ExpressionAST* ast,
                                     std::string_view suffix);
 
+  [[nodiscard]] auto resolve_user_defined_numeric_literal(
+      ExpressionAST* ast, std::string_view suffix, bool hasComplexSuffix)
+      -> bool;
+
+  [[nodiscard]] auto resolve_literal_operator_call(ExpressionAST* ast,
+                                                   std::string_view suffix)
+      -> bool;
+
+  void report_invalid_numeric_suffix(ExpressionAST* ast,
+                                     std::string_view suffix);
+
   [[nodiscard]] auto literal_operator_candidates(std::string_view suffix)
       -> Symbol*;
 

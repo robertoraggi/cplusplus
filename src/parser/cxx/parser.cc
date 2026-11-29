@@ -884,10 +884,9 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
 
       const auto& components = ast->literal->components();
 
-      if (!components.userSuffix.empty()) {
-        resolve_user_defined_literal(ast, components.userSuffix);
+      if (resolve_user_defined_numeric_literal(ast, components.userSuffix,
+                                               components.hasComplexSuffix))
         return true;
-      }
 
       if (components.isWB) {
         if (components.isUnsigned)
@@ -898,6 +897,9 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
         ast->type =
             integerLiteralType(control_, unit_->typeTraits(), components);
       }
+
+      if (components.hasComplexSuffix)
+        ast->type = control_->getComplexType(ast->type);
 
       return true;
     }
@@ -913,10 +915,9 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
 
       const auto& components = ast->literal->components();
 
-      if (!components.userSuffix.empty()) {
-        resolve_user_defined_literal(ast, components.userSuffix);
+      if (resolve_user_defined_numeric_literal(ast, components.userSuffix,
+                                               components.hasComplexSuffix))
         return true;
-      }
 
       if (components.isLongDouble)
         ast->type = control_->getLongDoubleType();
@@ -934,6 +935,9 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
       if (components.suffix ==
           FloatLiteral::Components::FloatingPointSuffix::kF16)
         check_target_type_availability(ast->literalLoc, TokenKind::T__FLOAT16);
+
+      if (components.hasComplexSuffix)
+        ast->type = control_->getComplexType(ast->type);
 
       return true;
     }
@@ -13717,6 +13721,38 @@ auto Parser::make_literal_operator_call(UnqualifiedIdAST* unqualifiedId,
 
 void Parser::resolve_user_defined_literal(ExpressionAST* ast,
                                           std::string_view suffix) {
+  if (resolve_literal_operator_call(ast, suffix)) return;
+  if (!config().checkTypes) return;
+  parse_error(ast->firstSourceLocation(),
+              std::format("no matching literal operator for '{}'", suffix));
+}
+
+auto Parser::resolve_user_defined_numeric_literal(ExpressionAST* ast,
+                                                  std::string_view suffix,
+                                                  bool hasComplexSuffix)
+    -> bool {
+  if (suffix.empty()) return false;
+  if (hasComplexSuffix)
+    return isCxx() && resolve_literal_operator_call(ast, suffix);
+  if (isC()) {
+    report_invalid_numeric_suffix(ast, suffix);
+    return false;
+  }
+  resolve_user_defined_literal(ast, suffix);
+  return true;
+}
+
+void Parser::report_invalid_numeric_suffix(ExpressionAST* ast,
+                                           std::string_view suffix) {
+  const auto* grammarTerm = ast_cast<FloatLiteralExpressionAST>(ast)
+                                ? "floating-suffix"
+                                : "integer-suffix";
+  parse_error(ast->firstSourceLocation(),
+              std::format("invalid {} '{}'", grammarTerm, suffix));
+}
+
+auto Parser::resolve_literal_operator_call(ExpressionAST* ast,
+                                           std::string_view suffix) -> bool {
   auto literalOperators = literal_operator_candidates(suffix);
 
   std::vector<FunctionSymbol*> candidates;
@@ -13729,10 +13765,7 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
                 std::format("no matching literal operator for '{}'", suffix));
   };
 
-  if (candidates.empty()) {
-    reportMissingOperator();
-    return;
-  }
+  if (candidates.empty()) return false;
 
   auto singleParameterType = [&](FunctionSymbol* function) -> const Type* {
     if (function->templateDeclaration()) return nullptr;
@@ -13811,11 +13844,12 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
   auto install = [&](auto* node, ExpressionAST* call) {
     if (!call) {
       reportMissingOperator();
-      return;
+      return true;
     }
     node->literalOperatorCall = call;
     node->type = call->type;
     node->valueCategory = call->valueCategory;
+    return true;
   };
 
   auto cookedCall = [&](List<ExpressionAST*>* argumentList) {
@@ -13878,25 +13912,19 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
           /*literalOperatorCall=*/nullptr, ValueCategory::kPrValue,
           control_->getUnsignedLongLongIntType());
       value->literalLoc = ast->firstSourceLocation();
-      install(intLiteral, cookedCall(singleArgument(value)));
-      return;
+      return install(intLiteral, cookedCall(singleArgument(value)));
     }
 
-    if (!reportRawAndTemplateConflict()) {
-      if (findRaw()) {
-        install(intLiteral, rawCall(components.integerPart));
-        return;
-      }
+    if (reportRawAndTemplateConflict()) return true;
 
-      if (auto numericTemplate = findNumericTemplate()) {
-        install(intLiteral,
-                characterPackCall(numericTemplate, components.integerPart));
-        return;
-      }
+    if (findRaw()) return install(intLiteral, rawCall(components.integerPart));
 
-      reportMissingOperator();
+    if (auto numericTemplate = findNumericTemplate()) {
+      return install(intLiteral, characterPackCall(numericTemplate,
+                                                   components.integerPart));
     }
-    return;
+
+    return false;
   }
 
   if (auto floatLiteral = ast_cast<FloatLiteralExpressionAST>(ast)) {
@@ -13909,47 +13937,38 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
           control_->floatLiteral(std::format("{}L", components.literalPart));
       value->type = control_->getLongDoubleType();
       value->valueCategory = ValueCategory::kPrValue;
-      install(floatLiteral, cookedCall(singleArgument(value)));
-      return;
+      return install(floatLiteral, cookedCall(singleArgument(value)));
     }
 
-    if (!reportRawAndTemplateConflict()) {
-      if (findRaw()) {
-        install(floatLiteral, rawCall(components.literalPart));
-        return;
-      }
+    if (reportRawAndTemplateConflict()) return true;
 
-      if (auto numericTemplate = findNumericTemplate()) {
-        install(floatLiteral,
-                characterPackCall(numericTemplate, components.literalPart));
-        return;
-      }
+    if (findRaw())
+      return install(floatLiteral, rawCall(components.literalPart));
 
-      reportMissingOperator();
+    if (auto numericTemplate = findNumericTemplate()) {
+      return install(floatLiteral, characterPackCall(numericTemplate,
+                                                     components.literalPart));
     }
-    return;
+
+    return false;
   }
 
   if (auto charLiteral = ast_cast<CharLiteralExpressionAST>(ast)) {
     auto characterType =
         traits.character_type(lang_, charLiteral->literal->encoding());
 
-    if (!findCooked(characterType)) {
-      reportMissingOperator();
-      return;
-    }
+    if (!findCooked(characterType)) return false;
 
     auto value = CharLiteralExpressionAST::create(pool_);
     value->literalLoc = ast->firstSourceLocation();
     value->literal = charLiteral->literal;
     value->type = characterType;
     value->valueCategory = ValueCategory::kPrValue;
-    install(charLiteral, cookedCall(singleArgument(value)));
-    return;
+    return install(charLiteral, cookedCall(singleArgument(value)));
   }
 
   auto stringLiteral = ast_cast<UserDefinedStringLiteralExpressionAST>(ast);
-  if (!stringLiteral) return;
+  if (!stringLiteral) return false;
 
   const Type* characterType =
       traits.character_type(lang_, stringLiteral->literal->encoding());
@@ -13975,10 +13994,10 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
         ast->firstSourceLocation(), /*sfinaeContext=*/false,
         /*argsComplete=*/true);
     auto instantiated = symbol_cast<FunctionSymbol>(instance);
-    install(stringLiteral, instantiated ? make_literal_operator_call(
-                                              templateId, instantiated, nullptr)
-                                        : nullptr);
-    return;
+    return install(stringLiteral, instantiated
+                                      ? make_literal_operator_call(
+                                            templateId, instantiated, nullptr)
+                                      : nullptr);
   }
 
   const auto charCount = stringLiteral->literal->charCount();
@@ -14008,12 +14027,9 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
         return functionType && functionType->parameterTypes().size() == 2;
       });
 
-  if (!hasStringOperator) {
-    reportMissingOperator();
-    return;
-  }
+  if (!hasStringOperator) return false;
 
-  install(stringLiteral, cookedCall(arguments));
+  return install(stringLiteral, cookedCall(arguments));
 }
 
 void Parser::check(ExpressionAST** ast, bool addressOfOperand) {

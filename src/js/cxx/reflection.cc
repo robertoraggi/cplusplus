@@ -15600,6 +15600,9 @@ auto readLiteralVal(std::intptr_t handle, int slot) -> val {
             "hasSizeSuffix",
             val(static_cast<double>((self->components()).hasSizeSuffix)));
         result.set("isWB", val(static_cast<double>((self->components()).isWB)));
+        result.set(
+            "hasComplexSuffix",
+            val(static_cast<double>((self->components()).hasComplexSuffix)));
         result.set("bitIntWidth",
                    val(static_cast<double>((self->components()).bitIntWidth)));
         return result;
@@ -15627,6 +15630,9 @@ auto readLiteralVal(std::intptr_t handle, int slot) -> val {
                    val(static_cast<double>((self->components()).isFloat)));
         result.set("isLongDouble",
                    val(static_cast<double>((self->components()).isLongDouble)));
+        result.set(
+            "hasComplexSuffix",
+            val(static_cast<double>((self->components()).hasComplexSuffix)));
         return result;
       }();
     }

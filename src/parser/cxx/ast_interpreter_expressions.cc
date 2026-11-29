@@ -708,6 +708,11 @@ struct ASTInterpreter::ExpressionVisitor {
   [[nodiscard]] auto operator()(BoolLiteralExpressionAST* ast)
       -> ExpressionResult;
 
+  [[nodiscard]] auto imaginaryConstant(
+      const Type* type,
+      const std::function<ExpressionResult(const Type*)>& valueOfRealType)
+      -> ExpressionResult;
+
   [[nodiscard]] auto operator()(IntLiteralExpressionAST* ast)
       -> ExpressionResult;
 
@@ -3037,34 +3042,62 @@ auto ASTInterpreter::ExpressionVisitor::operator()(
   return ConstValue(ast->isTrue);
 }
 
+auto ASTInterpreter::ExpressionVisitor::imaginaryConstant(
+    const Type* type,
+    const std::function<ExpressionResult(const Type*)>& valueOfRealType)
+    -> ExpressionResult {
+  auto complexType = unqualified_cast<ComplexType>(type);
+  if (!complexType) return std::nullopt;
+  auto elementType = complexType->elementType();
+  return makeComplex(interp.zeroInitialize(elementType),
+                     valueOfRealType(elementType));
+}
+
 auto ASTInterpreter::ExpressionVisitor::operator()(IntLiteralExpressionAST* ast)
     -> ExpressionResult {
   if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
 
-  const auto value = static_cast<std::uintmax_t>(ast->literal->integerValue());
+  auto valueOfType = [&](const Type* type) -> ExpressionResult {
+    const auto value =
+        static_cast<std::uintmax_t>(ast->literal->integerValue());
 
-  auto representation = unit()->typeTraits().integral_representation(ast->type);
+    auto representation = unit()->typeTraits().integral_representation(type);
 
-  if (representation && ConstInt::isRepresentableWidth(representation->bits)) {
-    auto literal = ConstInt::make(
-        static_cast<ConstInt::Wide>(static_cast<ConstInt::UWide>(value)),
-        representation->bits, representation->isSigned);
-    if (literal) return ConstValue{*literal};
-  }
+    if (representation &&
+        ConstInt::isRepresentableWidth(representation->bits)) {
+      auto literal = ConstInt::make(
+          static_cast<ConstInt::Wide>(static_cast<ConstInt::UWide>(value)),
+          representation->bits, representation->isSigned);
+      if (literal) return ConstValue{*literal};
+    }
 
-  return ExpressionResult{std::bit_cast<std::intmax_t>(value)};
+    return ExpressionResult{std::bit_cast<std::intmax_t>(value)};
+  };
+
+  if (ast->literal->components().hasComplexSuffix)
+    return imaginaryConstant(ast->type, valueOfType);
+
+  return valueOfType(ast->type);
 }
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
     FloatLiteralExpressionAST* ast) -> ExpressionResult {
   if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
-  auto format = memoryLayout()->floatingPointFormat(ast->type);
-  if (!format)
-    return interp.toArithmeticType(ConstValue{ast->literal->floatValue()},
-                                   ast->type);
-  return interp.toArithmeticType(
-      ConstValue{format->literalValue(ast->literal->components().literalPart)},
-      ast->type);
+
+  auto valueOfType = [&](const Type* type) -> ExpressionResult {
+    auto format = memoryLayout()->floatingPointFormat(type);
+    if (!format)
+      return interp.toArithmeticType(ConstValue{ast->literal->floatValue()},
+                                     type);
+    return interp.toArithmeticType(ConstValue{format->literalValue(
+                                       ast->literal->components().literalPart)},
+                                   type);
+  };
+
+  if (ast->literal->components().hasComplexSuffix)
+    return imaginaryConstant(ast->type, valueOfType);
+
+  return valueOfType(ast->type);
 }
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
