@@ -3147,10 +3147,7 @@ void TypeChecker::Visitor::validateBuiltinAssumeAligned(
 
   auto interp = ASTInterpreter{check.unit_, check.scope_};
   auto alignmentLoc = alignmentArg->value->firstSourceLocation();
-  auto operand = alignmentArg->value;
-  while (auto conversion = ast_cast<ImplicitCastExpressionAST>(operand))
-    operand = conversion->expression;
-  auto value = interp.evaluate(operand);
+  auto value = interp.evaluate(stripImplicitCasts(alignmentArg->value));
   auto alignment = value.has_value() ? interp.toUInt(*value) : std::nullopt;
 
   if (!alignment.has_value()) {
@@ -3290,9 +3287,7 @@ void TypeChecker::Visitor::validateBuiltinStackFrameLevel(
   if (!levelArg || levelArg->next || !levelArg->value) return;
   if (isDependent(check.unit_, levelArg->value)) return;
 
-  auto operand = levelArg->value;
-  while (auto conversion = ast_cast<ImplicitCastExpressionAST>(operand))
-    operand = conversion->expression;
+  auto operand = stripImplicitCasts(levelArg->value);
 
   auto interp = ASTInterpreter{check.unit_, check.scope_};
   auto value = interp.evaluate(operand);

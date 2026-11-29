@@ -1196,11 +1196,7 @@ auto Codegen::ExpressionVisitor::emitBuiltinCall(
 
 auto Codegen::ExpressionVisitor::operator()(CallExpressionAST* ast)
     -> ExpressionResult {
-  auto func = ast->baseExpression;
-  while (auto nested = ast_cast<NestedExpressionAST>(func)) {
-    func = nested->expression;
-  }
-  func = loweredSplice(func);
+  auto func = stripParentheses(ast->baseExpression);
 
   if (auto id = ast_cast<IdExpressionAST>(func)) {
     auto builtinKind = resolveBuiltinFunctionKind(id);
