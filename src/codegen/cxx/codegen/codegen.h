@@ -801,7 +801,8 @@ class Codegen {
                                                       Symbol* subobject) const
       -> bool;
 
-  [[nodiscard]] auto defaultConstructorArguments(FunctionSymbol* constructor)
+  [[nodiscard]] auto defaultArguments(FunctionSymbol* function,
+                                      std::size_t firstParameter)
       -> std::vector<ExpressionResult>;
 
   void emitSubobjectDefaultConstruction(SourceLocation loc,

@@ -4978,9 +4978,12 @@ void Codegen::emitArrayCopy(SourceLocation loc, ir::ValueRef destination,
       arrayElementCount(loc, arrayType, convertType(control()->getSizeType()));
 
   emitIndexLoop(loc, count, /*reverse=*/false, [&](ir::ValueRef index) {
+    auto fullExpression = FullExpression{*this, loc};
     auto target = emitter_.pointerAdd(loc, elementPtrType, destination, index);
     auto element = emitter_.pointerAdd(loc, elementPtrType, source, index);
-    (void)emitCtorCall(loc, elementConstructor, target, {{element}},
+    auto arguments = defaultArguments(elementConstructor, 1);
+    arguments.insert(arguments.begin(), ExpressionResult{element});
+    (void)emitCtorCall(loc, elementConstructor, target, arguments,
                        /*completeObject=*/true);
     advanceArrayConstruction(loc, initializedCount, elementType);
   });
@@ -5131,6 +5134,7 @@ void Codegen::emitConstructorInitialization(SourceLocation loc,
 
   emitArrayLoop(loc, address, elementType, count, /*reverse=*/false,
                 [&](ir::ValueRef element) {
+                  auto fullExpression = FullExpression{*this, loc};
                   (void)emitCtorCall(loc, constructor, element,
                                      constructorArguments(initializer), true);
                   advanceArrayConstruction(loc, initializedCount, elementType);

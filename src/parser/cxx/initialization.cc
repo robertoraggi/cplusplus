@@ -2879,9 +2879,16 @@ auto InitializationEngine::elementwiseConstructor(
 
   auto element =
       InitializedEntity::arrayElement(elementType, entity.location());
-  ExpressionAST* initializer = ThisExpressionAST::create(
-      ctx.unit->arena(), source->valueCategory, sourceElementType);
-  return initialize(element, kind, initializer).constructor;
+  auto arena = ctx.unit->arena();
+  auto arguments = make_list_node<ExpressionAST>(
+      arena, ThisExpressionAST::create(arena, source->valueCategory,
+                                       sourceElementType));
+  ExpressionAST* initializer = nullptr;
+  auto constructor =
+      initialize(element, kind, initializer, &arguments).constructor;
+  for (auto argument : ListView{arguments})
+    ASTRewriter::requireDefinitionsNamedBy(ctx.unit, argument);
+  return constructor;
 }
 
 auto InitializationEngine::applyArrayFromExpressionList(
