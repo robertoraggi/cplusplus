@@ -62,24 +62,10 @@ class ImplicitDefinitionScope {
 };
 }  // namespace
 
-[[nodiscard]] static auto hasUninstantiatedDefaultMemberInitializer(
-    ClassSymbol* classSymbol) -> bool {
-  return std::ranges::any_of(
-      views::members(classSymbol) | views::non_static_fields,
-      [](FieldSymbol* field) { return field->hasPendingInitializer(); });
-}
-
 [[nodiscard]] static auto inheritedConstructorSource(
     FunctionSymbol* constructor) -> FunctionSymbol* {
   auto origin = constructor->inheritedConstructorOrigin();
   return origin ? origin : constructor;
-}
-
-[[nodiscard]] static auto sameInheritedConstructorSource(FunctionSymbol* lhs,
-                                                         FunctionSymbol* rhs)
-    -> bool {
-  return inheritedConstructorSource(lhs)->canonical() ==
-         inheritedConstructorSource(rhs)->canonical();
 }
 
 [[nodiscard]] static auto declaresInheritedConstructorSource(
@@ -97,12 +83,6 @@ class ImplicitDefinitionScope {
   return false;
 }
 
-[[nodiscard]] static auto defersClassSemanticCompletion(
-    TranslationUnit* unit, ClassSymbol* classSymbol) -> bool {
-  return isEnclosedInDependentTemplate(unit, classSymbol,
-                                       /*stopAtConcreteSpecialization=*/true);
-}
-
 [[nodiscard]] static auto boundedArrayExtents(const Type* type)
     -> std::vector<std::size_t> {
   std::vector<std::size_t> extents;
@@ -111,12 +91,6 @@ class ImplicitDefinitionScope {
     type = arrayType->elementType();
   }
   return extents;
-}
-
-[[nodiscard]] static auto arrayElementCount(const Type* type) -> std::size_t {
-  std::size_t count = 1;
-  for (auto extent : boundedArrayExtents(type)) count *= extent;
-  return count;
 }
 
 [[nodiscard]] static auto isComparisonOperator(TokenKind op) -> bool {
@@ -404,7 +378,7 @@ struct [[nodiscard]] Binder::CompleteClass {
 void Binder::completeForMemberContexts(ClassSpecifierAST* ast) {
   if (!ast || !ast->symbol) return;
   if (ast->symbol->isComplete()) return;
-  if (defersClassSemanticCompletion(unit_, ast->symbol)) return;
+  if (isEnclosedInDependentTemplate(unit_, ast->symbol, true)) return;
 
   CompleteClass{*this, ast}.completeDefinition();
   ast->symbol->setComplete(true);
@@ -810,7 +784,8 @@ auto Binder::CompleteClass::directInheritedConstructor(
     if (base == declaringClass) return {baseClass, source};
 
     for (auto constructor : base->declaredConstructors()) {
-      if (sameInheritedConstructorSource(constructor, inherited))
+      if (inheritedConstructorSource(constructor)->canonical() ==
+          inheritedConstructorSource(inherited)->canonical())
         return {baseClass, constructor};
     }
 
@@ -909,7 +884,7 @@ void Binder::CompleteClass::completeDefinition() {
 }
 
 void Binder::CompleteClass::complete(DeferredMemberContexts deferred) {
-  if (defersClassSemanticCompletion(binder.unit_, classSymbol)) {
+  if (isEnclosedInDependentTemplate(binder.unit_, classSymbol, true)) {
     recordUserDeclaredConstructors();
     markComplete();
     return;
@@ -939,10 +914,6 @@ void Binder::CompleteClass::complete(DeferredMemberContexts deferred) {
 }
 
 namespace {
-[[nodiscard]] auto isThreeWayComparisonOperator(TokenKind op) -> bool {
-  return op == TokenKind::T_LESS_EQUAL_GREATER;
-}
-
 [[nodiscard]] auto memberSpecificationDefinesDefaulted(
     ClassSpecifierAST* ast, bool (*isOperator)(TokenKind)) -> bool {
   if (!ast) return false;
@@ -1129,7 +1100,7 @@ void Binder::checkDefaultedFunction(FunctionSymbol* fn) {
   }
 
   auto returnType = type->returnType();
-  if (isThreeWayComparisonOperator(operatorId->op())) {
+  if (operatorId->op() == TokenKind::T_LESS_EQUAL_GREATER) {
     if (!containsPlaceholderType(returnType) || type_cast<AutoType>(returnType))
       return;
     error(fn->location(),
@@ -1184,7 +1155,9 @@ void Binder::determineImplicitExceptionSpecification(FunctionSymbol* fn) {
   ImplicitExceptionSpecification specification{*this, fn, classSymbol};
 
   if (specification.isDefaultConstructor &&
-      hasUninstantiatedDefaultMemberInitializer(classSymbol)) {
+      std::ranges::any_of(
+          views::members(classSymbol) | views::non_static_fields,
+          [](FieldSymbol* field) { return field->hasPendingInitializer(); })) {
     for (auto field : views::members(classSymbol) | views::non_static_fields)
       ASTRewriter::requireFieldInitializer(unit_, field);
   }
@@ -1208,7 +1181,7 @@ void Binder::refreshImplicitExceptionSpecifications(ClassSymbol* classSymbol) {
 void Binder::finalizeExceptionSpecifications(ClassSymbol* classSymbol) {
   if (!classSymbol) return;
   classSymbol = classSymbol->resolvedDefinition();
-  if (defersClassSemanticCompletion(unit_, classSymbol)) return;
+  if (isEnclosedInDependentTemplate(unit_, classSymbol, true)) return;
   refreshImplicitExceptionSpecifications(classSymbol);
   CompleteClass{*this, classSymbol}.checkOverriderExceptionSpecifications();
 }
@@ -1367,7 +1340,9 @@ void Binder::CompleteClass::synthesizeDefaultedComparisonBodies() {
 }
 
 void Binder::CompleteClass::synthesizeImplicitEqualityOperators() {
-  if (!memberSpecificationDefinesDefaulted(ast, isThreeWayComparisonOperator))
+  if (!memberSpecificationDefinesDefaulted(ast, [](TokenKind op) {
+        return op == TokenKind::T_LESS_EQUAL_GREATER;
+      }))
     return;
   if (!comparisonFunctions(TokenKind::T_EQUAL_EQUAL).empty()) return;
 
@@ -1877,7 +1852,9 @@ auto Binder::CompleteClass::comparisonSubobjects(FunctionSymbol* fn)
 
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
     if (!binder.traits.is_nonstatic_data_member(field)) continue;
-    if (arrayElementCount(field->type()) == 0) continue;
+    if (std::ranges::contains(boundedArrayExtents(field->type()),
+                              std::size_t{0}))
+      continue;
     subobjects.push_back(field);
   }
 

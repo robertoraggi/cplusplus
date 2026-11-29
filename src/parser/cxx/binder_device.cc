@@ -52,42 +52,17 @@ constexpr std::string_view kKernelTemplateMessage =
   }
 }
 
-[[nodiscard]] auto invocationIdKind(AttributeKind kind)
-    -> KernelInvocationIdKind {
-  switch (kind) {
-    case AttributeKind::kLocalId:
-      return KernelInvocationIdKind::kLocal;
-    case AttributeKind::kWorkgroupId:
-      return KernelInvocationIdKind::kWorkgroup;
-    default:
-      return KernelInvocationIdKind::kGlobal;
-  }
-}
-
-[[nodiscard]] auto namesParameterAttribute(const Attribute& attribute) -> bool {
-  return std::ranges::any_of(attributeInfos(), [&](const AttributeInfo& info) {
-    return info.availability == AttributeAvailability::kDeviceProfile &&
-           isParameterAttribute(info.kind) &&
-           namesAttribute(attribute, info.kind);
-  });
-}
-
 [[nodiscard]] auto declaresParameterAttribute(const AttributeMap* attributes)
     -> bool {
   if (!attributes) return false;
-  return std::ranges::any_of(*attributes, namesParameterAttribute);
-}
-
-[[nodiscard]] auto conflicts(const KernelParameterBinding& lhs,
-                             const KernelParameterBinding& rhs) -> bool {
-  return lhs == rhs;
-}
-
-[[nodiscard]] auto conflictMessage(const KernelParameterBinding& binding)
-    -> std::string {
-  if (std::holds_alternative<KernelBufferBinding>(binding))
-    return "kernel parameters cannot share a buffer index";
-  return "kernel parameters cannot share an invocation id";
+  return std::ranges::any_of(*attributes, [](const Attribute& attribute) {
+    return std::ranges::any_of(
+        attributeInfos(), [&](const AttributeInfo& info) {
+          return info.availability == AttributeAvailability::kDeviceProfile &&
+                 isParameterAttribute(info.kind) &&
+                 namesAttribute(attribute, info.kind);
+        });
+  });
 }
 
 class DeviceAttributeBinder {
@@ -315,7 +290,12 @@ class DeviceAttributeBinder {
                                attribute.spelling->name));
       return std::nullopt;
     }
-    return KernelInvocationId{invocationIdKind(attribute.kind())};
+    auto kind = KernelInvocationIdKind::kGlobal;
+    if (attribute.kind() == AttributeKind::kLocalId)
+      kind = KernelInvocationIdKind::kLocal;
+    if (attribute.kind() == AttributeKind::kWorkgroupId)
+      kind = KernelInvocationIdKind::kWorkgroup;
+    return KernelInvocationId{kind};
   }
 
   [[nodiscard]] auto isInvocationIdType(const Type* type) -> bool {
@@ -417,8 +397,13 @@ class DeviceAttributeBinder {
       if (!binding) continue;
       for (std::size_t prior = 0; prior < index; ++prior) {
         auto other = parameters[prior]->kernelParameterBinding();
-        if (other && conflicts(*other, *binding))
-          unit_->error(parameter->location(), conflictMessage(*binding));
+        if (!other || !(*other == *binding)) continue;
+        if (std::holds_alternative<KernelBufferBinding>(*binding))
+          unit_->error(parameter->location(),
+                       "kernel parameters cannot share a buffer index");
+        else
+          unit_->error(parameter->location(),
+                       "kernel parameters cannot share an invocation id");
       }
     }
   }

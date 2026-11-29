@@ -414,22 +414,17 @@ void Binder::setTemplateHead(ClassSymbol* symbol,
   applyTemplateHead(*this, symbol, templateHead);
 }
 
-namespace {
-[[nodiscard]] auto templateHeadsConsumedBy(ClassSymbol* enclosing) -> int {
-  auto count = 0;
-  for (auto current = enclosing; current; current = current->enclosingClass()) {
-    if (current->isExplicitSpecialization()) break;
-    if (current->templateParameters() || current->isSpecialization()) ++count;
-  }
-  return count;
-}
-}  // namespace
-
 auto Binder::declaresClassTemplate(TemplateDeclarationAST* templateHead,
                                    ClassSymbol* enclosingClass) -> bool {
   if (!templateHead || !templateHead->templateParameterList) return false;
-  const auto templateHeads = templateHead->depth + 1;
-  return templateHeads > templateHeadsConsumedBy(enclosingClass);
+  auto consumedHeads = 0;
+  for (auto current = enclosingClass; current;
+       current = current->enclosingClass()) {
+    if (current->isExplicitSpecialization()) break;
+    if (current->templateParameters() || current->isSpecialization())
+      ++consumedHeads;
+  }
+  return templateHead->depth + 1 > consumedHeads;
 }
 
 auto Binder::isDeclaredOnlyByDependentFriends(ClassSymbol* classSymbol) const
@@ -714,29 +709,16 @@ auto Binder::functionBodyBlock(ScopeSymbol* scope) -> BlockSymbol* {
   return nullptr;
 }
 
-namespace {
-[[nodiscard]] auto isFunctionLocalPredefinedName(WellKnownName name) -> bool {
-  return name == WellKnownName::T___FUNC__ ||
-         name == WellKnownName::T___FUNCTION__ ||
-         name == WellKnownName::T___PRETTY_FUNCTION__;
-}
-
-[[nodiscard]] auto functionLocalPredefinedValue(FunctionSymbol* function,
-                                                WellKnownName name)
-    -> std::string {
-  if (name == WellKnownName::T___PRETTY_FUNCTION__)
-    return pretty_function_name(function);
-  return to_string(function->name());
-}
-}  // namespace
-
 auto Binder::functionLocalPredefinedVariable(ScopeSymbol* scope,
                                              const Name* name)
     -> VariableSymbol* {
   auto identifier = name_cast<Identifier>(name);
   if (!identifier) return nullptr;
   const auto wellKnownName = identifier->wellKnownName();
-  if (!isFunctionLocalPredefinedName(wellKnownName)) return nullptr;
+  const auto pretty = wellKnownName == WellKnownName::T___PRETTY_FUNCTION__;
+  if (!pretty && wellKnownName != WellKnownName::T___FUNC__ &&
+      wellKnownName != WellKnownName::T___FUNCTION__)
+    return nullptr;
 
   auto owner = functionParameterScope(scope);
   while (owner && is_consteval_block_call_operator(functionOfBody(owner)))
@@ -750,7 +732,8 @@ auto Binder::functionLocalPredefinedVariable(ScopeSymbol* scope,
 
   auto function = functionOfBody(owner);
   return declarePredefinedVariable(
-      owner, identifier, functionLocalPredefinedValue(function, wellKnownName));
+      owner, identifier,
+      pretty ? pretty_function_name(function) : to_string(function->name()));
 }
 
 auto Binder::functionParameterScope(ScopeSymbol* scope) const -> ScopeSymbol* {
@@ -890,17 +873,6 @@ struct RecordEnumerationDefinition {
     symbol->setTemplateDeclaration(templateHead);
   }
 };
-
-[[nodiscard]] auto scopesDeclaringMembersOf(ScopeSymbol* scope)
-    -> std::vector<ScopeSymbol*> {
-  if (auto namespaceSymbol = symbol_cast<NamespaceSymbol>(scope)) {
-    auto inlineSet = inlineNamespaceSet(namespaceSymbol);
-    return {inlineSet.begin(), inlineSet.end()};
-  }
-  if (auto classSymbol = symbol_cast<ClassSymbol>(scope))
-    return {classSymbol->resolvedDefinition()};
-  return {scope};
-}
 }  // namespace
 
 auto Binder::checkQualifiedEnumerationPlacement(ScopeSymbol* qualifyingScope,
@@ -949,7 +921,14 @@ void Binder::recordMemberEnumerationDefinition(
 auto Binder::enumerationCandidates(ScopeSymbol* qualifyingScope,
                                    const Name* name) -> std::vector<Symbol*> {
   std::vector<ScopeSymbol*> scopes{declaringScope()};
-  if (qualifyingScope) scopes = scopesDeclaringMembersOf(qualifyingScope);
+  if (auto namespaceSymbol = symbol_cast<NamespaceSymbol>(qualifyingScope)) {
+    auto inlineSet = inlineNamespaceSet(namespaceSymbol);
+    scopes.assign(inlineSet.begin(), inlineSet.end());
+  } else if (auto classSymbol = symbol_cast<ClassSymbol>(qualifyingScope)) {
+    scopes = {classSymbol->resolvedDefinition()};
+  } else if (qualifyingScope) {
+    scopes = {qualifyingScope};
+  }
 
   std::vector<Symbol*> candidates;
   for (auto scope : scopes) {
@@ -1119,17 +1098,6 @@ struct ElaboratedTypeKind {
   }
 };
 
-[[nodiscard]] auto elaborated_type_key_kind(TokenKind key) -> std::string_view {
-  if (key == TokenKind::T_ENUM) return "enumeration";
-  if (key == TokenKind::T_UNION) return "union";
-  return "class";
-}
-
-[[nodiscard]] auto elaborated_type_keyword(TokenKind key) -> std::string {
-  if (key == TokenKind::T_ENUM) return "the enum keyword";
-  return std::format("the class-key '{}'", Token::spell(key));
-}
-
 }  // namespace
 
 auto Binder::elaboratedTypeSpecifierTargetScope(bool isFriend,
@@ -1175,13 +1143,20 @@ auto Binder::reportsElaboratedTypeKindMismatch(ElaboratedTypeSpecifierAST* ast,
                                                Symbol* referenced) -> bool {
   if (!isCxx() || !referenced) return false;
 
+  std::string_view keyKind = "class";
+  std::string keyword =
+      std::format("the class-key '{}'", Token::spell(ast->classKey));
+  if (ast->classKey == TokenKind::T_UNION) keyKind = "union";
+  if (ast->classKey == TokenKind::T_ENUM) {
+    keyKind = "enumeration";
+    keyword = "the enum keyword";
+  }
+
   auto kind = visit(ElaboratedTypeKind{}, referenced);
-  if (kind.empty() || kind == elaborated_type_key_kind(ast->classKey))
-    return false;
+  if (kind.empty() || kind == keyKind) return false;
 
   error(ast->unqualifiedId->firstSourceLocation(),
-        std::format("{} does not agree in kind with the {} '{}'",
-                    elaborated_type_keyword(ast->classKey), kind,
+        std::format("{} does not agree in kind with the {} '{}'", keyword, kind,
                     to_diag_string(referenced->name())));
   return true;
 }
@@ -1253,15 +1228,6 @@ void Binder::bindElaboratedEnum(ElaboratedTypeSpecifierAST* ast,
   ast->symbol = candidate;
   if (isCxx()) (void)rejectsElaboratedTypeReference(ast, candidate);
 }
-
-namespace {
-[[nodiscard]] auto redeclaresClassByName(ElaboratedTypeSpecifierAST* ast,
-                                         ClassSymbol* classSymbol,
-                                         bool isDeclaration) -> bool {
-  if (!classSymbol || !isDeclaration) return false;
-  return !ast->nestedNameSpecifier;
-}
-}  // namespace
 
 void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
                   bool isDeclaration, Symbol* unqualifiedCandidate) {
@@ -1344,7 +1310,8 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
       return;
     }
 
-    if (!injected && redeclaresClassByName(ast, classSymbol, isDeclaration)) {
+    if (!injected && classSymbol && isDeclaration &&
+        !ast->nestedNameSpecifier) {
       const auto redeclaration = checkClassRedeclaration(
           classSymbol, declaresClassTemplate(declSpecs.templateHead), location);
       if (redeclaration == ClassRedeclaration::kIllFormed) {
@@ -1902,10 +1869,6 @@ struct DeclaredScopeOfType {
   if (!type) return nullptr;
   return visit(DeclaredScopeOfType{}, type);
 }
-
-[[nodiscard]] auto declaresTagName(Symbol* symbol) -> bool {
-  return symbol_cast<ClassSymbol>(symbol) || symbol_cast<EnumSymbol>(symbol);
-}
 }  // namespace
 
 void Binder::addTypeAliasToScope(TypeAliasSymbol* symbol) {
@@ -1927,7 +1890,8 @@ void Binder::addTypeAliasToScope(TypeAliasSymbol* symbol) {
         addRedeclaration(existing->canonical(), symbol);
         return;
       }
-    } else if (isC() && declaresTagName(candidate)) {
+    } else if (isC() && (symbol_cast<ClassSymbol>(candidate) ||
+                         symbol_cast<EnumSymbol>(candidate))) {
       continue;
     } else if (declaredScopeOfType(symbol->type()) == candidate) {
       continue;
@@ -1939,22 +1903,14 @@ void Binder::addTypeAliasToScope(TypeAliasSymbol* symbol) {
   scope->addSymbol(symbol);
 }
 
-namespace {
-[[nodiscard]] auto definedUnnamedType(SpecifierAST* specifier) -> Symbol* {
-  Symbol* symbol = nullptr;
-  if (auto classSpecifier = ast_cast<ClassSpecifierAST>(specifier))
-    symbol = classSpecifier->symbol;
-  else if (auto enumSpecifier = ast_cast<EnumSpecifierAST>(specifier))
-    symbol = enumSpecifier->symbol;
-  if (!symbol || symbol->name()) return nullptr;
-  return symbol;
-}
-}  // namespace
-
 void Binder::giveTypedefNameForLinkage(TypeAliasSymbol* alias,
                                        SpecifierAST* specifier) {
-  auto unnamed = definedUnnamedType(specifier);
-  if (!unnamed || unnamed->type() != alias->type()) return;
+  Symbol* unnamed = nullptr;
+  if (auto classSpecifier = ast_cast<ClassSpecifierAST>(specifier))
+    unnamed = classSpecifier->symbol;
+  else if (auto enumSpecifier = ast_cast<EnumSpecifierAST>(specifier))
+    unnamed = enumSpecifier->symbol;
+  if (!unnamed || unnamed->name() || unnamed->type() != alias->type()) return;
   unnamed->setName(alias->name());
 }
 
@@ -2002,19 +1958,13 @@ auto Binder::declareTypeAlias(SourceLocation identifierLoc,
 
 namespace {
 
-[[nodiscard]] auto introducesFunctions(UsingDeclarationSymbol* usingDeclaration)
-    -> bool {
-  return !usingDeclaration->isUnresolved() &&
-         !usingDeclaration->introducedFunctions().empty();
-}
-
 [[nodiscard]] auto joinsFunctionOverloadSet(Symbol* candidate) -> bool {
   if (symbol_cast<OverloadSetSymbol>(candidate)) return true;
   if (symbol_cast<FunctionSymbol>(candidate)) return true;
   auto usingDeclaration = symbol_cast<UsingDeclarationSymbol>(candidate);
   if (!usingDeclaration) return false;
   return usingDeclaration->isUnresolved() ||
-         introducesFunctions(usingDeclaration);
+         !usingDeclaration->introducedFunctions().empty();
 }
 
 struct TerminalNestedNameSpecifierName {
@@ -2140,8 +2090,10 @@ void Binder::bind(UsingDeclaratorAST* ast, Symbol* target) {
 
   if (redeclaresOnlyMembersOf(symbol, scope())) return;
 
+  const auto introducesFunctions =
+      !symbol->isUnresolved() && !symbol->introducedFunctions().empty();
   const auto joinsAnOverloadSet =
-      introducesFunctions(symbol) ||
+      introducesFunctions ||
       (joinsFunctionOverloadSet(symbol) &&
        std::ranges::any_of(scope()->find(name), joinsFunctionOverloadSet));
 
@@ -2494,18 +2446,6 @@ auto Binder::checkCapturedEntity(Symbol* symbol, const Identifier* identifier,
   return false;
 }
 
-namespace {
-[[nodiscard]] auto hasNoThis(FunctionSymbol* function) -> bool {
-  return function->isStatic() || function->hasExplicitObjectParameter();
-}
-
-[[nodiscard]] auto thisCvQualifiers(FunctionSymbol* function) -> CvQualifiers {
-  auto functionType = type_cast<FunctionType>(function->type());
-  if (!functionType) return CvQualifiers::kNone;
-  return functionType->cvQualifiers();
-}
-}  // namespace
-
 auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
   for (auto current = scope; current; current = current->parent()) {
     if (auto parameters = symbol_cast<FunctionParametersSymbol>(current);
@@ -2532,10 +2472,12 @@ auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
 
     if (!function) return control()->getPointerType(classSymbol->type());
 
-    if (hasNoThis(function)) return nullptr;
+    if (function->isStatic() || function->hasExplicitObjectParameter())
+      return nullptr;
 
-    return control()->getPointerType(
-        traits.add_cv(classSymbol->type(), thisCvQualifiers(function)));
+    auto functionType = type_cast<FunctionType>(function->type());
+    auto cv = functionType ? functionType->cvQualifiers() : CvQualifiers::kNone;
+    return control()->getPointerType(traits.add_cv(classSymbol->type(), cv));
   }
   return nullptr;
 }
@@ -2552,12 +2494,6 @@ namespace {
       });
 }
 
-[[nodiscard]] auto formsPointerToMember(UnaryExpressionAST* ast) -> bool {
-  if (ast->op != TokenKind::T_AMP) return false;
-  auto id = ast_cast<IdExpressionAST>(ast->expression);
-  return id && id->nestedNameSpecifier && namesNonStaticMember(id->symbol);
-}
-
 struct ThisUseFinder : ASTVisitor {
   bool found = false;
 
@@ -2570,7 +2506,10 @@ struct ThisUseFinder : ASTVisitor {
   }
 
   void visit(UnaryExpressionAST* ast) override {
-    if (formsPointerToMember(ast)) return;
+    auto id = ast_cast<IdExpressionAST>(ast->expression);
+    if (ast->op == TokenKind::T_AMP && id && id->nestedNameSpecifier &&
+        namesNonStaticMember(id->symbol))
+      return;
     ASTVisitor::visit(ast);
   }
 
@@ -2578,14 +2517,6 @@ struct ThisUseFinder : ASTVisitor {
     for (auto capture : ListView{ast->captureList}) accept(capture);
   }
 };
-
-[[nodiscard]] auto isDeclaredInsideClosure(Symbol* symbol, ClassSymbol* closure,
-                                           LambdaSymbol* lambda) -> bool {
-  for (auto scope = symbol->parent(); scope; scope = scope->parent()) {
-    if (scope == closure || scope == lambda) return true;
-  }
-  return false;
-}
 
 struct OdrUsedLocalFinder : ASTVisitor {
   OdrUsedLocalFinder(TranslationUnit* unit, FunctionSymbol* callOperator,
@@ -2786,7 +2717,7 @@ struct OdrUsedLocalFinder : ASTVisitor {
     auto callOperator = symbol_cast<FunctionSymbol>(point_);
     if (!callOperator) return;
     auto closure = symbol_cast<ClassSymbol>(callOperator->parent());
-    if (!closure || isDeclaredInsideClosure(variable, closure, nullptr)) return;
+    if (!closure || variable->hasEnclosingSymbol(closure)) return;
 
     auto entry =
         std::ranges::find(addresses_, variable, &ConstantAddress::first);
@@ -2862,46 +2793,6 @@ struct OdrUsedLocalFinder : ASTVisitor {
   std::pmr::vector<ConstantAddress> addresses_;
 };
 
-[[nodiscard]] auto defersOdrUseOfConstants(LambdaSymbol* lambda) -> bool {
-  return lambda && (lambda->isTemplate() || lambda->isInTemplate());
-}
-
-[[nodiscard]] auto bitfieldDeclaratorOf(DeclaratorAST* declarator)
-    -> BitfieldDeclaratorAST* {
-  if (!declarator) return nullptr;
-  return ast_cast<BitfieldDeclaratorAST>(declarator->coreDeclarator);
-}
-
-[[nodiscard]] auto declaratorIdAttributes(DeclaratorAST* declarator)
-    -> List<AttributeSpecifierAST*>* {
-  if (auto bitfield = bitfieldDeclaratorOf(declarator))
-    return bitfield->attributeList;
-  auto declaratorId = getDeclaratorId(declarator);
-  if (!declaratorId) return nullptr;
-  return declaratorId->attributeList;
-}
-
-[[nodiscard]] auto terminatingAttributes(DeclaratorAST* declarator)
-    -> List<AttributeSpecifierAST*>* {
-  if (!declarator) return nullptr;
-  if (auto bitfield = bitfieldDeclaratorOf(declarator))
-    return bitfield->trailingAttributeList;
-  DeclaratorChunkAST* lastChunk = nullptr;
-  for (auto chunk : ListView{declarator->declaratorChunkList})
-    lastChunk = chunk;
-  if (!lastChunk) return nullptr;
-  return visit([](auto chunk) { return chunk->attributeList; }, lastChunk);
-}
-
-[[nodiscard]] auto abiTagsOf(Symbol* symbol, const Attribute& abiTag)
-    -> std::vector<const Identifier*> {
-  if (!abiTag.arguments.empty()) return abiTag.arguments;
-  auto ns = symbol_cast<NamespaceSymbol>(symbol);
-  if (!ns || !ns->isInline()) return {};
-  auto name = name_cast<Identifier>(ns->name());
-  if (!name) return {};
-  return {name};
-}
 }  // namespace
 
 void Binder::applyFunctionDefinitionKind(FunctionSymbol* functionSymbol,
@@ -3001,8 +2892,24 @@ void Binder::applyDeclarationAttributes(
           "volatile-qualified objects are not supported by the device profile");
   }
 
-  auto entityAttrList = declaratorIdAttributes(declarator);
-  auto termAttrList = terminatingAttributes(declarator);
+  List<AttributeSpecifierAST*>* entityAttrList = nullptr;
+  List<AttributeSpecifierAST*>* termAttrList = nullptr;
+  auto bitfield =
+      declarator ? ast_cast<BitfieldDeclaratorAST>(declarator->coreDeclarator)
+                 : nullptr;
+  if (bitfield) {
+    entityAttrList = bitfield->attributeList;
+    termAttrList = bitfield->trailingAttributeList;
+  } else if (declarator) {
+    if (auto declaratorId = getDeclaratorId(declarator))
+      entityAttrList = declaratorId->attributeList;
+    DeclaratorChunkAST* lastChunk = nullptr;
+    for (auto chunk : ListView{declarator->declaratorChunkList})
+      lastChunk = chunk;
+    if (lastChunk)
+      termAttrList =
+          visit([](auto chunk) { return chunk->attributeList; }, lastChunk);
+  }
   if (!attributes && !entityAttrList && !termAttrList && !typeAttributes) {
     if (isVulkan && symbol->isFunction()) applyDeviceAttributes(symbol, {});
     return;
@@ -3200,7 +3107,12 @@ void Binder::applyAttributes(Symbol* symbol, const AttributeMap* merged) {
   }
 
   if (abiTagAttr && canonical->abiTags().empty()) {
-    symbol->setAbiTags(control()->getAbiTags(abiTagsOf(symbol, *abiTagAttr)));
+    auto tags = abiTagAttr->arguments;
+    auto ns = symbol_cast<NamespaceSymbol>(symbol);
+    auto inlineName =
+        ns && ns->isInline() ? name_cast<Identifier>(ns->name()) : nullptr;
+    if (tags.empty() && inlineName) tags.push_back(inlineName);
+    symbol->setAbiTags(control()->getAbiTags(tags));
     canonical->setAbiTags(symbol->abiTagList());
   }
 
@@ -3380,7 +3292,8 @@ auto Binder::implicitCaptureIdentifier(
     -> const Identifier* {
   auto outerSymbol = use->symbol;
   if (!isCapturableLocalEntity(outerSymbol)) return nullptr;
-  if (isDeclaredInsideClosure(outerSymbol, classSymbol, lambda)) return nullptr;
+  if (outerSymbol->hasEnclosingSymbol(classSymbol)) return nullptr;
+  if (outerSymbol->hasEnclosingSymbol(lambda)) return nullptr;
   if (!outerSymbol->type()) return nullptr;
 
   auto identifier = name_cast<Identifier>(outerSymbol->name());
@@ -3413,8 +3326,10 @@ void Binder::addImplicitCaptures(LambdaExpressionAST* ast,
   auto loc = ast->lbracketLoc;
   const auto hasCaptureDefault = ast->captureDefault != TokenKind::T_EOF_SYMBOL;
 
-  OdrUsedLocalFinder finder{unit_, classSymbol->functionCallOperator(),
-                            defersOdrUseOfConstants(ast->symbol), true};
+  OdrUsedLocalFinder finder{
+      unit_, classSymbol->functionCallOperator(),
+      ast->symbol && (ast->symbol->isTemplate() || ast->symbol->isInTemplate()),
+      true};
   finder.accept(ast->statement);
 
   std::vector<const Identifier*> explicitlyCaptured;
@@ -3495,7 +3410,7 @@ void Binder::resolveDeferredCaptures(FunctionSymbol* callOperator,
   for (auto use : finder.uses) {
     auto outerSymbol = use->symbol;
     if (!isCapturableLocalEntity(outerSymbol)) continue;
-    if (isDeclaredInsideClosure(outerSymbol, closure, nullptr)) continue;
+    if (outerSymbol->hasEnclosingSymbol(closure)) continue;
     if (!outerSymbol->type()) continue;
 
     auto identifier = name_cast<Identifier>(outerSymbol->name());
@@ -3648,28 +3563,6 @@ void Binder::declareInitCapturesInLambdaScope(LambdaExpressionAST* ast) {
 
 namespace {
 
-void applyLambdaSpecifiers(LambdaSymbol* lambda,
-                           List<LambdaSpecifierAST*>* specifiers) {
-  for (auto specifier : ListView{specifiers}) {
-    switch (specifier->specifier) {
-      case TokenKind::T_CONSTEVAL:
-        lambda->setConsteval(true);
-        break;
-      case TokenKind::T_CONSTEXPR:
-        lambda->setConstexpr(true);
-        break;
-      case TokenKind::T_MUTABLE:
-        lambda->setMutable(true);
-        break;
-      case TokenKind::T_STATIC:
-        lambda->setStatic(true);
-        break;
-      default:
-        break;
-    }
-  }
-}
-
 [[nodiscard]] auto callOperatorQualifiers(LambdaSymbol* lambda,
                                           bool hasExplicitObjectParameter)
     -> CvQualifiers {
@@ -3700,23 +3593,17 @@ enum class CaptureMode { kNone, kCopy, kReference };
   return closure && closure->isClosureType();
 }
 
-[[nodiscard]] auto interruptsOdrUsability(ScopeSymbol* scope) -> bool {
-  if (isClosureMemberFunction(scope)) return false;
-  return scope->isFunction() || scope->isClass();
-}
-
-[[nodiscard]] auto capturedEntityOf(LambdaExpressionAST* lambda,
-                                    LambdaCaptureAST* capture) -> Symbol* {
-  if (auto field = capture_field(capture); field && field->capturedEntity())
-    return field->capturedEntity();
-  if (is_init_capture(capture)) return init_capture_variable(capture);
-  return captured_entity(Binder::explicitlyCapturedEntity(capture));
-}
-
 [[nodiscard]] auto captureMode(LambdaExpressionAST* lambda, Symbol* entity)
     -> CaptureMode {
   for (auto capture : ListView{lambda->captureList}) {
-    if (capturedEntityOf(lambda, capture) != entity) continue;
+    Symbol* captured = nullptr;
+    if (auto field = capture_field(capture); field && field->capturedEntity())
+      captured = field->capturedEntity();
+    else if (is_init_capture(capture))
+      captured = init_capture_variable(capture);
+    else
+      captured = captured_entity(Binder::explicitlyCapturedEntity(capture));
+    if (captured != entity) continue;
     return is_reference_capture(capture) ? CaptureMode::kReference
                                          : CaptureMode::kCopy;
   }
@@ -3730,24 +3617,10 @@ enum class CaptureMode { kNone, kCopy, kReference };
   }
 }
 
-[[nodiscard]] auto explicitObjectParameterOf(
-    FunctionParametersSymbol* parameters) -> ParameterSymbol* {
-  if (!parameters) return nullptr;
-  for (auto parameter : views::members(parameters) | views::parameters) {
-    if (parameter->isExplicitObject()) return parameter;
-  }
-  return nullptr;
-}
-
 [[nodiscard]] auto clauseParameters(LambdaExpressionAST* lambda)
     -> FunctionParametersSymbol* {
   auto clause = lambda->parameterDeclarationClause;
   return clause ? clause->functionParametersSymbol : nullptr;
-}
-
-[[nodiscard]] auto passesParameterScope(FunctionParametersSymbol* parameters,
-                                        LambdaExpressionAST* lambda) -> bool {
-  return parameters && parameters == clauseParameters(lambda);
 }
 
 }  // namespace
@@ -3765,8 +3638,9 @@ auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
       if (mode == CaptureMode::kCopy && !innermost.lambda) {
         innermost.lambda = lambda;
         innermost.callOperator = callOperator;
-        innermost.inTemplateHead = passedTemplateParameters &&
-                                   !passesParameterScope(parameters, lambda);
+        innermost.inTemplateHead =
+            passedTemplateParameters &&
+            (!parameters || parameters != clauseParameters(lambda));
       }
       if (lambda->symbol == entity->parent()) return innermost;
       parameters = nullptr;
@@ -3782,7 +3656,7 @@ auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
       parameters = functionParameters;
     } else if (isClosureMemberFunction(symbol)) {
       callOperator = symbol_cast<FunctionSymbol>(symbol);
-    } else if (interruptsOdrUsability(symbol)) {
+    } else if (symbol->isFunction() || symbol->isClass()) {
       return {};
     }
   }
@@ -3834,11 +3708,34 @@ auto Binder::CopyCapture::followsParameterDeclarationClause(
 
 auto Binder::CopyCapture::objectParameter() const -> ParameterSymbol* {
   if (callOperator) return callOperator->explicitObjectParameter();
-  return explicitObjectParameterOf(clauseParameters(lambda));
+  auto parameters = clauseParameters(lambda);
+  if (!parameters) return nullptr;
+  for (auto parameter : views::members(parameters) | views::parameters) {
+    if (parameter->isExplicitObject()) return parameter;
+  }
+  return nullptr;
 }
 
 void Binder::bindLambdaSpecifiers(LambdaExpressionAST* ast) {
-  applyLambdaSpecifiers(ast->symbol, ast->lambdaSpecifierList);
+  auto lambda = ast->symbol;
+  for (auto specifier : ListView{ast->lambdaSpecifierList}) {
+    switch (specifier->specifier) {
+      case TokenKind::T_CONSTEVAL:
+        lambda->setConsteval(true);
+        break;
+      case TokenKind::T_CONSTEXPR:
+        lambda->setConstexpr(true);
+        break;
+      case TokenKind::T_MUTABLE:
+        lambda->setMutable(true);
+        break;
+      case TokenKind::T_STATIC:
+        lambda->setStatic(true);
+        break;
+      default:
+        break;
+    }
+  }
 }
 
 void Binder::complete(LambdaExpressionAST* ast) {
@@ -4531,19 +4428,13 @@ auto Binder::declareTypedef(DeclaratorAST* declarator, const Decl& decl)
 }
 
 namespace {
-[[nodiscard]] auto arrayBound(const Type* type) -> std::optional<std::size_t> {
-  if (auto bounded = type_cast<BoundedArrayType>(type)) return bounded->size();
-  return std::nullopt;
-}
 
 auto isEffectivelyUnboundedArray(TranslationUnit* unit, const Type* type)
     -> bool {
   if (!unit || !type) return false;
   if (unit->typeTraits().is_unbounded_array(type)) return true;
 
-  auto unresolved = type_cast<UnresolvedBoundedArrayType>(type);
-  if (!unresolved) return false;
-  return !arrayBound(type).has_value();
+  return type_cast<UnresolvedBoundedArrayType>(type) != nullptr;
 }
 
 [[nodiscard]] auto indirectElementType(const Type* type) -> const Type* {
@@ -4626,10 +4517,10 @@ auto redeclarationTypesEquivalent(TranslationUnit* unit,
     return false;
   }
 
-  auto existingBound = arrayBound(existingType);
-  auto incomingBound = arrayBound(incomingType);
-  if (!existingBound || !incomingBound) return true;
-  return *existingBound == *incomingBound;
+  auto existingBounded = type_cast<BoundedArrayType>(existingType);
+  auto incomingBounded = type_cast<BoundedArrayType>(incomingType);
+  if (!existingBounded || !incomingBounded) return true;
+  return existingBounded->size() == incomingBounded->size();
 }
 
 }  // namespace
@@ -4707,22 +4598,7 @@ auto preferredRedeclarationType(TranslationUnit* unit, const Type* existingType,
 
 }  // namespace
 
-namespace {
-[[nodiscard]] auto hasPureFinalOverrider(const VTableLayout::Table& table)
-    -> bool {
-  return std::ranges::any_of(table.slots, [](const VTableLayout::Slot& slot) {
-    return slot.function && slot.function->isPure();
-  });
-}
-
-[[nodiscard]] auto hasPureFinalOverrider(const VTableLayout* vtable) -> bool {
-  if (!vtable) return false;
-  return std::ranges::any_of(vtable->main.tables,
-                             [](const VTableLayout::Table& table) {
-                               return hasPureFinalOverrider(table);
-                             });
-}
-}  // namespace
+namespace {}  // namespace
 
 void Binder::computeClassFlags(ClassSymbol* classSymbol) {
   bool polymorphic =
@@ -4740,7 +4616,16 @@ void Binder::computeClassFlags(ClassSymbol* classSymbol) {
   }
   classSymbol->setPolymorphic(polymorphic);
 
-  classSymbol->setAbstract(hasPureFinalOverrider(classSymbol->vtableLayout()));
+  auto abstract = false;
+  if (auto vtable = classSymbol->vtableLayout()) {
+    for (const auto& table : vtable->main.tables) {
+      abstract |=
+          std::ranges::any_of(table.slots, [](const VTableLayout::Slot& slot) {
+            return slot.function && slot.function->isPure();
+          });
+    }
+  }
+  classSymbol->setAbstract(abstract);
 
   auto dtor = classSymbol->destructor();
   classSymbol->setHasVirtualDestructor(dtor && dtor->isVirtual());
@@ -5051,26 +4936,15 @@ namespace {
   return !static_data_member_of(symbol_cast<ClassSymbol>(variable->parent()),
                                 variable->name());
 }
-
-[[nodiscard]] auto redeclaresConstexprStaticDataMember(VariableSymbol* variable)
-    -> bool {
-  auto canonical = variable->canonical();
-  if (canonical == variable) return false;
-  return declaresStaticDataMemberInClass(canonical) && canonical->isConstexpr();
-}
-
-[[nodiscard]] auto definingDeclaration(VariableSymbol* canonical)
-    -> VariableSymbol* {
-  if (auto definition = canonical->definition()) return definition;
-  if (Binder::declaresVariableDefinition(canonical)) return canonical;
-  return nullptr;
-}
 }  // namespace
 
 auto Binder::declaresVariableDefinition(VariableSymbol* variable) -> bool {
   if (variable->isExplicitSpecialization() && variable->parent()->isClass())
     return variable->initializer() != nullptr;
-  if (redeclaresConstexprStaticDataMember(variable)) return false;
+  if (auto canonical = variable->canonical();
+      canonical != variable && canonical->isConstexpr() &&
+      declaresStaticDataMemberInClass(canonical))
+    return false;
   if (variable->definition() == variable) return true;
   if (declaresStaticDataMemberInClass(variable))
     return variable->isInline() || variable->isConstexpr();
@@ -5104,7 +4978,8 @@ void Binder::recordVariableDefinition(VariableSymbol* variable) {
     recordStaticDataMemberDefinition(field, variable);
 
   auto canonical = variable->canonical();
-  auto previous = definingDeclaration(canonical);
+  auto previous = canonical->definition();
+  if (!previous && declaresVariableDefinition(canonical)) previous = canonical;
 
   if (previous && previous != variable &&
       redefinesVariable(previous, variable)) {
@@ -5118,19 +4993,12 @@ void Binder::recordVariableDefinition(VariableSymbol* variable) {
   setDefinition(canonical, variable);
 }
 
-namespace {
-[[nodiscard]] auto staticDataMemberDefinition(FieldSymbol* field) -> Symbol* {
-  if (auto definition = field->definition()) return definition;
-  if (field->isConstexpr()) return nullptr;
-  if (field->instantiationPattern()) return nullptr;
-  if (field->isInline()) return field;
-  return nullptr;
-}
-}  // namespace
-
 void Binder::recordStaticDataMemberDefinition(FieldSymbol* field,
                                               VariableSymbol* definition) {
-  auto previous = staticDataMemberDefinition(field);
+  Symbol* previous = field->definition();
+  if (!previous && field->isInline() && !field->isConstexpr() &&
+      !field->instantiationPattern())
+    previous = field;
 
   if (previous && previous != definition) {
     error(definition->location(),
@@ -5144,25 +5012,15 @@ void Binder::recordStaticDataMemberDefinition(FieldSymbol* field,
   inheritDeclarationAttributes(definition, field);
 }
 
-namespace {
-[[nodiscard]] auto definingDeclaration(FunctionSymbol* canonical)
-    -> FunctionSymbol* {
-  if (auto definition = canonical->definition()) return definition;
-  if (canonical->isDefined()) return canonical;
-  return nullptr;
-}
-
-[[nodiscard]] auto isGnuInlineDefinition(FunctionSymbol* function) -> bool {
-  return function->isInline() &&
-         findAttribute(function->attributes(), AttributeKind::kGnuInline);
-}
-}  // namespace
-
 void Binder::recordFunctionDefinition(FunctionSymbol* function) {
   auto canonical = function->canonical();
 
-  if (auto previous = definingDeclaration(canonical);
-      previous && previous != function && !isGnuInlineDefinition(previous)) {
+  FunctionSymbol* previous = canonical->definition();
+  if (!previous && canonical->isDefined()) previous = canonical;
+  const auto gnuInline =
+      previous && previous->isInline() &&
+      findAttribute(previous->attributes(), AttributeKind::kGnuInline);
+  if (previous && previous != function && !gnuInline) {
     error(function->location(), std::format("redefinition of '{}'",
                                             to_diag_string(function->name())));
     note(previous->location(), "previous definition is here");
@@ -5179,14 +5037,6 @@ auto Binder::variableMemberOf(ClassSymbol* classSymbol, const Name* name)
   if (variables.begin() == variables.end()) return nullptr;
   return *variables.begin();
 }
-
-namespace {
-[[nodiscard]] auto redeclarationCandidates(ScopeSymbol* scope, const Name* name)
-    -> SymbolChainView {
-  if (scope->isBlock() || name_cast<TemplateId>(name)) return SymbolChainView{};
-  return scope->find(name);
-}
-}  // namespace
 
 void Binder::checkPlaceholderInitDeclaratorList(
     const DeclSpecs& specs, List<InitDeclaratorAST*>* initDeclaratorList) {
@@ -5324,7 +5174,10 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
     return symbol;
   }
 
-  for (auto candidate : redeclarationCandidates(targetScope, name)) {
+  auto candidates = SymbolChainView{};
+  if (!targetScope->isBlock() && !name_cast<TemplateId>(name))
+    candidates = targetScope->find(name);
+  for (auto candidate : candidates) {
     if (auto existing = symbol_cast<VariableSymbol>(candidate)) {
       if (!mergeVariableRedeclaration(existing, symbol)) continue;
       break;
@@ -5749,24 +5602,6 @@ auto Binder::resolveNestedNameSpecifier(Symbol* symbol) -> Symbol* {
   return visit(NestedNameSpecifierEntity{*this}, symbol);
 }
 
-namespace {
-
-[[nodiscard]] auto designatesNonDependentScope(TranslationUnit* unit,
-                                               NestedNameSpecifierAST* ast)
-    -> bool {
-  if (!ast || !ast->symbol) return false;
-  return !isDependent(unit, ast);
-}
-
-[[nodiscard]] auto missingMemberMessage(Symbol* scope,
-                                        const Identifier* identifier)
-    -> std::string {
-  return std::format("no member named '{}' in '{}'", to_diag_string(identifier),
-                     to_diag_string(scope->type()));
-}
-
-}  // namespace
-
 auto Binder::nestedNameSpecifierComponentError(NestedNameSpecifierAST* prefix,
                                                Symbol* found,
                                                const Identifier* identifier,
@@ -5778,8 +5613,11 @@ auto Binder::nestedNameSpecifierComponentError(NestedNameSpecifierAST* prefix,
   }
 
   if (!found) {
-    if (!designatesNonDependentScope(unit_, prefix)) return std::nullopt;
-    return missingMemberMessage(prefix->symbol, identifier);
+    if (!prefix || !prefix->symbol || isDependent(unit_, prefix))
+      return std::nullopt;
+    return std::format("no member named '{}' in '{}'",
+                       to_diag_string(identifier),
+                       to_diag_string(prefix->symbol->type()));
   }
 
   if (!template_name_symbol(found)) return std::nullopt;
