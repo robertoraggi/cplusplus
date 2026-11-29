@@ -607,7 +607,7 @@ class TranslationUnit {
   std::vector<ClassSymbol*> pendingMemberInstantiations_;
   std::unordered_set<ClassSymbol*> pendingMemberInstantiationIndex_;
   std::unordered_set<ClassSymbol*> instantiatedMemberClasses_;
-  std::vector<FunctionSymbol*> pendingBodyCompletions_;
+  InsertionOrderedSet<FunctionSymbol*> pendingBodyCompletions_;
   std::vector<RequiredDefinition> requiredDefinitions_;
   bool isExaminingRequiredDefinitions_ = false;
   std::unordered_map<FunctionSymbol*,
