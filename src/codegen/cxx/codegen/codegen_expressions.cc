@@ -92,8 +92,29 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
                                  const ExpressionResult& result)
       -> ir::ValueRef;
 
+  struct NonAddressableResult {
+    NonAddressableAccess access;
+    ir::ValueRef value;
+  };
+
   [[nodiscard]] auto emitNonAddressableAccess(ExpressionAST* ast)
-      -> std::optional<NonAddressableAccess>;
+      -> std::optional<NonAddressableResult>;
+
+  [[nodiscard]] auto emitConditionalDesignation(ConditionalExpressionAST* ast)
+      -> std::optional<NonAddressableResult>;
+
+  void relocateAccessValues(
+      NonAddressableAccess& access,
+      const std::function<void(ir::ValueRef&, std::uint64_t)>& relocate);
+
+  [[nodiscard]] auto emitThroughConditionalAccess(
+      SourceLocation loc, const ConditionalAccess& conditional,
+      const std::function<ir::ValueRef(const NonAddressableAccess&)>& operation)
+      -> ir::ValueRef;
+
+  [[nodiscard]] auto compoundAssignedValue(
+      CompoundAssignmentExpressionAST* ast, ir::ValueRef targetValue,
+      const ExpressionResult& rightExpressionResult) -> ir::ValueRef;
 
   [[nodiscard]] auto emitNonAddressableLoad(SourceLocation loc,
                                             const NonAddressableAccess& access,
@@ -107,7 +128,7 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   [[nodiscard]] auto emitNonAddressableIncrDecr(SourceLocation loc,
                                                 ExpressionAST* operand,
                                                 TokenKind op, bool postfix)
-      -> std::optional<ExpressionResult>;
+      -> std::optional<NonAddressableResult>;
 
   auto operator()(CharLiteralExpressionAST* ast) -> ExpressionResult;
   auto operator()(BoolLiteralExpressionAST* ast) -> ExpressionResult;
@@ -1677,16 +1698,18 @@ auto Codegen::ExpressionVisitor::integerOp(const Type* type,
 
 auto Codegen::ExpressionVisitor::emitNonAddressableIncrDecr(
     SourceLocation loc, ExpressionAST* operand, TokenKind op, bool postfix)
-    -> std::optional<ExpressionResult> {
-  auto access = emitNonAddressableAccess(operand);
-  if (!access) return std::nullopt;
+    -> std::optional<NonAddressableResult> {
+  auto designated = emitNonAddressableAccess(operand);
+  if (!designated) return std::nullopt;
 
   auto resultType = gen.convertType(operand->type);
-  auto oldValue = emitNonAddressableLoad(loc, *access, resultType);
+  auto oldValue = emitNonAddressableLoad(loc, designated->access, resultType);
   auto stored = emitNonAddressableStore(
-      loc, *access, incrementedValue(loc, operand->type, op, oldValue));
+      loc, designated->access,
+      incrementedValue(loc, operand->type, op, oldValue));
 
-  return ExpressionResult{postfix ? oldValue : stored};
+  designated->value = postfix ? oldValue : stored;
+  return designated;
 }
 
 auto Codegen::ExpressionVisitor::incrementedValue(SourceLocation loc,
@@ -1754,8 +1777,7 @@ auto Codegen::ExpressionVisitor::emitVectorElementAccess(ExpressionAST* ast)
       .vectorAddress = vectorAddress,
       .vectorType = vector->type,
       .access = gen.objectAccess(ast->type, gen.lvalueAlignment(vector)),
-      .lanes = DynamicLane{.index = indexValue,
-                           .isSigned = gen.traits.is_signed(index->type)},
+      .lanes = DynamicLane{.index = indexValue, .indexType = index->type},
   };
 }
 
@@ -1764,7 +1786,7 @@ auto Codegen::ExpressionVisitor::extractLanes(
     ir::ValueRef vector, const VectorLanes& lanes) -> ir::ValueRef {
   if (auto lane = std::get_if<DynamicLane>(&lanes))
     return gen.emitter_.vectorExtract(loc, resultType, vector, lane->index,
-                                      lane->isSigned);
+                                      gen.traits.is_signed(lane->indexType));
   const auto& constant = std::get<std::vector<std::int64_t>>(lanes);
   if (constant.size() == 1) {
     auto index = gen.emitter_.constantInt(loc, gen.emitter_.integerType(32),
@@ -1782,7 +1804,7 @@ auto Codegen::ExpressionVisitor::insertLanes(
     ir::ValueRef value, const VectorLanes& lanes) -> ir::ValueRef {
   if (auto lane = std::get_if<DynamicLane>(&lanes))
     return gen.emitter_.vectorInsert(loc, vector, value, lane->index,
-                                     lane->isSigned);
+                                     gen.traits.is_signed(lane->indexType));
   const auto& constant = std::get<std::vector<std::int64_t>>(lanes);
   const auto laneCount = static_cast<std::int64_t>(
       unqualified_cast<VectorType>(vectorType)->elementCount());
@@ -1805,10 +1827,183 @@ auto Codegen::ExpressionVisitor::insertLanes(
 }
 
 auto Codegen::ExpressionVisitor::emitNonAddressableAccess(ExpressionAST* ast)
-    -> std::optional<NonAddressableAccess> {
-  if (auto bitField = emitBitFieldAccess(ast)) return *bitField;
-  if (auto element = emitVectorElementAccess(ast)) return *element;
-  return std::nullopt;
+    -> std::optional<NonAddressableResult> {
+  const auto designation = StandardConversion::nonAddressableDesignation(ast);
+  if (designation == NonAddressableDesignation::kNone) return std::nullopt;
+  ast = stripParentheses(ast);
+
+  if (auto comma = ast_cast<BinaryExpressionAST>(ast)) {
+    (void)gen.expression(comma->leftExpression, ExpressionFormat::kSideEffect);
+    return emitNonAddressableAccess(comma->rightExpression);
+  }
+
+  if (auto assignment = ast_cast<AssignmentExpressionAST>(ast)) {
+    auto value = gen.expression(assignment->rightExpression).value;
+    auto designated = emitNonAddressableAccess(assignment->leftExpression);
+    if (!designated) return std::nullopt;
+    designated->value =
+        emitNonAddressableStore(assignment->opLoc, designated->access, value);
+    return designated;
+  }
+
+  if (auto compound = ast_cast<CompoundAssignmentExpressionAST>(ast)) {
+    auto rightExpressionResult = gen.expression(compound->rightExpression);
+    auto designated = emitNonAddressableAccess(compound->targetExpression);
+    if (!designated) return std::nullopt;
+    auto target = compound->targetExpression;
+    auto targetValue = emitNonAddressableLoad(target->firstSourceLocation(),
+                                              designated->access,
+                                              gen.convertType(target->type));
+    designated->value = emitNonAddressableStore(
+        compound->opLoc, designated->access,
+        compoundAssignedValue(compound, targetValue, rightExpressionResult));
+    return designated;
+  }
+
+  if (auto unary = ast_cast<UnaryExpressionAST>(ast))
+    return emitNonAddressableIncrDecr(unary->opLoc, unary->expression,
+                                      unary->op, /*postfix=*/false);
+
+  if (auto conditional = ast_cast<ConditionalExpressionAST>(ast))
+    return emitConditionalDesignation(conditional);
+
+  if (designation == NonAddressableDesignation::kBitField) {
+    auto bitField = emitBitFieldAccess(ast);
+    if (!bitField) return std::nullopt;
+    return NonAddressableResult{.access = *bitField};
+  }
+
+  auto element = emitVectorElementAccess(ast);
+  if (!element) return std::nullopt;
+  return NonAddressableResult{.access = *element};
+}
+
+auto Codegen::ExpressionVisitor::emitConditionalDesignation(
+    ConditionalExpressionAST* ast) -> std::optional<NonAddressableResult> {
+  auto boolType = control()->getBoolType();
+  auto conditional = std::make_shared<ConditionalAccess>();
+  conditional->selector = gen.newTemp(boolType, ast->questionLoc);
+  conditional->type = ast->type;
+
+  auto trueBlock = gen.newBlock();
+  auto falseBlock = gen.newBlock();
+  auto endBlock = gen.newBlock();
+
+  gen.condition(ast->condition, trueBlock, falseBlock);
+
+  auto endLoc = lastTokenLocation(ast);
+
+  auto emitArm =
+      [&](ExpressionAST* arm, ir::BlockRef armBlock,
+          std::int64_t selected) -> std::optional<NonAddressableAccess> {
+    gen.emitter_.setInsertionBlock(armBlock);
+    auto conditionalEvaluation = ConditionalEvaluation{gen};
+    auto loc = arm->firstSourceLocation();
+
+    gen.emitter_.store(
+        loc, gen.emitter_.constantInt(loc, gen.convertType(boolType), selected),
+        conditional->selector, gen.getAlignment(boolType));
+
+    std::optional<NonAddressableAccess> access;
+    if (auto designated = emitNonAddressableAccess(arm)) {
+      access = std::move(designated->access);
+    } else if (auto address = gen.expression(arm).value) {
+      access =
+          AddressAccess{.address = address, .access = gen.lvalueAccess(arm)};
+    }
+
+    if (access) {
+      relocateAccessValues(
+          *access, [&](ir::ValueRef& value, std::uint64_t alignment) {
+            auto slot = gen.emitter_.allocate(
+                loc, gen.emitter_.pointerType(gen.emitter_.typeOf(value)),
+                alignment);
+            gen.emitter_.store(loc, value, slot, alignment);
+            value = slot;
+          });
+    }
+
+    gen.branch(endLoc, endBlock);
+    return access;
+  };
+
+  auto iftrue = emitArm(ast->iftrueExpression, trueBlock, 1);
+  auto iffalse = emitArm(ast->iffalseExpression, falseBlock, 0);
+
+  gen.emitter_.setInsertionBlock(endBlock);
+
+  if (!iftrue || !iffalse) return std::nullopt;
+
+  conditional->iftrue = std::move(*iftrue);
+  conditional->iffalse = std::move(*iffalse);
+
+  return NonAddressableResult{
+      .access =
+          std::shared_ptr<const ConditionalAccess>(std::move(conditional))};
+}
+
+void Codegen::ExpressionVisitor::relocateAccessValues(
+    NonAddressableAccess& access,
+    const std::function<void(ir::ValueRef&, std::uint64_t)>& relocate) {
+  const auto pointerAlignment =
+      gen.getAlignment(control()->getPointerType(control()->getVoidType()));
+
+  if (auto bitField = std::get_if<BitFieldAccess>(&access))
+    relocate(bitField->address, pointerAlignment);
+
+  if (auto address = std::get_if<AddressAccess>(&access))
+    relocate(address->address, pointerAlignment);
+
+  if (auto element = std::get_if<VectorElementAccess>(&access)) {
+    relocate(element->vectorAddress, pointerAlignment);
+    if (auto lane = std::get_if<DynamicLane>(&element->lanes))
+      relocate(lane->index, gen.getAlignment(lane->indexType));
+  }
+}
+
+auto Codegen::ExpressionVisitor::emitThroughConditionalAccess(
+    SourceLocation loc, const ConditionalAccess& conditional,
+    const std::function<ir::ValueRef(const NonAddressableAccess&)>& operation)
+    -> ir::ValueRef {
+  auto boolType = control()->getBoolType();
+  auto selected =
+      gen.emitter_.load(loc, gen.convertType(boolType), conditional.selector,
+                        gen.getAlignment(boolType));
+
+  auto trueBlock = gen.newBlock();
+  auto falseBlock = gen.newBlock();
+  auto endBlock = gen.newBlock();
+
+  gen.emitter_.condBranch(loc, selected, trueBlock, falseBlock);
+
+  auto result = gen.newTemp(conditional.type, loc);
+  const auto alignment = gen.getAlignment(conditional.type);
+  ir::ValueRef produced;
+
+  auto emitArm = [&](const NonAddressableAccess& arm, ir::BlockRef armBlock) {
+    gen.emitter_.setInsertionBlock(armBlock);
+    auto reloaded = arm;
+    relocateAccessValues(
+        reloaded, [&](ir::ValueRef& slot, std::uint64_t slotAlignment) {
+          slot = gen.emitter_.load(
+              loc, gen.emitter_.elementType(gen.emitter_.typeOf(slot)), slot,
+              slotAlignment);
+        });
+    if (auto value = operation(reloaded)) {
+      gen.emitter_.store(loc, value, result, alignment);
+      produced = value;
+    }
+    gen.branch(loc, endBlock);
+  };
+
+  emitArm(conditional.iftrue, trueBlock);
+  emitArm(conditional.iffalse, falseBlock);
+
+  gen.emitter_.setInsertionBlock(endBlock);
+
+  if (!produced) return {};
+  return gen.emitter_.load(loc, gen.emitter_.typeOf(produced), result,
+                           alignment);
 }
 
 auto Codegen::ExpressionVisitor::emitNonAddressableLoad(
@@ -1816,6 +2011,15 @@ auto Codegen::ExpressionVisitor::emitNonAddressableLoad(
     ir::TypeRef resultType) -> ir::ValueRef {
   if (auto bitField = std::get_if<BitFieldAccess>(&access))
     return emitBitFieldLoad(loc, *bitField, resultType);
+  if (auto address = std::get_if<AddressAccess>(&access))
+    return gen.emitter_.load(loc, resultType, address->address,
+                             address->access);
+  if (auto conditional =
+          std::get_if<std::shared_ptr<const ConditionalAccess>>(&access))
+    return emitThroughConditionalAccess(
+        loc, **conditional, [&](const NonAddressableAccess& arm) {
+          return emitNonAddressableLoad(loc, arm, resultType);
+        });
   const auto& element = std::get<VectorElementAccess>(access);
   auto vector = gen.emitter_.load(loc, gen.convertType(element.vectorType),
                                   element.vectorAddress, element.access);
@@ -1828,6 +2032,16 @@ auto Codegen::ExpressionVisitor::emitNonAddressableStore(
     -> ir::ValueRef {
   if (auto bitField = std::get_if<BitFieldAccess>(&access))
     return emitBitFieldStore(loc, *bitField, value);
+  if (auto address = std::get_if<AddressAccess>(&access)) {
+    gen.emitter_.store(loc, value, address->address, address->access);
+    return value;
+  }
+  if (auto conditional =
+          std::get_if<std::shared_ptr<const ConditionalAccess>>(&access))
+    return emitThroughConditionalAccess(
+        loc, **conditional, [&](const NonAddressableAccess& arm) {
+          return emitNonAddressableStore(loc, arm, value);
+        });
   const auto& element = std::get<VectorElementAccess>(access);
   auto vector = gen.emitter_.load(loc, gen.convertType(element.vectorType),
                                   element.vectorAddress, element.access);
@@ -1953,10 +2167,10 @@ auto Codegen::ExpressionVisitor::operator()(MemberExpressionAST* ast)
 auto Codegen::ExpressionVisitor::operator()(PostIncrExpressionAST* ast)
     -> ExpressionResult {
   if (!ast->symbol) {
-    if (auto result = emitNonAddressableIncrDecr(ast->firstSourceLocation(),
-                                                 ast->baseExpression, ast->op,
-                                                 /*postfix=*/true))
-      return *result;
+    if (auto designated = emitNonAddressableIncrDecr(
+            ast->firstSourceLocation(), ast->baseExpression, ast->op,
+            /*postfix=*/true))
+      return {designated->value};
   }
 
   auto expressionResult = gen.expression(ast->baseExpression);
@@ -2459,12 +2673,8 @@ auto Codegen::ExpressionVisitor::emitUnaryOpIncrDecrPointer(
 
 auto Codegen::ExpressionVisitor::emitUnaryOpIncrDecr(UnaryExpressionAST* ast)
     -> ExpressionResult {
-  if (!ast->symbol) {
-    if (auto result =
-            emitNonAddressableIncrDecr(ast->opLoc, ast->expression, ast->op,
-                                       /*postfix=*/false))
-      return *result;
-  }
+  if (auto designated = emitNonAddressableAccess(ast))
+    return {designated->value};
 
   auto expressionResult = gen.expression(ast->expression);
 
@@ -4735,6 +4945,9 @@ auto Codegen::ExpressionVisitor::operator()(ThrowExpressionAST* ast)
 
 auto Codegen::ExpressionVisitor::operator()(AssignmentExpressionAST* ast)
     -> ExpressionResult {
+  if (auto designated = emitNonAddressableAccess(ast))
+    return {designated->value};
+
   auto rightExpressionResult = gen.expression(ast->rightExpression);
   if (ast->symbol) {
     auto leftExpressionResult = gen.expression(ast->leftExpression);
@@ -4749,12 +4962,6 @@ auto Codegen::ExpressionVisitor::operator()(AssignmentExpressionAST* ast)
   }
 
   if (ast->op == TokenKind::T_EQUAL) {
-    if (auto access = emitNonAddressableAccess(ast->leftExpression)) {
-      auto stored = emitNonAddressableStore(ast->firstSourceLocation(), *access,
-                                            rightExpressionResult.value);
-      return {stored};
-    }
-
     auto leftExpressionResult = gen.expression(ast->leftExpression);
 
     const auto loc = ast->opLoc;
@@ -4840,8 +5047,38 @@ auto Codegen::ExpressionVisitor::emitAtomicCompoundAssignment(
   return address;
 }
 
+auto Codegen::ExpressionVisitor::compoundAssignedValue(
+    CompoundAssignmentExpressionAST* ast, ir::ValueRef targetValue,
+    const ExpressionResult& rightExpressionResult) -> ir::ValueRef {
+  auto targetExpression = ast->targetExpression;
+
+  std::swap(gen.targetValue_, targetValue);
+  std::swap(gen.targetExpression_, targetExpression);
+  auto leftExpressionResult = gen.expression(ast->leftExpression);
+  std::swap(gen.targetExpression_, targetExpression);
+  std::swap(gen.targetValue_, targetValue);
+
+  auto resultType = gen.emitter_.typeOf(leftExpressionResult.value);
+
+  auto binaryOp = get_underlying_binary_op(ast->op);
+
+  auto compoundAssignmentOp = binaryExpression(
+      ast->opLoc, binaryOp, resultType, ast->leftExpression,
+      ast->rightExpression, leftExpressionResult, rightExpressionResult);
+
+  targetValue = compoundAssignmentOp.value;
+  std::swap(gen.targetValue_, targetValue);
+  auto sourceExpressionResult = gen.expression(ast->adjustExpression);
+  std::swap(gen.targetValue_, targetValue);
+
+  return sourceExpressionResult.value;
+}
+
 auto Codegen::ExpressionVisitor::operator()(
     CompoundAssignmentExpressionAST* ast) -> ExpressionResult {
+  if (auto designated = emitNonAddressableAccess(ast))
+    return {designated->value};
+
   auto rightExpressionResult = gen.expression(ast->rightExpression);
   if (ast->symbol) {
     auto targetExpressionResult = gen.expression(ast->targetExpression);
@@ -4859,46 +5096,14 @@ auto Codegen::ExpressionVisitor::operator()(
     return emitAtomicCompoundAssignment(ast, rightExpressionResult);
   }
 
-  auto nonAddressable = emitNonAddressableAccess(ast->targetExpression);
-
-  auto targetExpressionResult =
-      nonAddressable
-          ? ExpressionResult{emitNonAddressableLoad(
-                ast->targetExpression->firstSourceLocation(), *nonAddressable,
-                gen.convertType(ast->targetExpression->type))}
-          : gen.expression(ast->targetExpression);
-
-  auto targetValue = targetExpressionResult.value;
-  auto targetExpression = ast->targetExpression;
-
-  std::swap(gen.targetValue_, targetValue);
-  std::swap(gen.targetExpression_, targetExpression);
-  auto leftExpressionResult = gen.expression(ast->leftExpression);
-  std::swap(gen.targetExpression_, targetExpression);
-  std::swap(gen.targetValue_, targetValue);
-
-  auto resultType = gen.emitter_.typeOf(leftExpressionResult.value);
-
-  auto binaryOp = get_underlying_binary_op(ast->op);
+  auto targetExpressionResult = gen.expression(ast->targetExpression);
 
   auto loc = ast->opLoc;
 
-  auto compoundAssignmentOp = binaryExpression(
-      ast->opLoc, binaryOp, resultType, ast->leftExpression,
-      ast->rightExpression, leftExpressionResult, rightExpressionResult);
+  auto assignedValue = compoundAssignedValue(ast, targetExpressionResult.value,
+                                             rightExpressionResult);
 
-  targetValue = compoundAssignmentOp.value;
-  std::swap(gen.targetValue_, targetValue);
-  auto sourceExpressionResult = gen.expression(ast->adjustExpression);
-  std::swap(gen.targetValue_, targetValue);
-
-  if (nonAddressable) {
-    return {emitNonAddressableStore(loc, *nonAddressable,
-                                    sourceExpressionResult.value)};
-  }
-
-  gen.emitter_.store(loc, sourceExpressionResult.value,
-                     targetExpressionResult.value,
+  gen.emitter_.store(loc, assignedValue, targetExpressionResult.value,
                      gen.lvalueAccess(ast->targetExpression));
 
   if (format == ExpressionFormat::kSideEffect) {
@@ -4906,7 +5111,7 @@ auto Codegen::ExpressionVisitor::operator()(
   }
 
   if (gen.unit_->language() == LanguageKind::kC) {
-    auto loadType = gen.emitter_.typeOf(sourceExpressionResult.value);
+    auto loadType = gen.emitter_.typeOf(assignedValue);
     auto op = gen.emitter_.load(loc, loadType, targetExpressionResult.value,
                                 gen.lvalueAccess(ast->targetExpression));
     return {op};
