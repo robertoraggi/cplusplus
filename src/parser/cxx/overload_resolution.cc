@@ -53,6 +53,22 @@ auto failedArgumentConversion(ExpressionAST* argument, const Type* destination,
           ast_cast<BracedInitListAST>(argument) != nullptr, declaration};
 }
 
+auto deductionFailureRejection(const DeductionFailure& failure,
+                               std::string substitutionReason)
+    -> CandidateRejection {
+  switch (failure.kind) {
+    case DeductionFailureKind::kNonDependentParameter:
+      return failedArgumentConversion(failure.argument, failure.parameterType,
+                                      failure.parameterIndex);
+    case DeductionFailureKind::kSubstitution:
+    case DeductionFailureKind::kConstraints:
+      return substitutionReason;
+    case DeductionFailureKind::kDeduction:
+      break;
+  }
+  return std::string{"template argument deduction failed"};
+}
+
 namespace {
 struct CandidateRejectionPrinter {
   TypePrintOptions sourceOptions;
@@ -893,7 +909,8 @@ auto OverloadResolution::buildCallCandidate(
 
 auto OverloadResolution::deduceTemplateCandidate(
     FunctionSymbol* pattern, std::span<ExpressionAST* const> args,
-    SourceLocation location) -> std::expected<DeducedCandidate, std::string> {
+    SourceLocation location)
+    -> std::expected<DeducedCandidate, CandidateRejection> {
   List<ExpressionAST*>* expressionList = nullptr;
   auto tail = &expressionList;
   for (auto arg : args) {
@@ -905,12 +922,14 @@ auto OverloadResolution::deduceTemplateCandidate(
   auto deducedArgs = deduction.deduce(pattern, expressionList,
                                       /*explicitTemplateArguments=*/{});
   if (!deducedArgs.has_value())
-    return std::unexpected("template argument deduction failed");
+    return std::unexpected(deductionFailureRejection(
+        deduction.failure(), "substitution failed for the deduced arguments"));
 
   auto specialization = ASTRewriter::instantiateOverloadCandidate(
       unit_, *deducedArgs, pattern, location, /*argsComplete=*/true);
   if (!specialization)
-    return std::unexpected("substitution failed for the deduced arguments");
+    return std::unexpected(CandidateRejection{
+        std::string{"substitution failed for the deduced arguments"}});
 
   return DeducedCandidate{specialization, *deducedArgs};
 }

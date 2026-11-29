@@ -101,6 +101,12 @@ struct FailedArgumentConversion {
 using CandidateRejection =
     std::variant<std::string, ArgumentCountMismatch, FailedArgumentConversion>;
 
+struct DeductionFailure;
+
+[[nodiscard]] auto deductionFailureRejection(const DeductionFailure& failure,
+                                             std::string substitutionReason)
+    -> CandidateRejection;
+
 [[nodiscard]] auto to_diag_string(const CandidateRejection& rejection,
                                   TypePrintOptions sourceOptions = {},
                                   Symbol* candidateScope = nullptr)
@@ -290,7 +296,8 @@ class OverloadResolution {
 
   [[nodiscard]] auto deduceTemplateCandidate(
       FunctionSymbol* pattern, std::span<ExpressionAST* const> args,
-      SourceLocation location) -> std::expected<DeducedCandidate, std::string>;
+      SourceLocation location)
+      -> std::expected<DeducedCandidate, CandidateRejection>;
 
   [[nodiscard]] auto nonMemberOperatorCandidates(
       ScopeSymbol* scope, const Name* name,

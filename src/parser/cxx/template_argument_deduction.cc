@@ -59,6 +59,7 @@ TemplateArgumentDeduction::TemplateArgumentDeduction(TranslationUnit* unit)
 
 void TemplateArgumentDeduction::begin(TemplateDeclarationAST* templateDecl) {
   templateDecl_ = templateDecl;
+  failure_ = {};
   deduction_.emplace(unit_, templateDecl);
   explicitArguments_.assign(deduction_->parameterCount(), nullptr);
 }
@@ -76,7 +77,12 @@ auto TemplateArgumentDeduction::deduce(
   begin(templateDecl);
   if (!specifyExplicitArguments(explicitTemplateArgs)) return std::nullopt;
   if (!deduceFromCall(functionType, args)) return std::nullopt;
-  return deducedArguments();
+  auto deduced = deducedArguments();
+  if (!deduced) return std::nullopt;
+  if (!argumentsConvertToNonDependentParameters(func, functionType, args,
+                                                *deduced))
+    return std::nullopt;
+  return deduced;
 }
 
 auto TemplateArgumentDeduction::deduceForGuide(
@@ -86,7 +92,12 @@ auto TemplateArgumentDeduction::deduceForGuide(
 
   begin(templateDecl);
   if (!deduceFromCall(functionType, args)) return std::nullopt;
-  return deducedArguments();
+  auto deduced = deducedArguments();
+  if (!deduced) return std::nullopt;
+  if (!argumentsConvertToNonDependentParameters(nullptr, functionType, args,
+                                                *deduced))
+    return std::nullopt;
+  return deduced;
 }
 
 auto TemplateArgumentDeduction::deduceFromTargetType(
@@ -278,6 +289,86 @@ auto TemplateArgumentDeduction::deduceFromCall(const FunctionType* functionType,
     if (!deduceFromCallArgument(P, it->value)) return false;
     it = it->next;
     ++index;
+  }
+
+  return true;
+}
+
+auto TemplateArgumentDeduction::nonDependentParameters(
+    const FunctionType* functionType, List<ExpressionAST*>* args)
+    -> std::vector<NonDependentParameter> {
+  std::vector<NonDependentParameter> result;
+  const auto& parameters = functionType->parameterTypes();
+  std::size_t index = 0;
+
+  for (auto it = args; it && index < parameters.size();) {
+    auto P = parameters[index];
+
+    if (auto expansion = type_cast<PackExpansionType>(P)) {
+      if (index + 1 == parameters.size()) break;
+      auto slots = deduction_->packSlots(expansion->pattern());
+      auto count =
+          slots.empty() ? 0uz : deduction_->specifiedPackLength(slots.front());
+      for (; count && it; --count) it = it->next;
+      ++index;
+      continue;
+    }
+
+    if (isCheckedAgainstNonDependentParameter(P, it->value))
+      result.push_back({it->value, P, index});
+    it = it->next;
+    ++index;
+  }
+
+  return result;
+}
+
+auto TemplateArgumentDeduction::isCheckedAgainstNonDependentParameter(
+    const Type* P, ExpressionAST* argument) const -> bool {
+  if (isDependent(unit_, P)) return false;
+  if (!argument || isTypeDependent(unit_, argument)) return false;
+  return argument->type || ast_cast<BracedInitListAST>(argument);
+}
+
+auto TemplateArgumentDeduction::substitutesIntoTemplateParameters(
+    FunctionSymbol* function, List<TemplateArgumentAST*>* deduced) -> bool {
+  std::optional<Substitution> substitution;
+  {
+    SilentDiagnosticsScope silent{unit_};
+    substitution = Substitution::make(unit_, templateDecl_, deduced,
+                                      /*argsComplete=*/true);
+    if (silent.hadError() || !substitution) {
+      failure_.kind = DeductionFailureKind::kSubstitution;
+      failure_.diagnostics.assign(silent.diagnostics().begin(),
+                                  silent.diagnostics().end());
+      return false;
+    }
+  }
+  if (!function) return true;
+  if (ASTRewriter::checkAssociatedConstraints(
+          unit_, function, std::move(*substitution).templateArguments(),
+          templateDecl_->depth))
+    return true;
+  failure_.kind = DeductionFailureKind::kConstraints;
+  return false;
+}
+
+auto TemplateArgumentDeduction::argumentsConvertToNonDependentParameters(
+    FunctionSymbol* function, const FunctionType* functionType,
+    List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced) -> bool {
+  auto parameters = nonDependentParameters(functionType, args);
+  if (parameters.empty()) return true;
+  if (!substitutesIntoTemplateParameters(function, deduced)) return false;
+
+  for (const auto& parameter : parameters) {
+    if (StandardConversion{unit_}.parameterConversionSequence(
+            function, parameter.argument, parameter.type))
+      continue;
+    failure_ = {.kind = DeductionFailureKind::kNonDependentParameter,
+                .argument = parameter.argument,
+                .parameterType = parameter.type,
+                .parameterIndex = parameter.index};
+    return false;
   }
 
   return true;

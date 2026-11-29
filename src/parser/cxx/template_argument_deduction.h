@@ -22,6 +22,7 @@
 
 #include <cxx/ast_fwd.h>
 #include <cxx/const_value.h>
+#include <cxx/diagnostic.h>
 #include <cxx/names_fwd.h>
 #include <cxx/symbols_fwd.h>
 #include <cxx/type_deduction.h>
@@ -45,9 +46,28 @@ class TranslationUnit;
                                                 bool forwardsLvalue)
     -> const Type*;
 
+enum class DeductionFailureKind {
+  kDeduction,
+  kSubstitution,
+  kConstraints,
+  kNonDependentParameter,
+};
+
+struct DeductionFailure {
+  DeductionFailureKind kind = DeductionFailureKind::kDeduction;
+  std::vector<Diagnostic> diagnostics;
+  ExpressionAST* argument = nullptr;
+  const Type* parameterType = nullptr;
+  std::size_t parameterIndex = 0;
+};
+
 class TemplateArgumentDeduction {
  public:
   explicit TemplateArgumentDeduction(TranslationUnit* unit);
+
+  [[nodiscard]] auto failure() const -> const DeductionFailure& {
+    return failure_;
+  }
 
   [[nodiscard]] auto deduce(FunctionSymbol* func, List<ExpressionAST*>* args,
                             List<TemplateArgumentAST*>* explicitTemplateArgs)
@@ -85,6 +105,26 @@ class TemplateArgumentDeduction {
 
   [[nodiscard]] auto deduceFromCall(const FunctionType* functionType,
                                     List<ExpressionAST*>* args) -> bool;
+
+  struct NonDependentParameter {
+    ExpressionAST* argument = nullptr;
+    const Type* type = nullptr;
+    std::size_t index = 0;
+  };
+
+  [[nodiscard]] auto nonDependentParameters(const FunctionType* functionType,
+                                            List<ExpressionAST*>* args)
+      -> std::vector<NonDependentParameter>;
+
+  [[nodiscard]] auto isCheckedAgainstNonDependentParameter(
+      const Type* P, ExpressionAST* argument) const -> bool;
+
+  [[nodiscard]] auto substitutesIntoTemplateParameters(
+      FunctionSymbol* function, List<TemplateArgumentAST*>* deduced) -> bool;
+
+  [[nodiscard]] auto argumentsConvertToNonDependentParameters(
+      FunctionSymbol* function, const FunctionType* functionType,
+      List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced) -> bool;
 
   [[nodiscard]] auto deduceFromFunctionParameterPack(const Type* P,
                                                      List<ExpressionAST*>* args)
@@ -139,6 +179,7 @@ class TemplateArgumentDeduction {
   Control* control_;
   Arena* arena_;
   TemplateDeclarationAST* templateDecl_ = nullptr;
+  DeductionFailure failure_;
   std::optional<TypeDeduction> deduction_;
   std::vector<TemplateArgumentAST*> explicitArguments_;
 };
