@@ -14048,6 +14048,7 @@ void Parser::check_function_body(FunctionSymbol* functionSymbol,
   if (binder_.inTemplate()) return;
 
   ASTRewriter::completePendingExceptionSpecification(unit_, functionSymbol);
+  ASTRewriter::requireCompleteDefinitionTypes(unit_, functionSymbol);
   ASTRewriter::requirePotentiallyInvokedDestructors(unit_, functionSymbol);
   ASTRewriter::requireVTableForKeyFunction(unit_, functionSymbol);
 
