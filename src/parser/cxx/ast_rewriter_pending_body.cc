@@ -598,6 +598,8 @@ struct RequireNamedDefinitions final : ASTVisitor {
     ASTRewriter::requireFunctionDefinition(unit,
                                            symbol_cast<FunctionSymbol>(symbol));
     ASTRewriter::requireFieldDefinition(unit, symbol_cast<FieldSymbol>(symbol));
+    ASTRewriter::requireVariableValue(unit,
+                                      symbol_cast<VariableSymbol>(symbol));
   }
 
   void visit(ParenMemInitializerAST* ast) override {
@@ -807,7 +809,8 @@ void ASTRewriter::requireFieldInitializer(TranslationUnit* unit,
 }
 
 void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
-                                             VariableSymbol* variable) {
+                                             VariableSymbol* variable,
+                                             SourceLocation location) {
   if (!unit || !variable || !variable->hasPendingInitializer()) return;
 
   auto pending = variable->pendingInitializer();
@@ -821,10 +824,18 @@ void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
   if (!pattern || !instance || !pattern->initializer) return;
 
   OutsideImmediateContextScope outsideImmediateContext{unit};
+  TranslationUnit::PotentiallyEvaluatedScope evaluated{unit, true};
+  TranslationUnit::DiscardedStatementScope discarded{unit, false};
+  TranslationUnit::ImmediateFunctionContextScope constantInitializer{
+      unit, variable->isConstexpr() || variable->isConstinit()};
+
+  auto client = unit->reportingDiagnosticsClient();
+  const auto errorsBefore = client ? client->errorCount() : 0;
 
   auto rewriter = ASTRewriter{unit, parentScope, std::move(templateArguments)};
   rewriter.depth_ = depth;
   rewriter.inheritEnclosingTemplateArguments(parentScope);
+  rewriter.remapEnclosingClassPatterns(parentScope);
   rewriter.addSymbolRemap(pattern->symbol, variable);
 
   {
@@ -834,18 +845,29 @@ void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
     instance->initializer = rewriter.instantiateSeparately(
         pattern->initializer, variable, "initializer");
   }
-  if (!instance->initializer) return;
+  if (instance->initializer) {
+    variable->setInitializer(rewriter.inheritConstantInitializer(
+        pattern->symbol, instance->initializer));
+    rewriter.typeChecker().check_init_declarator(instance, nullptr);
+  }
 
-  variable->setInitializer(rewriter.inheritConstantInitializer(
-      pattern->symbol, instance->initializer));
-  rewriter.typeChecker().check_init_declarator(instance, nullptr);
+  if (location && client && client->errorCount() > errorsBefore) {
+    if (auto primary = variable->primaryTemplateSymbol()) {
+      if (auto spec = specialization_entry_of(primary, variable)) {
+        noteInstantiationRequestedHere(unit, primary, spec->arguments,
+                                       location);
+      }
+    }
+  }
 }
 
 void ASTRewriter::requireVariableValue(TranslationUnit* unit,
-                                       VariableSymbol* variable) {
-  if (!variable || !variable->hasPendingInitializer()) return;
+                                       VariableSymbol* variable,
+                                       SourceLocation location) {
+  if (!unit || !variable || !variable->hasPendingInitializer()) return;
+  if (!unit->requiresDefinitions()) return;
   if (is_declared_specialization(unit, variable)) return;
-  requireVariableInitializer(unit, variable);
+  requireVariableInitializer(unit, variable, location);
 }
 
 auto ASTRewriter::patternDefaultArgument(TranslationUnit* unit,

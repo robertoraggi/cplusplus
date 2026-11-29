@@ -223,10 +223,17 @@ class [[nodiscard]] ASTRewriter {
                                       FieldSymbol* field);
 
   static void requireVariableInitializer(TranslationUnit* unit,
-                                         VariableSymbol* variable);
+                                         VariableSymbol* variable,
+                                         SourceLocation location = {});
 
   static void requireVariableValue(TranslationUnit* unit,
-                                   VariableSymbol* variable);
+                                   VariableSymbol* variable,
+                                   SourceLocation location = {});
+
+  static void noteInstantiationRequestedHere(
+      TranslationUnit* unit, Symbol* primaryTemplate,
+      const std::vector<TemplateArgument>& templateArguments,
+      SourceLocation instantiationLoc);
 
   [[nodiscard]] static auto requireDefaultArgument(TranslationUnit* unit,
                                                    ParameterSymbol* parameter)

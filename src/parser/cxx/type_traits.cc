@@ -2743,6 +2743,8 @@ auto TypeTraits::member_value(ClassSymbol* classSymbol,
   if (!symbol || !symbol->type()) return std::nullopt;
   if (auto field = symbol_cast<FieldSymbol>(symbol))
     ASTRewriter::requireFieldInitializer(unit_, field);
+  else if (auto variable = symbol_cast<VariableSymbol>(symbol))
+    ASTRewriter::requireVariableInitializer(unit_, variable);
   auto expression = IdExpressionAST::create(arena);
   expression->unqualifiedId = NameIdAST::create(arena, identifier);
   expression->symbol = symbol;

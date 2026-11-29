@@ -106,18 +106,6 @@ struct InstantiationLabel {
   return std::format("in instantiation of {} '{}' requested here", label, name);
 }
 
-void noteInstantiationRequestedHere(
-    TranslationUnit* unit, Symbol* primaryTemplate,
-    const std::vector<TemplateArgument>& templateArguments,
-    SourceLocation instantiationLoc) {
-  if (!instantiationLoc) return;
-  auto client = unit->reportingDiagnosticsClient();
-  if (!client) return;
-  unit->report(
-      client, instantiationLoc, Severity::Note,
-      instantiation_requested_here(unit, primaryTemplate, templateArguments));
-}
-
 void recordFunctionInstantiationRequest(Symbol* primary, Symbol* specialization,
                                         SourceLocation instantiationLoc) {
   if (!instantiationLoc) return;
@@ -359,6 +347,18 @@ class BuiltinCommonType {
 }
 
 }  // namespace
+
+void ASTRewriter::noteInstantiationRequestedHere(
+    TranslationUnit* unit, Symbol* primaryTemplate,
+    const std::vector<TemplateArgument>& templateArguments,
+    SourceLocation instantiationLoc) {
+  if (!instantiationLoc) return;
+  auto client = unit->reportingDiagnosticsClient();
+  if (!client) return;
+  unit->report(
+      client, instantiationLoc, Severity::Note,
+      instantiation_requested_here(unit, primaryTemplate, templateArguments));
+}
 
 struct ASTRewriter::Instantiate {
   ASTRewriter& rewriter;

@@ -68,7 +68,8 @@ namespace {
     InitDeclaratorAST* pattern, SpecifierAST* typeSpecifier, ScopeSymbol* scope)
     -> bool {
   if (!specialization || !pattern->initializer) return false;
-  if (!is_explicit_instantiation_declaration_only(unit, specialization))
+  if (isEnclosedInDependentTemplate(unit, scope,
+                                    /*stopAtConcreteSpecialization=*/true))
     return false;
   return !initializerCompletesDeclaredType(specialization, typeSpecifier,
                                            scope);
@@ -583,6 +584,9 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   if (defersSpecializationInitializer(unit_, specialization, ast,
                                       declSpecs.typeSpecifier(),
                                       binder_.scope())) {
+    if (specialization->isConstexpr())
+      specialization->setType(
+          unit_->typeTraits().add_const(specialization->type()));
     specialization->setPendingInitializer(
         pendingInstantiationOf(ast, copy, binder_.scope()));
     binder_.recordVariableDefinition(specialization);
