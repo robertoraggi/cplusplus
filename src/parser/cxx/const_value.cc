@@ -171,8 +171,8 @@ class ConstantResult {
   }
 
   [[nodiscard]] auto referenceable(Symbol* referent) const -> bool {
-    if (has_static_storage_duration(referent)) return true;
-    if (has_thread_storage_duration(referent)) return false;
+    if (traits_->has_static_storage_duration(referent)) return true;
+    if (traits_->has_thread_storage_duration(referent)) return false;
     if (!symbol_cast<VariableSymbol>(referent) &&
         !symbol_cast<ParameterSymbol>(referent))
       return false;
@@ -305,7 +305,8 @@ struct ManifestlyConstantEvaluatedInitializer {
   [[nodiscard]] auto check(S* var) const -> bool {
     if (var->isConstexpr()) return true;
     if (traits.is_usable_in_constant_expressions(var)) return true;
-    if (!has_static_storage_duration(var) && !has_thread_storage_duration(var))
+    if (!traits.has_static_storage_duration(var) &&
+        !traits.has_thread_storage_duration(var))
       return false;
     return var->constValue() &&
            traits.is_constant_initialization(var, *var->constValue());

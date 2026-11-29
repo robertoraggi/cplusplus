@@ -439,8 +439,8 @@ auto ASTInterpreter::initializeAutomaticVariable(Symbol* symbol,
   auto var = symbol_cast<VariableSymbol>(symbol);
   if (var && var->isStructuredBindingAlias()) return true;
 
-  if (has_static_storage_duration(symbol) ||
-      has_thread_storage_duration(symbol))
+  if (traits.has_static_storage_duration(symbol) ||
+      traits.has_thread_storage_duration(symbol))
     return traits.is_usable_in_constant_expressions(symbol, currentFunction_);
 
   EvaluationContextScope context{

@@ -395,7 +395,8 @@ auto Codegen::findOrCreateReferenceTemporary(
             .alignment = getAlignment(temporaryType),
             .initializer = ir::Initializer::zero(),
             .unknownLocation = false,
-            .isThreadLocal = has_thread_storage_duration(reference)});
+            .isThreadLocal =
+                unit_->typeTraits().has_thread_storage_duration(reference)});
 }
 
 auto Codegen::DeclarationVisitor::operator()(AsmDeclarationAST* ast)

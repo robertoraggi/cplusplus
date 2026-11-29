@@ -896,13 +896,6 @@ auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol* {
 
 namespace {
 
-[[nodiscard]] auto is_local_entity(Symbol* symbol) -> bool {
-  if (symbol_cast<ParameterSymbol>(symbol)) return true;
-  if (!is_block_variable(symbol)) return false;
-  return !has_static_storage_duration(symbol) &&
-         !has_thread_storage_duration(symbol);
-}
-
 [[nodiscard]] auto is_lambda_scope(ScopeSymbol* scope) -> bool {
   if (symbol_cast<LambdaSymbol>(scope)) return true;
   auto closure = symbol_cast<ClassSymbol>(scope);
@@ -911,8 +904,14 @@ namespace {
 
 }  // namespace
 
-auto has_intervening_lambda_scope(Symbol* entity, ScopeSymbol* scope) -> bool {
-  if (!entity || !is_local_entity(entity)) return false;
+auto has_intervening_lambda_scope(const TypeTraits& traits, Symbol* entity,
+                                  ScopeSymbol* scope) -> bool {
+  if (!entity) return false;
+  if (!symbol_cast<ParameterSymbol>(entity)) {
+    if (!is_block_variable(entity)) return false;
+    if (traits.has_static_storage_duration(entity)) return false;
+    if (traits.has_thread_storage_duration(entity)) return false;
+  }
   for (; scope && scope != entity->parent(); scope = scope->parent())
     if (is_lambda_scope(scope)) return true;
   return false;
@@ -1511,23 +1510,6 @@ auto is_threadgroup_variable(Symbol* symbol) -> bool {
   auto function = variable->enclosingFunction();
   if (!function || !function->kernelWorkgroupSize()) return false;
   return address_space(variable->type()) == kThreadgroupAddressSpace;
-}
-
-auto has_static_storage_duration(Symbol* symbol) -> bool {
-  if (auto field = symbol_cast<FieldSymbol>(symbol))
-    return field->isStatic() && !field->isThreadLocal();
-  auto variable = symbol_cast<VariableSymbol>(symbol);
-  if (!variable || variable->isThreadLocal()) return false;
-  if (variable->isStatic() || variable->isExtern()) return true;
-  return !is_block_variable(variable);
-}
-
-auto has_thread_storage_duration(Symbol* symbol) -> bool {
-  if (auto variable = symbol_cast<VariableSymbol>(symbol))
-    return variable->isThreadLocal();
-  if (auto field = symbol_cast<FieldSymbol>(symbol))
-    return field->isThreadLocal();
-  return false;
 }
 
 auto is_block_variable(Symbol* symbol) -> bool {

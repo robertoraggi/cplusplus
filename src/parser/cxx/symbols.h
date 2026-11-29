@@ -183,7 +183,8 @@ void rebuild_specialization_index(Symbol* symbol);
 
 [[nodiscard]] auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol*;
 
-[[nodiscard]] auto has_intervening_lambda_scope(Symbol* entity,
+[[nodiscard]] auto has_intervening_lambda_scope(const TypeTraits& traits,
+                                                Symbol* entity,
                                                 ScopeSymbol* scope) -> bool;
 
 [[nodiscard]] auto is_templated_class(ClassSymbol* classSymbol) -> bool;
@@ -214,11 +215,7 @@ void rebuild_specialization_index(Symbol* symbol);
 
 [[nodiscard]] auto is_inline_or_templated(FunctionSymbol* function) -> bool;
 
-[[nodiscard]] auto has_static_storage_duration(Symbol* symbol) -> bool;
-
 [[nodiscard]] auto is_threadgroup_variable(Symbol* symbol) -> bool;
-
-[[nodiscard]] auto has_thread_storage_duration(Symbol* symbol) -> bool;
 
 [[nodiscard]] auto is_block_variable(Symbol* symbol) -> bool;
 

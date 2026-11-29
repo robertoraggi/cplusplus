@@ -5829,7 +5829,7 @@ auto TypeChecker::Visitor::splicedConstruct(const Meta& meta)
   auto symbol = const_cast<Symbol*>(*entity);
   if (!visit(SpliceableEntity{traits}, symbol)) return nullptr;
   if (check.unit_->isPotentiallyEvaluated() &&
-      has_intervening_lambda_scope(symbol, check.scope_))
+      has_intervening_lambda_scope(traits, symbol, check.scope_))
     return nullptr;
   auto id = IdExpressionAST::create(arena);
   id->symbol = symbol;
@@ -5880,7 +5880,7 @@ void TypeChecker::Visitor::operator()(TypeIdReflectExpressionAST* ast) {
 void TypeChecker::Visitor::operator()(ReflectExpressionAST* ast) {
   Reflection{check.unit_}.check(ast);
   if (auto id = ast_cast<IdExpressionAST>(ast->expression);
-      id && has_intervening_lambda_scope(id->symbol, check.scope_))
+      id && has_intervening_lambda_scope(traits, id->symbol, check.scope_))
     error(ast->firstSourceLocation(),
           "reflection names a local entity across a lambda scope");
   check.deferImmediateConstantExpression(ast);

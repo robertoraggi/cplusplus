@@ -56,13 +56,6 @@
 namespace cxx {
 namespace {
 
-[[nodiscard]] auto declaresStaticThreadgroupStorage(Symbol* symbol) -> bool {
-  auto variable = symbol_cast<VariableSymbol>(symbol);
-  if (!variable) return false;
-  if (address_space(variable->type()) != kThreadgroupAddressSpace) return false;
-  return has_static_storage_duration(variable) ||
-         has_thread_storage_duration(variable);
-}
 auto redeclarationTypesEquivalent(TranslationUnit* unit,
                                   const Type* existingType,
                                   const Type* incomingType,
@@ -119,8 +112,9 @@ struct Binder::NextDiscriminator {
 
   [[nodiscard]] auto operator()(VariableSymbol* symbol) const -> int {
     if (symbol->isExtern()) return 0;
-    if (!has_static_storage_duration(symbol) &&
-        !has_thread_storage_duration(symbol))
+    auto traits = binder.unit_->typeTraits();
+    if (!traits.has_static_storage_duration(symbol) &&
+        !traits.has_thread_storage_duration(symbol))
       return 0;
     return localEntityNumber(symbol, DiscriminatorSequence::kLocalVariable);
   }
@@ -2786,7 +2780,7 @@ struct OdrUsedLocalFinder : ASTVisitor {
   void useConstantStorage(ExpressionAST*& expression, Symbol* symbol) {
     auto variable = symbol_cast<VariableSymbol>(symbol);
     if (!variable || !variable->constValue()) return;
-    if (has_static_storage_duration(variable)) return;
+    if (unit_->typeTraits().has_static_storage_duration(variable)) return;
     if (unit_->typeTraits().is_reference(variable->type())) return;
 
     auto callOperator = symbol_cast<FunctionSymbol>(point_);
@@ -5274,15 +5268,17 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   checkConstinitStorage(decl.specs, symbol, decl.location());
   symbol->setName(name);
   symbol->setType(type);
-  if (declaresVariableLengthArray(declarator, type) &&
-      (has_static_storage_duration(symbol) ||
-       has_thread_storage_duration(symbol)))
+  auto traits = unit_->typeTraits();
+  const auto staticOrThreadStorage =
+      traits.has_static_storage_duration(symbol) ||
+      traits.has_thread_storage_duration(symbol);
+  if (declaresVariableLengthArray(declarator, type) && staticOrThreadStorage)
     error(decl.location(), isC() ? "object with static or thread storage "
                                    "duration cannot have a variable length "
                                    "array type"
                                  : "array bound is not a constant expression");
-  if (address_space(type) && !has_static_storage_duration(symbol) &&
-      !has_thread_storage_duration(symbol) && !is_threadgroup_variable(symbol))
+  if (address_space(type) && !staticOrThreadStorage &&
+      !is_threadgroup_variable(symbol))
     error(decl.location(),
           "automatic variable cannot have an address space qualifier");
 
@@ -5294,7 +5290,7 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
 
   if (control()->memoryLayout()->deviceProfile() ==
           DeviceProfile::kVulkan11F32 &&
-      declaresStaticThreadgroupStorage(symbol))
+      address_space(type) == kThreadgroupAddressSpace && staticOrThreadStorage)
     error(decl.location(),
           "threadgroup storage cannot have static or thread storage duration");
 
@@ -5646,8 +5642,9 @@ void Binder::reportFunctionSpecifierOutsideFunctionDeclaration(
 void Binder::checkConstinitStorage(const DeclSpecs& specs, Symbol* symbol,
                                    SourceLocation location) {
   if (!specs.isConstinit || unit_->isInstantiatingTemplate()) return;
-  if (has_static_storage_duration(symbol)) return;
-  if (has_thread_storage_duration(symbol)) return;
+  auto traits = unit_->typeTraits();
+  if (traits.has_static_storage_duration(symbol)) return;
+  if (traits.has_thread_storage_duration(symbol)) return;
   error(location,
         "constinit can only be applied to a variable with static or thread "
         "storage duration");
