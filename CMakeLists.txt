@@ -144,6 +144,15 @@ if(CXX_ENABLE_MIMALLOC AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "WA
     )
 
     FetchContent_MakeAvailable(mimalloc)
+
+    if(MI_TRACK STREQUAL "VALGRIND" OR MI_TRACK_VALGRIND)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(mimalloc-obj PRIVATE -fvisibility=default)
+        endif()
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(mimalloc-obj PRIVATE -fno-tree-vectorize)
+        endif()
+    endif()
 else()
     set(CXX_ENABLE_MIMALLOC OFF)
 endif()
