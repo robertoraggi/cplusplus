@@ -8780,6 +8780,7 @@ auto Parser::lookat_designator() -> bool {
 
 auto Parser::lookat_array_designator() const -> bool {
   switch (LA(1).kind()) {
+    case TokenKind::T_COLON:
     case TokenKind::T_EQUAL:
     case TokenKind::T_DOT_DOT_DOT:
     case TokenKind::T_RBRACKET:

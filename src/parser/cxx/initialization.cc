@@ -492,13 +492,6 @@ void ElementInitChecker::checkInitializerList(const Type* type,
                       [] { return "initializer_list element"; });
 }
 
-[[nodiscard]] auto describeLane(const TypeTraits& traits, const Type* type)
-    -> std::string {
-  if (traits.is_vector(type)) return "vector element";
-  if (traits.is_complex(type)) return "complex component";
-  return "array element";
-}
-
 [[nodiscard]] auto describeAggregateElement(const TypeTraits& traits,
                                             Symbol* element,
                                             TypePrintOptions options = {})
@@ -1970,7 +1963,10 @@ void ListInitChecker::checkArrayElements(const Type* type,
       desigChecker.check(type, designated);
     } else {
       aggregateChecker.checkElementInit(initializer, elementType, [&] {
-        return describeLane(ctx.traits, type);
+        if (ctx.traits.is_vector(type)) return std::string("vector element");
+        if (ctx.traits.is_complex(type))
+          return std::string("complex component");
+        return std::string("array element");
       });
     }
 
