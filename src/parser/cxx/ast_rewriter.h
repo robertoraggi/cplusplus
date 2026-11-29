@@ -198,6 +198,9 @@ class [[nodiscard]] ASTRewriter {
   static void requirePotentiallyInvokedDestructors(TranslationUnit* unit,
                                                    FunctionSymbol* function);
 
+  static void requireCompleteDefinitionTypes(TranslationUnit* unit,
+                                             FunctionSymbol* function);
+
   static void requireDestructorOfType(TranslationUnit* unit, const Type* type);
 
   static void requireFunctionDefinition(TranslationUnit* unit,

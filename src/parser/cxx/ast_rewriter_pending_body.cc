@@ -378,6 +378,33 @@ void ASTRewriter::requirePotentiallyInvokedDestructors(
   }
 }
 
+void ASTRewriter::requireCompleteDefinitionTypes(TranslationUnit* unit,
+                                                 FunctionSymbol* function) {
+  if (!unit || !function || function->isDeleted()) return;
+  if (!unit->config().checkTypes) return;
+  auto functionType = type_cast<FunctionType>(function->type());
+  if (!functionType) return;
+  TypeTraits traits{unit};
+  auto isComplete = [&](const Type* type) {
+    if (!unqualified_cast<ClassType>(type)) return true;
+    return traits.require_complete_class(type);
+  };
+  if (!isComplete(functionType->returnType()))
+    unit->error(function->location(),
+                std::format("return type '{}' of a function definition is "
+                            "incomplete",
+                            to_diag_string(functionType->returnType())));
+  auto parameters = function->functionParameters();
+  if (!parameters) return;
+  for (auto parameter : parameters->members() | views::parameters) {
+    if (isComplete(parameter->type())) continue;
+    unit->error(parameter->location(),
+                std::format("parameter type '{}' of a function definition is "
+                            "incomplete",
+                            to_diag_string(parameter->type())));
+  }
+}
+
 void ASTRewriter::requireDestructorOfType(TranslationUnit* unit,
                                           const Type* type) {
   if (!unit || !type) return;
@@ -1046,6 +1073,7 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
 
     if (instantiatesATemplate) return finish();
 
+    requireCompleteDefinitionTypes(unit_, func);
     requirePotentiallyInvokedDestructors(unit_, func);
 
     return finish(rewriter.takeBodyErrors());
@@ -1098,6 +1126,7 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
     rewriter.binder_.resolveDeferredCaptures(func, statement);
   }
 
+  requireCompleteDefinitionTypes(unit_, func);
   requirePotentiallyInvokedDestructors(unit_, func);
 
   if (bodyErrors.empty() && !deferDiagnostics) {
