@@ -225,10 +225,14 @@ struct Codegen::InlineAsmBuilder {
     if (gen.traits.is_const(expression->type))
       return error(operand->firstSourceLocation(),
                    "asm output operand must be modifiable");
-    if (!isMemory && !gen.traits.is_scalar(expression->type))
-      return error(operand->firstSourceLocation(),
-                   "unsupported asm output operand type");
     auto type = gen.convertType(expression->type);
+    if (!isMemory && !gen.traits.is_scalar(expression->type)) {
+      auto integerType = registerIntegerType(expression->type);
+      if (!integerType)
+        return error(operand->firstSourceLocation(),
+                     "unsupported asm output operand type");
+      type = *integerType;
+    }
     auto bitField = gen.bitFieldAccess(expression);
     ir::ValueRef address;
     if (bitField) {
@@ -264,6 +268,44 @@ struct Codegen::InlineAsmBuilder {
     return true;
   }
 
+  [[nodiscard]] auto registerIntegerType(const Type* type) const
+      -> std::optional<ir::TypeRef> {
+    auto size = gen.control()->memoryLayout()->sizeOf(type);
+    if (!size) return std::nullopt;
+    switch (*size) {
+      case 1:
+        return gen.convertType(gen.control()->getUnsignedCharType());
+      case 2:
+        return gen.convertType(gen.control()->getUnsignedShortIntType());
+      case 4:
+        return gen.convertType(gen.control()->getUnsignedIntType());
+      case 8:
+        return gen.convertType(gen.control()->getUnsignedLongLongIntType());
+      default:
+        return std::nullopt;
+    }
+  }
+
+  [[nodiscard]] auto addAggregateInput(ExpressionAST* expression,
+                                       ir::ValueRef address,
+                                       const std::string& constraint) -> bool {
+    if (!is_glvalue(expression))
+      return error(expression->firstSourceLocation(),
+                   "unsupported asm input operand type");
+    auto integerType = registerIntegerType(expression->type);
+    if (!integerType) {
+      addConstraint("*" + constraint);
+      addArgument(address, gen.convertType(expression->type));
+      return true;
+    }
+    auto value =
+        gen.emitter_.load(expression->firstSourceLocation(), *integerType,
+                          address, gen.lvalueAccess(expression));
+    addConstraint(constraint);
+    addArgument(value);
+    return true;
+  }
+
   [[nodiscard]] auto addInput(AsmOperandAST* operand) -> bool {
     auto constraint = text(operand->constraintLiteral);
     if (!convertConstraint(constraint, operand->constraintLiteralLoc))
@@ -286,8 +328,7 @@ struct Codegen::InlineAsmBuilder {
       return true;
     }
     if (!gen.traits.is_scalar(expression->type))
-      return error(expression->firstSourceLocation(),
-                   "unsupported asm input operand type");
+      return addAggregateInput(expression, value.value, constraint);
     if (is_glvalue(expression) && !isBitFieldOperand(expression))
       value.value = gen.emitter_.load(
           expression->firstSourceLocation(), gen.convertType(expression->type),
