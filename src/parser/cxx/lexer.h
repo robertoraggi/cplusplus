@@ -53,6 +53,10 @@ class Lexer {
     return tokenKind_;
   }
 
+  auto nextOnSameLine() -> bool;
+
+  void skipToNextConditionalDirective();
+
   [[nodiscard]] auto tokenKind() const -> TokenKind { return tokenKind_; }
 
   [[nodiscard]] auto tokenLeadingSpace() const -> bool {
@@ -115,6 +119,7 @@ class Lexer {
   void skipBlockComment();
 
   [[nodiscard]] auto readToken() -> TokenKind;
+  [[nodiscard]] auto readTokenAfterSpaces() -> TokenKind;
   [[nodiscard]] auto skipSpaces() -> bool;
 
  private:

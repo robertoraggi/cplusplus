@@ -199,10 +199,18 @@ struct SourceFile {
   mutable unsigned lastLineOffset_ = ~0u;
   mutable unsigned lastOffset_ = 0;
   mutable std::uint32_t lastColumn_ = 0;
+  enum class HeaderGuardState : std::uint8_t {
+    kStart,
+    kSawIfndef,
+    kActive,
+    kClosed,
+    kDisqualified,
+  };
+
   mutable bool linesComputed = false;
-  TokVector tokens;
   std::string headerGuardName;
   int headerProtectionLevel = 0;
+  HeaderGuardState guardState = HeaderGuardState::kDisqualified;
   int id = 0;
   Token includedFrom;
   bool pragmaOnceProtected = false;
@@ -279,16 +287,15 @@ struct SourceFile {
     }
     return static_cast<std::uint32_t>(it - start);
   }
-
-  void releaseTokens() {
-    tokens.clear();
-    tokens.shrink_to_fit();
-  }
 };
+
+struct IdentEntry;
 
 struct ObjectMacro {
   std::string name;
   TokVector body;
+  std::vector<IdentEntry*> bodyIdents;
+  bool hasPaste = false;
 
   ObjectMacro(std::string name, TokVector body)
       : name(std::move(name)), body(std::move(body)) {}
@@ -298,7 +305,10 @@ struct FunctionMacro {
   std::string name;
   std::vector<std::string> formals;
   TokVector body;
+  std::vector<IdentEntry*> bodyIdents;
+  std::vector<std::int32_t> bodyParamIndex;
   bool variadic = false;
+  bool hasSpecial = false;
 
   FunctionMacro(std::string name, std::vector<std::string> formals,
                 TokVector body, bool variadic)
@@ -585,6 +595,104 @@ struct PreprocessingInteger {
   }
 }
 
+struct IdentEntry {
+  std::string spelling;
+  std::size_t hash = 0;
+  const Identifier* ident = nullptr;
+  std::unique_ptr<Macro> macro;
+  TokenKind keywordKind = TokenKind::T_IDENTIFIER;
+  int keywordAliasId = 0;
+  std::uint32_t keywordEpoch = 0;
+  bool tainted = false;
+  bool isPragmaOp = false;
+  bool isDefined = false;
+};
+
+class IdentTable {
+ public:
+  IdentTable() { slots_.assign(2048, Slot{}); }
+
+  [[nodiscard]] auto find(std::string_view text) const -> IdentEntry* {
+    if (slots_.empty()) return nullptr;
+    const auto hash = std::hash<std::string_view>{}(text);
+    const auto m = slots_.size() - 1;
+    for (auto index = slotOf(hash, m);; index = (index + 1) & m) {
+      const auto& slot = slots_[index];
+      if (!slot.entry) return nullptr;
+      if (slot.hash == hash && slot.entry->spelling == text) return slot.entry;
+    }
+  }
+
+  [[nodiscard]] auto get(std::string_view text) -> IdentEntry* {
+    const auto hash = std::hash<std::string_view>{}(text);
+    const auto m = slots_.size() - 1;
+    for (auto index = slotOf(hash, m);; index = (index + 1) & m) {
+      const auto& slot = slots_[index];
+      if (!slot.entry) {
+        if ((entries_.size() + 1) * 4 > slots_.size() * 3) {
+          grow();
+          return insertNew(text, hash);
+        }
+        auto& entry = entries_.emplace_back();
+        entry.spelling.assign(text);
+        entry.hash = hash;
+        entry.isPragmaOp = (text == "_Pragma");
+        entry.isDefined = (text == "defined");
+        slots_[index] = Slot{&entry, hash};
+        return &entry;
+      }
+      if (slot.hash == hash && slot.entry->spelling == text) return slot.entry;
+    }
+  }
+
+  [[nodiscard]] auto entries() -> std::deque<IdentEntry>& { return entries_; }
+  [[nodiscard]] auto entries() const -> const std::deque<IdentEntry>& {
+    return entries_;
+  }
+
+ private:
+  struct Slot {
+    IdentEntry* entry = nullptr;
+    std::size_t hash = 0;
+  };
+
+  [[nodiscard]] static auto slotOf(std::size_t hash, std::size_t mask)
+      -> std::size_t {
+    const auto mixed = static_cast<std::uint64_t>(hash) * 0x9e3779b97f4a7c15ull;
+    return static_cast<std::size_t>(mixed >> 16) & mask;
+  }
+
+  [[nodiscard]] auto insertNew(std::string_view text, std::size_t hash)
+      -> IdentEntry* {
+    const auto m = slots_.size() - 1;
+    auto index = slotOf(hash, m);
+    while (slots_[index].entry) index = (index + 1) & m;
+    auto& entry = entries_.emplace_back();
+    entry.spelling.assign(text);
+    entry.hash = hash;
+    entry.isPragmaOp = (text == "_Pragma");
+    entry.isDefined = (text == "defined");
+    slots_[index] = Slot{&entry, hash};
+    return &entry;
+  }
+
+  void grow() {
+    auto previous = std::move(slots_);
+    const auto newSize = std::max<std::size_t>(2048, previous.size() * 2);
+    slots_.assign(newSize, Slot{});
+    const auto m = newSize - 1;
+    for (const auto& slot : previous) {
+      if (!slot.entry) continue;
+      auto index = slotOf(slot.hash, m);
+      while (slots_[index].entry) index = (index + 1) & m;
+      slots_[index] = slot;
+    }
+  }
+
+  std::deque<IdentEntry> entries_;
+  std::vector<Slot> slots_;
+};
+
 }  // namespace
 
 struct Preprocessor::Private {
@@ -594,19 +702,27 @@ struct Preprocessor::Private {
     SourceFile* sourceFile = nullptr;
     fs::path currentPath;
     int includeDepth = 0;
-    const Identifier* untaintOnPop = nullptr;
+    IdentEntry* untaintOnPop = nullptr;
     TokVector ownedTokens;
+    std::unique_ptr<Lexer> lexer;
+    Tok pendingTok{};
+    bool hasPendingTok = false;
+    bool lexDone = false;
     const Tok* begin = nullptr;
     const Tok* end = nullptr;
     const Tok* pos = nullptr;
 
-    void initFromSourceFile() {
-      if (sourceFile && !sourceFile->tokens.empty()) {
-        begin = sourceFile->tokens.data();
-        end = begin + sourceFile->tokens.size();
-        pos = begin;
+    void initFromSourceFile(LanguageKind lang, bool keepComments) {
+      begin = end = pos = nullptr;
+      hasPendingTok = false;
+      lexDone = false;
+      if (sourceFile) {
+        lexer = std::make_unique<Lexer>(sourceFile->source, lang);
+        lexer->setPreprocessing(true);
+        lexer->setKeepComments(keepComments);
       } else {
-        begin = end = pos = nullptr;
+        lexer.reset();
+        lexDone = true;
       }
     }
 
@@ -648,10 +764,9 @@ struct Preprocessor::Private {
   std::vector<std::string> quoteIncludePaths_;
   std::vector<std::string> userIncludePaths_;
   std::vector<std::pair<std::string, bool>> includedFiles_;
-  std::unordered_map<std::string, Macro, TransparentStringHash,
-                     TransparentStringEqual>
-      macros_;
-  std::unordered_set<const cxx::Identifier*> taintedIdents_;
+  IdentTable idents_;
+  int taintedCount_ = 0;
+  std::uint32_t keywordEpoch_ = 1;
   std::unordered_map<std::string, Macro> builtinMacros_;
   std::unordered_map<std::string, std::string> ifndefProtectedFiles_;
   std::unordered_set<std::string> pragmaOnceProtectedFiles_;
@@ -850,7 +965,12 @@ struct Preprocessor::Private {
   [[nodiscard]] auto fileIdentity(const std::string& fileName) const
       -> const std::string&;
 
-  void releaseTokens(SourceFile* sourceFile);
+  void finishSourceFile(SourceFile* sourceFile);
+
+  [[nodiscard]] auto lexOneTok(Cursor& cursor, Tok& out) -> bool;
+  [[nodiscard]] auto lexOneTokOnSameLine(Cursor& cursor, Tok& out) -> bool;
+  void refillFileCursor(Cursor& cursor, bool skipMode);
+  [[nodiscard]] auto appendFileCursorTokens(Cursor& cursor) -> bool;
 
   [[nodiscard]] auto tokenize(const std::string_view& source, int sourceFile,
                               bool bol) -> TokVector;
@@ -919,26 +1039,23 @@ struct Preprocessor::Private {
   auto replaceIsDefinedMacro(Cursor& cursor, bool inConditionalExpression,
                              const EmitToken& emitToken) -> bool;
 
-  [[nodiscard]] auto expandMacro(Cursor& cursor) -> bool;
+  [[nodiscard]] auto expandMacro(Cursor& cursor, IdentEntry* entry) -> bool;
 
   [[nodiscard]] auto expandObjectLikeMacro(Cursor& cursor, const Macro* macro,
-                                           const cxx::Identifier* ident)
-      -> bool;
+                                           IdentEntry* entry) -> bool;
 
   [[nodiscard]] auto expandFunctionLikeMacro(Cursor& cursor, const Macro* macro,
-                                             const cxx::Identifier* ident)
-      -> bool;
+                                             IdentEntry* entry) -> bool;
 
-  [[nodiscard]] auto expandFunctionLikeMacroAcrossBoundary(
-      const Macro* macro, const cxx::Identifier* ident) -> bool;
+  [[nodiscard]] auto expandFunctionLikeMacroAcrossBoundary(const Macro* macro,
+                                                           IdentEntry* entry)
+      -> bool;
 
   struct FilteredArgs {
     TokVector tokens;
     const Tok* rest = nullptr;
+    bool closed = false;
   };
-
-  [[nodiscard]] auto hasDirectivesInArgRange(const Tok* lparen,
-                                             const Tok* end) const -> bool;
 
   [[nodiscard]] auto filterDirectivesInArgs(const Tok* lparen, const Tok* end)
       -> FilteredArgs;
@@ -958,8 +1075,69 @@ struct Preprocessor::Private {
 
   [[nodiscard]] auto stringize(const Tok* begin, const Tok* end) -> Tok;
 
-  [[nodiscard]] auto lookupMacro(const Tok& tk) const
-      -> std::pair<const Macro*, const cxx::Identifier*>;
+  [[nodiscard]] auto findIdent(std::string_view text) const -> IdentEntry* {
+    return idents_.find(text);
+  }
+
+  [[nodiscard]] auto getIdent(std::string_view text) -> IdentEntry* {
+    return idents_.get(text);
+  }
+
+  void prepareMacro(Macro& macro) {
+    if (auto* obj = std::get_if<ObjectMacro>(&macro)) {
+      obj->hasPaste = false;
+      obj->bodyIdents.assign(obj->body.size(), nullptr);
+      for (std::size_t i = 0; i < obj->body.size(); ++i) {
+        if (obj->body[i].is(TokenKind::T_HASH_HASH)) {
+          obj->hasPaste = true;
+        } else if (obj->body[i].is(TokenKind::T_IDENTIFIER)) {
+          obj->bodyIdents[i] = getIdent(getText(obj->body[i]));
+        }
+      }
+    } else if (auto* fn = std::get_if<FunctionMacro>(&macro)) {
+      fn->hasSpecial = false;
+      fn->bodyIdents.assign(fn->body.size(), nullptr);
+      fn->bodyParamIndex.assign(fn->body.size(), -1);
+      for (std::size_t i = 0; i < fn->body.size(); ++i) {
+        const auto& tok = fn->body[i];
+        if (tok.is(TokenKind::T_HASH) || tok.is(TokenKind::T_HASH_HASH)) {
+          fn->hasSpecial = true;
+        } else if (tok.is(TokenKind::T_IDENTIFIER)) {
+          auto text = getText(tok);
+          fn->bodyIdents[i] = getIdent(text);
+          if (fn->variadic && text == "__VA_OPT__") {
+            fn->hasSpecial = true;
+          } else if (fn->variadic && text == "__VA_ARGS__") {
+            fn->bodyParamIndex[i] =
+                static_cast<std::int32_t>(fn->formals.size());
+          } else {
+            for (std::size_t j = 0; j < fn->formals.size(); ++j) {
+              if (fn->formals[j] == text) {
+                fn->bodyParamIndex[i] = static_cast<std::int32_t>(j);
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  void setMacro(std::string_view name, Macro macro) {
+    prepareMacro(macro);
+    auto* entry = getIdent(name);
+    if (entry->macro) {
+      *entry->macro = std::move(macro);
+    } else {
+      entry->macro = std::make_unique<Macro>(std::move(macro));
+    }
+  }
+
+  void eraseMacro(std::string_view name) {
+    if (auto* entry = findIdent(name)) {
+      entry->macro.reset();
+    }
+  }
 
   [[nodiscard]] auto lookupMacroArgument(const Tok*& ts, const Tok* lineEnd,
                                          const Macro* macro,
@@ -994,6 +1172,8 @@ struct Preprocessor::Private {
   struct ParsedArgs {
     std::vector<TokRange> args;
     const Tok* rest = nullptr;
+    bool hasDirectives = false;
+    bool closed = false;
   };
 
   [[nodiscard]] auto parseArguments(const Tok* pos, const Tok* end,
@@ -1011,9 +1191,6 @@ struct Preprocessor::Private {
     return !error && std::filesystem::exists(status) &&
            !std::filesystem::is_directory(status);
   }
-
-  [[nodiscard]] auto checkHeaderProtection(const TokVector& tokens) const
-      -> std::string;
 
   [[nodiscard]] auto resolve(const Include& include, bool isIncludeNext) const
       -> std::optional<ResolveResult>;
@@ -1053,19 +1230,35 @@ struct Preprocessor::Private {
       -> std::vector<fs::path>;
 
   [[nodiscard]] auto isDefined(std::string_view id) const -> bool {
-    return macros_.contains(id);
+    auto* entry = findIdent(id);
+    return entry && entry->macro != nullptr;
   }
 
   [[nodiscard]] auto isDefined(const Tok& tok) const -> bool {
     return tok.is(TokenKind::T_IDENTIFIER) && isDefined(getText(tok));
   }
 
-  [[nodiscard]] auto isTainted(const cxx::Identifier* id) const -> bool {
-    return taintedIdents_.contains(id);
+  void taint(IdentEntry* entry) {
+    if (entry && !entry->tainted) {
+      entry->tainted = true;
+      ++taintedCount_;
+    }
   }
-
-  void taint(const cxx::Identifier* id) { taintedIdents_.insert(id); }
-  void untaint(const cxx::Identifier* id) { taintedIdents_.erase(id); }
+  void untaint(IdentEntry* entry) {
+    if (entry && entry->tainted) {
+      entry->tainted = false;
+      --taintedCount_;
+    }
+  }
+  void clearAllCursorsAndTaints() {
+    for (auto& c : cursors_) {
+      if (c.untaintOnPop) untaint(c.untaintOnPop);
+      if (c.kind == Cursor::ExpansionCursor && !c.ownedTokens.empty()) {
+        releaseExpansionBuffer(std::move(c.ownedTokens));
+      }
+    }
+    cursors_.clear();
+  }
 
   [[nodiscard]] auto isStringLiteral(TokenKind kind) const -> bool {
     switch (kind) {
@@ -1211,7 +1404,7 @@ struct Preprocessor::Private {
       std::function<auto(MacroExpansionContext)->TokVector> expand) {
     auto macro = BuiltinObjectMacro(std::string(name), std::move(expand));
     builtinMacros_.insert_or_assign(std::string(name), macro);
-    macros_.insert_or_assign(std::string(name), std::move(macro));
+    setMacro(name, std::move(macro));
   }
 
   void adddBuiltinFunctionMacro(
@@ -1219,7 +1412,7 @@ struct Preprocessor::Private {
       std::function<auto(MacroExpansionContext)->TokVector> expand) {
     auto macro = BuiltinFunctionMacro(std::string(name), std::move(expand));
     builtinMacros_.insert_or_assign(std::string(name), macro);
-    macros_.insert_or_assign(std::string(name), std::move(macro));
+    setMacro(name, std::move(macro));
   }
 
   [[nodiscard]] auto hasCppAttributeExpression(
@@ -1228,7 +1421,8 @@ struct Preprocessor::Private {
   [[nodiscard]] auto shouldInsertCodeCompletionBefore(
       const Tok& tk, std::string_view text) const -> bool;
 
-  void finalizeToken(std::vector<Token>& tokens, const Tok& tk);
+  void finalizeToken(std::vector<Token>& tokens, const Tok& tk,
+                     IdentEntry* entry = nullptr);
 
   void print(const Tok* begin, const Tok* end,
              std::format_context::iterator& out) const;
@@ -1511,8 +1705,6 @@ auto Preprocessor::Private::createSourceFile(std::string fileName,
   sourceFileIndex_[sourceFile->fileName] = sourceFile;
   sourceFile->identity = fileIdentity(sourceFile->fileName);
 
-  sourceFile->tokens = tokenize(sourceFile->source, sourceFileId, true);
-
   return sourceFile;
 }
 
@@ -1530,7 +1722,7 @@ void Preprocessor::Private::enterIncludedFile(SourceFile* sourceFile,
   fileCursor.sourceFile = sourceFile;
   fileCursor.currentPath = fs::path(sourceFile->fileName).parent_path();
   fileCursor.includeDepth = includeDepth_ + 1;
-  fileCursor.initFromSourceFile();
+  fileCursor.initFromSourceFile(language_, commentHandler_ != nullptr);
   cursors_.push_back(std::move(fileCursor));
   includedFiles_.emplace_back(sourceFile->fileName, isSystemHeader);
 
@@ -1538,10 +1730,199 @@ void Preprocessor::Private::enterIncludedFile(SourceFile* sourceFile,
     willIncludeHeader_(sourceFile->fileName, includeDepth_ + 1);
 }
 
+auto Preprocessor::Private::lexOneTok(Cursor& cursor, Tok& out) -> bool {
+  auto& lex = *cursor.lexer;
+  const int sourceFileId = cursor.sourceFile->id;
+  for (;;) {
+    lex();
+    if (lex.tokenKind() == TokenKind::T_COMMENT) {
+      if (commentHandler_) {
+        TokenValue tokenValue{};
+        auto tokenText =
+            cursor.sourceFile->source.substr(lex.tokenPos(), lex.tokenLength());
+        tokenValue.literalValue = control_->commentLiteral(tokenText);
+        Token token(lex.tokenKind(), lex.tokenPos(), lex.tokenLength(),
+                    tokenValue);
+        token.setFileId(sourceFileId);
+        token.setLeadingSpace(lex.tokenLeadingSpace());
+        token.setStartOfLine(lex.tokenStartOfLine());
+        commentHandler_->handleComment(preprocessor_, token);
+      }
+      continue;
+    }
+    out = makeTok(lex, sourceFileId);
+    if (!lex.tokenIsClean()) {
+      out.dirty = true;
+      out.textIndex = addText(std::move(lex.text()));
+    }
+    return out.kind != TokenKind::T_EOF_SYMBOL;
+  }
+}
+
+auto Preprocessor::Private::lexOneTokOnSameLine(Cursor& cursor, Tok& out)
+    -> bool {
+  auto& lex = *cursor.lexer;
+  const int sourceFileId = cursor.sourceFile->id;
+  for (;;) {
+    if (!lex.nextOnSameLine()) return false;
+    if (lex.tokenKind() == TokenKind::T_COMMENT) {
+      if (commentHandler_) {
+        TokenValue tokenValue{};
+        auto tokenText =
+            cursor.sourceFile->source.substr(lex.tokenPos(), lex.tokenLength());
+        tokenValue.literalValue = control_->commentLiteral(tokenText);
+        Token token(lex.tokenKind(), lex.tokenPos(), lex.tokenLength(),
+                    tokenValue);
+        token.setFileId(sourceFileId);
+        token.setLeadingSpace(lex.tokenLeadingSpace());
+        token.setStartOfLine(lex.tokenStartOfLine());
+        commentHandler_->handleComment(preprocessor_, token);
+      }
+      continue;
+    }
+    out = makeTok(lex, sourceFileId);
+    if (!lex.tokenIsClean()) {
+      out.dirty = true;
+      out.textIndex = addText(std::move(lex.text()));
+    }
+    return out.kind != TokenKind::T_EOF_SYMBOL;
+  }
+}
+
+void Preprocessor::Private::refillFileCursor(Cursor& cursor, bool skipMode) {
+  if (cursor.lexDone || !cursor.lexer) return;
+  if (cursor.ownedTokens.capacity() == 0) {
+    cursor.ownedTokens = acquireExpansionBuffer();
+  } else {
+    cursor.ownedTokens.clear();
+  }
+
+  const bool allowFastSkip = skipMode && !commentHandler_ &&
+                             !(codeCompletionLocation_.has_value() &&
+                               cursor.sourceFile->id == mainSourceFileId_);
+
+  Tok first;
+  if (cursor.hasPendingTok) {
+    if (allowFastSkip &&
+        !(cursor.pendingTok.bol && cursor.pendingTok.is(TokenKind::T_HASH))) {
+      cursor.hasPendingTok = false;
+      cursor.lexer->skipToNextConditionalDirective();
+      (void)lexOneTok(cursor, first);
+    } else {
+      first = cursor.pendingTok;
+      cursor.hasPendingTok = false;
+    }
+  } else {
+    if (allowFastSkip) {
+      cursor.lexer->skipToNextConditionalDirective();
+    }
+    (void)lexOneTok(cursor, first);
+  }
+
+  cursor.ownedTokens.push_back(first);
+
+  if (first.is(TokenKind::T_EOF_SYMBOL)) {
+    cursor.lexDone = true;
+    cursor.initFromOwned();
+    return;
+  }
+
+  if (first.bol && first.is(TokenKind::T_HASH)) {
+    Tok nextTk;
+    while (lexOneTokOnSameLine(cursor, nextTk)) {
+      cursor.ownedTokens.push_back(nextTk);
+    }
+    cursor.initFromOwned();
+    return;
+  }
+
+  if (skipMode) {
+    Tok nextTk;
+    while (lexOneTokOnSameLine(cursor, nextTk)) {
+      cursor.ownedTokens.push_back(nextTk);
+    }
+    cursor.initFromOwned();
+    return;
+  }
+
+  constexpr std::size_t kChunkLimit = 4096;
+  for (;;) {
+    Tok nextTk;
+    const bool more = lexOneTok(cursor, nextTk);
+    if (!more) {
+      cursor.ownedTokens.push_back(nextTk);
+      cursor.lexDone = true;
+      break;
+    }
+    if ((nextTk.bol && nextTk.is(TokenKind::T_HASH)) ||
+        (cursor.ownedTokens.size() >= kChunkLimit && nextTk.bol)) {
+      cursor.pendingTok = nextTk;
+      cursor.hasPendingTok = true;
+      break;
+    }
+    cursor.ownedTokens.push_back(nextTk);
+  }
+
+  cursor.initFromOwned();
+}
+
+auto Preprocessor::Private::appendFileCursorTokens(Cursor& cursor) -> bool {
+  if (cursor.kind != Cursor::FileCursor || cursor.lexDone || !cursor.lexer) {
+    return false;
+  }
+  const std::size_t posOffset =
+      cursor.begin ? static_cast<std::size_t>(cursor.pos - cursor.begin) : 0;
+  if (posOffset > 0) {
+    cursor.ownedTokens.erase(cursor.ownedTokens.begin(),
+                             cursor.ownedTokens.begin() + posOffset);
+  }
+  const std::size_t beforeSize = cursor.ownedTokens.size();
+
+  Tok first;
+  if (cursor.hasPendingTok) {
+    first = cursor.pendingTok;
+    cursor.hasPendingTok = false;
+  } else {
+    (void)lexOneTok(cursor, first);
+  }
+
+  cursor.ownedTokens.push_back(first);
+  if (first.is(TokenKind::T_EOF_SYMBOL)) {
+    cursor.lexDone = true;
+  } else if (first.bol && first.is(TokenKind::T_HASH)) {
+    Tok nextTk;
+    while (lexOneTokOnSameLine(cursor, nextTk)) {
+      cursor.ownedTokens.push_back(nextTk);
+    }
+  } else {
+    constexpr std::size_t kChunkLimit = 4096;
+    const std::size_t targetSize = beforeSize + kChunkLimit;
+    for (;;) {
+      Tok nextTk;
+      const bool more = lexOneTok(cursor, nextTk);
+      if (!more) {
+        cursor.ownedTokens.push_back(nextTk);
+        cursor.lexDone = true;
+        break;
+      }
+      if ((nextTk.bol && nextTk.is(TokenKind::T_HASH)) ||
+          (cursor.ownedTokens.size() >= targetSize && nextTk.bol)) {
+        cursor.pendingTok = nextTk;
+        cursor.hasPendingTok = true;
+        break;
+      }
+      cursor.ownedTokens.push_back(nextTk);
+    }
+  }
+
+  cursor.initFromOwned();
+  return cursor.ownedTokens.size() > beforeSize;
+}
+
 auto Preprocessor::Private::tokenize(const std::string_view& source,
                                      int sourceFile, bool bol) -> TokVector {
   cxx::Lexer lex(source, language_);
-  lex.setKeepComments(true);
+  lex.setKeepComments(commentHandler_ != nullptr);
   lex.setPreprocessing(true);
 
   TokVector tokens;
@@ -1861,12 +2242,17 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
       !(ignoreComma && formalCount == 0)) {
     ++pos;
     result.rest = pos;
+    result.closed = true;
     return result;
   }
 
   auto skipArg = [&](bool skipComma) -> const Tok* {
     int depth = 0;
     while (pos < end) {
+      if (pos->bol && pos->is(TokenKind::T_HASH)) {
+        result.hasDirectives = true;
+        return pos;
+      }
       if (pos->is(TokenKind::T_LPAREN)) {
         ++depth;
       } else if (pos->is(TokenKind::T_RPAREN)) {
@@ -1882,16 +2268,21 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
 
   auto startArg = pos;
   skipArg(ignoreComma && formalCount == 0);
+  if (result.hasDirectives) return result;
   result.args.push_back({startArg, pos});
 
   while (pos < end && pos->is(TokenKind::T_COMMA)) {
     ++pos;
     startArg = pos;
     skipArg(ignoreComma && result.args.size() >= formalCount);
+    if (result.hasDirectives) return result;
     result.args.push_back({startArg, pos});
   }
 
-  if (pos < end && pos->is(TokenKind::T_RPAREN)) ++pos;
+  if (pos < end && pos->is(TokenKind::T_RPAREN)) {
+    ++pos;
+    result.closed = true;
+  }
 
   result.rest = pos;
   return result;
@@ -1936,21 +2327,6 @@ auto Preprocessor::Private::merge(const Tok& left, const Tok& right) -> Tok {
   tok.offset = left.offset;
   tok.noexpand = false;
   return tok;
-}
-
-auto Preprocessor::Private::lookupMacro(const Tok& tk) const
-    -> std::pair<const Macro*, const cxx::Identifier*> {
-  if (tk.isNot(TokenKind::T_IDENTIFIER)) return {nullptr, nullptr};
-  if (tk.noexpand) return {nullptr, nullptr};
-
-  auto text = getText(tk);
-  if (auto it = macros_.find(text); it != macros_.end()) {
-    auto ident = control_->getIdentifier(text);
-    if (!isTainted(ident)) {
-      return {&it->second, ident};
-    }
-  }
-  return {nullptr, nullptr};
 }
 
 auto Preprocessor::Private::lookupMacroArgument(
@@ -2006,7 +2382,7 @@ auto Preprocessor::Private::substitute(
     const Tok& pointOfSubstitution, const Macro* macro,
     const std::vector<TokRange>& actuals,
     const std::vector<TokRange>& expandedActuals) -> TokVector {
-  TokVector os;
+  TokVector os = acquireExpansionBuffer();
 
   auto appendToken = [&](const Tok& tk) {
     if (tk.isFromMacroBody) {
@@ -2029,6 +2405,54 @@ auto Preprocessor::Private::substitute(
       os[start].bol = parameter->bol;
     }
   };
+
+  if (const auto* fn = std::get_if<FunctionMacro>(macro);
+      fn && !fn->hasSpecial) {
+    const auto count = fn->body.empty() ? 0 : fn->body.size() - 1;
+    os.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto pIdx = fn->bodyParamIndex[i];
+      if (pIdx >= 0) {
+        if (static_cast<std::size_t>(pIdx) < expandedActuals.size()) {
+          auto [ab, ae] = expandedActuals[pIdx];
+          if (ab && ab < ae) {
+            const auto start = os.size();
+            for (auto it = ab; it < ae; ++it) {
+              auto copyTk = *it;
+              if (copyTk.isFromMacroBody) {
+                copyTk.sourceFile = pointOfSubstitution.sourceFile;
+                copyTk.offset = pointOfSubstitution.offset;
+                copyTk.length = pointOfSubstitution.length;
+              }
+              if (taintedCount_ > 0 && copyTk.is(TokenKind::T_IDENTIFIER) &&
+                  !copyTk.noexpand) {
+                if (auto* e = findIdent(getText(copyTk));
+                    e && e->tainted && e->macro) {
+                  copyTk.noexpand = true;
+                }
+              }
+              os.push_back(copyTk);
+            }
+            if (start < os.size()) {
+              os[start].space = fn->body[i].space;
+              os[start].bol = fn->body[i].bol;
+            }
+          }
+        }
+        continue;
+      }
+      auto copyTk = fn->body[i];
+      copyTk.sourceFile = pointOfSubstitution.sourceFile;
+      copyTk.offset = pointOfSubstitution.offset;
+      copyTk.length = pointOfSubstitution.length;
+      if (taintedCount_ > 0 && !copyTk.noexpand && fn->bodyIdents[i] &&
+          fn->bodyIdents[i]->tainted && fn->bodyIdents[i]->macro) {
+        copyTk.noexpand = true;
+      }
+      os.push_back(copyTk);
+    }
+    return os;
+  }
 
   const TokVector* macroBody = getMacroBody(*macro);
   if (!macroBody) return os;
@@ -2164,12 +2588,15 @@ auto Preprocessor::Private::substitute(
     ++ts;
   }
 
-  for (auto& tok : os) {
-    if (tok.is(TokenKind::T_IDENTIFIER) && !tok.noexpand) {
-      auto text = getText(tok);
-      if (!text.empty() && macros_.contains(text) &&
-          isTainted(control_->getIdentifier(text))) {
-        tok.noexpand = true;
+  if (taintedCount_ > 0) {
+    for (auto& tok : os) {
+      if (tok.is(TokenKind::T_IDENTIFIER) && !tok.noexpand) {
+        auto text = getText(tok);
+        if (!text.empty()) {
+          if (auto* e = findIdent(text); e && e->tainted && e->macro) {
+            tok.noexpand = true;
+          }
+        }
       }
     }
   }
@@ -2177,31 +2604,37 @@ auto Preprocessor::Private::substitute(
   return os;
 }
 
-auto Preprocessor::Private::expandMacro(Cursor& cursor) -> bool {
-  auto& tk = cursor.current();
-  auto [macro, ident] = lookupMacro(tk);
+auto Preprocessor::Private::expandMacro(Cursor& cursor, IdentEntry* entry)
+    -> bool {
+  const Macro* macro = entry->macro.get();
   if (!macro) return false;
 
   struct ExpandMacro {
     Private& self;
     Cursor& cursor;
     const Macro* macro = nullptr;
-    const cxx::Identifier* ident = nullptr;
+    IdentEntry* entry = nullptr;
 
     auto operator()(const ObjectMacro&) -> bool {
-      return self.expandObjectLikeMacro(cursor, macro, ident);
+      return self.expandObjectLikeMacro(cursor, macro, entry);
     }
 
     auto operator()(const FunctionMacro&) -> bool {
-      const Tok* peek = cursor.pos + 1;
-      while (peek < cursor.end && peek->is(TokenKind::T_IDENTIFIER) &&
-             peek->noexpand)
-        ++peek;
-      if (peek >= cursor.end) {
-        return self.expandFunctionLikeMacroAcrossBoundary(macro, ident);
+      for (;;) {
+        const Tok* peek = cursor.pos + 1;
+        while (peek < cursor.end && peek->is(TokenKind::T_IDENTIFIER) &&
+               peek->noexpand)
+          ++peek;
+        if (peek < cursor.end) {
+          if (peek->isNot(TokenKind::T_LPAREN)) return false;
+          return self.expandFunctionLikeMacro(cursor, macro, entry);
+        }
+        if (cursor.kind == Cursor::FileCursor && !cursor.lexDone &&
+            self.appendFileCursorTokens(cursor)) {
+          continue;
+        }
+        return self.expandFunctionLikeMacroAcrossBoundary(macro, entry);
       }
-      if (peek->isNot(TokenKind::T_LPAREN)) return false;
-      return self.expandFunctionLikeMacro(cursor, macro, ident);
     }
 
     auto operator()(const BuiltinObjectMacro& m) -> bool {
@@ -2224,11 +2657,22 @@ auto Preprocessor::Private::expandMacro(Cursor& cursor) -> bool {
     }
 
     auto operator()(const BuiltinFunctionMacro& m) -> bool {
+      while (cursor.pos + 1 >= cursor.end &&
+             cursor.kind == Cursor::FileCursor && !cursor.lexDone &&
+             self.appendFileCursorTokens(cursor)) {
+      }
       const Tok* peek = cursor.pos + 1;
       if (peek >= cursor.end || peek->isNot(TokenKind::T_LPAREN)) return false;
 
-      auto argsResult =
-          self.parseArguments(cursor.pos + 1, cursor.end, 0, true);
+      ParsedArgs argsResult;
+      for (;;) {
+        argsResult = self.parseArguments(cursor.pos + 1, cursor.end, 0, true);
+        if (argsResult.closed) break;
+        if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
+            !self.appendFileCursorTokens(cursor)) {
+          break;
+        }
+      }
 
       MacroExpansionContext ctx{
           .tok = &cursor.current(),
@@ -2250,18 +2694,41 @@ auto Preprocessor::Private::expandMacro(Cursor& cursor) -> bool {
     }
   };
 
-  return std::visit(ExpandMacro{*this, cursor, macro, ident}, *macro);
+  return std::visit(ExpandMacro{*this, cursor, macro, entry}, *macro);
 }
 
 auto Preprocessor::Private::expandObjectLikeMacro(Cursor& cursor,
                                                   const Macro* m,
-                                                  const cxx::Identifier* ident)
-    -> bool {
+                                                  IdentEntry* entry) -> bool {
   const auto& tk = cursor.current();
+  const auto* obj = std::get_if<ObjectMacro>(m);
 
-  taint(ident);
+  if (obj && obj->body.size() <= 1) {
+    cursor.advance();
+    return true;
+  }
 
-  auto expanded = substitute(tk, m, {}, {});
+  taint(entry);
+
+  TokVector expanded;
+  if (obj && !obj->hasPaste) {
+    const auto count = obj->body.size() - 1;
+    expanded = acquireExpansionBuffer();
+    expanded.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      auto copyTk = obj->body[i];
+      copyTk.sourceFile = tk.sourceFile;
+      copyTk.offset = tk.offset;
+      copyTk.length = tk.length;
+      if (!copyTk.noexpand && obj->bodyIdents[i] &&
+          obj->bodyIdents[i]->tainted && obj->bodyIdents[i]->macro) {
+        copyTk.noexpand = true;
+      }
+      expanded.push_back(copyTk);
+    }
+  } else {
+    expanded = substitute(tk, m, {}, {});
+  }
 
   if (!expanded.empty()) {
     expanded.front().space = tk.space;
@@ -2272,30 +2739,12 @@ auto Preprocessor::Private::expandObjectLikeMacro(Cursor& cursor,
 
   Cursor ec;
   ec.kind = Cursor::ExpansionCursor;
-  ec.untaintOnPop = ident;
+  ec.untaintOnPop = entry;
   ec.ownedTokens = std::move(expanded);
   ec.initFromOwned();
   cursors_.push_back(std::move(ec));
 
   return true;
-}
-
-auto Preprocessor::Private::hasDirectivesInArgRange(const Tok* lparen,
-                                                    const Tok* end) const
-    -> bool {
-  if (lparen >= end || lparen->isNot(TokenKind::T_LPAREN)) return false;
-  const Tok* pos = lparen + 1;
-  int depth = 0;
-  while (pos < end) {
-    if (pos->is(TokenKind::T_RPAREN) && depth == 0) return false;
-    if (pos->is(TokenKind::T_LPAREN))
-      ++depth;
-    else if (pos->is(TokenKind::T_RPAREN))
-      --depth;
-    if (pos->bol && pos->is(TokenKind::T_HASH)) return true;
-    ++pos;
-  }
-  return false;
 }
 
 void Preprocessor::Private::handleConditionalDirective(
@@ -2421,6 +2870,7 @@ auto Preprocessor::Private::filterDirectivesInArgs(const Tok* lparen,
     if (pos->is(TokenKind::T_RPAREN) && parenDepth == 0) {
       result.tokens.push_back(*pos);
       result.rest = pos + 1;
+      result.closed = true;
       break;
     }
 
@@ -2465,8 +2915,9 @@ auto Preprocessor::Private::filterDirectivesInArgs(const Tok* lparen,
   return result;
 }
 
-auto Preprocessor::Private::expandFunctionLikeMacro(
-    Cursor& cursor, const Macro* m, const cxx::Identifier* ident) -> bool {
+auto Preprocessor::Private::expandFunctionLikeMacro(Cursor& cursor,
+                                                    const Macro* m,
+                                                    IdentEntry* entry) -> bool {
   const auto macro = std::get_if<FunctionMacro>(m);
   if (!macro) return false;
 
@@ -2474,29 +2925,41 @@ auto Preprocessor::Private::expandFunctionLikeMacro(
 
   auto tk = cursor.current();
 
+  ParsedArgs argsResult;
+  for (;;) {
+    argsResult = parseArguments(cursor.pos + 1, cursor.end,
+                                macro->formals.size(), macro->variadic);
+    if (argsResult.hasDirectives || argsResult.closed) break;
+    if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
+        !appendFileCursorTokens(cursor)) {
+      break;
+    }
+  }
+
   FilteredArgs filteredArgs;
   const Tok* originalRest = nullptr;
 
-  if (hasDirectivesInArgRange(cursor.pos + 1, cursor.end)) {
-    filteredArgs = filterDirectivesInArgs(cursor.pos + 1, cursor.end);
+  if (argsResult.hasDirectives) {
+    for (;;) {
+      filteredArgs = filterDirectivesInArgs(cursor.pos + 1, cursor.end);
+      if (filteredArgs.closed) break;
+      if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
+          !appendFileCursorTokens(cursor)) {
+        break;
+      }
+    }
     originalRest = filteredArgs.rest;
+    if (!filteredArgs.tokens.empty()) {
+      argsResult = parseArguments(
+          filteredArgs.tokens.data(),
+          filteredArgs.tokens.data() + filteredArgs.tokens.size(),
+          macro->formals.size(), macro->variadic);
+    }
   }
 
-  const Tok* argBegin;
-  const Tok* argEnd;
-  if (!filteredArgs.tokens.empty()) {
-    argBegin = filteredArgs.tokens.data();
-    argEnd = filteredArgs.tokens.data() + filteredArgs.tokens.size();
-  } else {
-    argBegin = cursor.pos + 1;
-    argEnd = cursor.end;
-  }
-
-  auto argsResult =
-      parseArguments(argBegin, argEnd, macro->formals.size(), macro->variadic);
   if (!argsResult.rest) return false;
 
-  auto actuals = argsResult.args;
+  auto actuals = std::move(argsResult.args);
   auto rest = originalRest ? originalRest : argsResult.rest;
 
   const auto argumentCount = invocationArgumentCount(*macro, actuals.size());
@@ -2510,14 +2973,32 @@ auto Preprocessor::Private::expandFunctionLikeMacro(
   std::vector<TokVector> expandedArgStorage;
   expandedArgStorage.reserve(actuals.size());
   for (const auto& [ab, ae] : actuals) {
-    expandedArgStorage.push_back(expandTokens(ab, ae, false));
-    auto& v = expandedArgStorage.back();
-    expandedArgs.push_back({v.data(), v.data() + v.size()});
+    bool needsExpand = false;
+    for (const Tok* p = ab; p < ae; ++p) {
+      if (p->is(TokenKind::T_IDENTIFIER) && !p->noexpand) {
+        if (auto* e = findIdent(getText(*p));
+            e && (e->isPragmaOp || (e->macro && !e->tainted))) {
+          needsExpand = true;
+          break;
+        }
+      }
+    }
+    if (!needsExpand) {
+      expandedArgs.push_back({ab, ae});
+    } else {
+      expandedArgStorage.push_back(expandTokens(ab, ae, false));
+      auto& v = expandedArgStorage.back();
+      expandedArgs.push_back({v.data(), v.data() + v.size()});
+    }
   }
 
-  taint(ident);
+  taint(entry);
 
   auto expanded = substitute(tk, m, actuals, expandedArgs);
+
+  for (auto& buf : expandedArgStorage) {
+    if (buf.capacity() > 0) releaseExpansionBuffer(std::move(buf));
+  }
 
   if (!expanded.empty()) {
     expanded.front().space = tk.space;
@@ -2526,9 +3007,15 @@ auto Preprocessor::Private::expandFunctionLikeMacro(
 
   cursors_[cursorIndex].pos = rest;
 
+  if (expanded.empty()) {
+    untaint(entry);
+    releaseExpansionBuffer(std::move(expanded));
+    return true;
+  }
+
   Cursor ec;
   ec.kind = Cursor::ExpansionCursor;
-  ec.untaintOnPop = ident;
+  ec.untaintOnPop = entry;
   ec.ownedTokens = std::move(expanded);
   ec.initFromOwned();
   cursors_.push_back(std::move(ec));
@@ -2537,12 +3024,12 @@ auto Preprocessor::Private::expandFunctionLikeMacro(
 }
 
 auto Preprocessor::Private::expandFunctionLikeMacroAcrossBoundary(
-    const Macro* macro, const cxx::Identifier* ident) -> bool {
+    const Macro* macro, IdentEntry* entry) -> bool {
   if (!spliceAcrossCursorBoundary(true)) return false;
 
   auto& target = cursors_.back();
 
-  return expandFunctionLikeMacro(target, macro, ident);
+  return expandFunctionLikeMacro(target, macro, entry);
 }
 
 auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
@@ -2555,6 +3042,10 @@ auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
 
   while (true) {
     auto& ancestor = cursors_[parentIdx];
+    if (ancestor.kind == Cursor::FileCursor && ancestor.atEnd() &&
+        !ancestor.lexDone) {
+      refillFileCursor(ancestor, false);
+    }
     parentPeek = ancestor.pos;
     if (requireLeftParen) {
       while (parentPeek < ancestor.end &&
@@ -2593,7 +3084,9 @@ auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
 
   while (cursors_.size() > parentIdx + 1) {
     auto untaintId = cursors_.back().untaintOnPop;
+    auto owned = std::move(cursors_.back().ownedTokens);
     cursors_.pop_back();
+    if (owned.capacity() > 0) releaseExpansionBuffer(std::move(owned));
     if (untaintId) untaint(untaintId);
   }
 
@@ -2607,7 +3100,7 @@ auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
 auto Preprocessor::Private::expandTokens(const Tok* begin, const Tok* end,
                                          bool inConditionalExpression)
     -> TokVector {
-  TokVector result;
+  TokVector result = acquireExpansionBuffer();
 
   auto baseDepth = cursors_.size();
 
@@ -2623,13 +3116,15 @@ auto Preprocessor::Private::expandTokens(const Tok* begin, const Tok* end,
     auto& cur = cursors_.back();
     if (cur.atEnd() || cur.current().is(TokenKind::T_EOF_SYMBOL)) {
       auto id = cur.untaintOnPop;
+      auto owned = std::move(cur.ownedTokens);
       cursors_.pop_back();
+      if (owned.capacity() > 0) releaseExpansionBuffer(std::move(owned));
       if (id) untaint(id);
       continue;
     }
 
     expandOne(cursors_.back(), inConditionalExpression,
-              [&](const Tok& tok) { result.push_back(tok); });
+              [&](const Tok& tok, IdentEntry*) { result.push_back(tok); });
   }
 
   return result;
@@ -2641,18 +3136,23 @@ void Preprocessor::Private::expandOne(Cursor& cursor,
                                       const EmitToken& emitToken) {
   if (cursor.atEnd()) return;
 
-  if (inConditionalExpression) {
-    if (replaceIsDefinedMacro(cursor, inConditionalExpression, emitToken))
-      return;
+  const auto& tok = cursor.current();
+  if (tok.is(TokenKind::T_IDENTIFIER)) {
+    auto* entry = getIdent(getText(tok));
+    if (inConditionalExpression && entry->isDefined) {
+      if (replaceIsDefinedMacro(cursor, inConditionalExpression, emitToken))
+        return;
+    }
+    if (!tok.noexpand) {
+      if (entry->isPragmaOp && expandPragmaOperator(cursor, emitToken)) return;
+      if (entry->macro && !entry->tainted && expandMacro(cursor, entry)) return;
+    }
+    emitToken(tok, entry);
+    cursor.advance();
+    return;
   }
 
-  if (cursor.current().is(TokenKind::T_IDENTIFIER) &&
-      !cursor.current().noexpand) {
-    if (expandPragmaOperator(cursor, emitToken)) return;
-    if (expandMacro(cursor)) return;
-  }
-
-  emitToken(cursor.current());
+  emitToken(tok, nullptr);
   cursor.advance();
 }
 
@@ -2687,7 +3187,7 @@ auto Preprocessor::Private::replaceIsDefinedMacro(Cursor& cursor,
   tk.sourceFile = start.sourceFile;
   tk.space = start.space;
   tk.bol = start.bol;
-  emitToken(tk);
+  emitToken(tk, nullptr);
 
   return true;
 }
@@ -2706,7 +3206,9 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
       auto& cur = cursors_.back();
       if (cur.atEnd() || cur.current().is(TokenKind::T_EOF_SYMBOL)) {
         auto id = cur.untaintOnPop;
+        auto owned = std::move(cur.ownedTokens);
         cursors_.pop_back();
+        if (owned.capacity() > 0) releaseExpansionBuffer(std::move(owned));
         if (id) untaint(id);
         continue;
       }
@@ -2719,12 +3221,20 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
   currentPath_ = cursor.currentPath;
   includeDepth_ = cursor.includeDepth;
 
-  while (!cursor.atEnd()) {
+  for (;;) {
+    if (cursor.atEnd()) {
+      if (cursor.lexDone) break;
+      refillFileCursor(cursor, std::get<0>(state()));
+      if (cursor.atEnd()) break;
+    }
     if (cursor.current().is(TokenKind::T_EOF_SYMBOL)) break;
 
     const auto [skipping, evaluating] = state();
 
     if (cursor.current().bol && cursor.current().is(TokenKind::T_HASH)) {
+      if (source->guardState == SourceFile::HeaderGuardState::kClosed) {
+        source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+      }
       auto directiveStart = cursor.pos;
       const auto inPreamble = source->id == mainSourceFileId_ && !preambleSize_;
       bool isPreambleInclude = false;
@@ -2773,7 +3283,7 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
       auto parsedDirective =
           parseDirective(source, directiveStart, lineEnd, pragmaToken);
 
-      if (pragmaToken.has_value()) emitToken(*pragmaToken);
+      if (pragmaToken.has_value()) emitToken(*pragmaToken, nullptr);
 
       if (auto pi = std::get_if<ParsedIncludeDirective>(&parsedDirective);
           pi && !includeCompletionOnly_) {
@@ -2816,21 +3326,32 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
         };
       }
     } else if (skipping) {
+      if (source->guardState != SourceFile::HeaderGuardState::kActive) {
+        source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+      }
       cursor.advance();
       skipLine(cursor.pos, cursor.end);
     } else {
+      if (source->guardState != SourceFile::HeaderGuardState::kActive) {
+        source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+      }
       cursors_.push_back(std::move(cursor));
 
       while (!cursors_.empty()) {
         auto& cur = cursors_.back();
+        if (cur.atEnd() && cur.kind == Cursor::FileCursor && !cur.lexDone) {
+          refillFileCursor(cur, std::get<0>(state()));
+        }
         if (cur.atEnd() || cur.current().is(TokenKind::T_EOF_SYMBOL)) {
           auto id = cur.untaintOnPop;
           auto kind = cur.kind;
           auto finishedFile = cur.sourceFile;
+          auto owned = std::move(cur.ownedTokens);
           cursors_.pop_back();
+          if (owned.capacity() > 0) releaseExpansionBuffer(std::move(owned));
           if (id) untaint(id);
           if (kind == Cursor::FileCursor) {
-            releaseTokens(finishedFile);
+            finishSourceFile(finishedFile);
             break;
           }
           continue;
@@ -2855,8 +3376,7 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
 
         expandOne(cur, false, emitToken);
         if (preambleOnly_ && preambleSize_) {
-          cursors_.clear();
-          taintedIdents_.clear();
+          clearAllCursorsAndTaints();
           return ProcessingComplete{};
         }
       }
@@ -2877,16 +3397,25 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
     }
   }
 
-  if (cursor.atEnd() || cursor.current().is(TokenKind::T_EOF_SYMBOL))
-    releaseTokens(source);
+  if (cursor.ownedTokens.capacity() > 0) {
+    releaseExpansionBuffer(std::move(cursor.ownedTokens));
+  }
+  if ((cursor.atEnd() && cursor.lexDone) ||
+      (!cursor.atEnd() && cursor.current().is(TokenKind::T_EOF_SYMBOL))) {
+    finishSourceFile(source);
+  }
 
   if (cursors_.empty()) return ProcessingComplete{};
   return CanContinuePreprocessing{};
 }
 
-void Preprocessor::Private::releaseTokens(SourceFile* sourceFile) {
+void Preprocessor::Private::finishSourceFile(SourceFile* sourceFile) {
   if (!sourceFile) return;
-  TokVector().swap(sourceFile->tokens);
+  if (sourceFile->guardState == SourceFile::HeaderGuardState::kClosed &&
+      !sourceFile->headerGuardName.empty()) {
+    ifndefProtectedFiles_.insert_or_assign(sourceFile->identity,
+                                           sourceFile->headerGuardName);
+  }
 }
 
 auto Preprocessor::Private::parseDirective(SourceFile* source,
@@ -2908,6 +3437,37 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
   ++ts;
 
   const auto [skipping, evaluating] = state();
+
+  if (source->guardState == SourceFile::HeaderGuardState::kStart) {
+    const bool hasExtra =
+        ts + 1 < directiveEnd && (ts + 1)->isNot(TokenKind::T_EOF_SYMBOL);
+    if (directiveKind == PreprocessorDirectiveKind::T_IFNDEF && !skipping &&
+        ts < directiveEnd && ts->is(TokenKind::T_IDENTIFIER) && !hasExtra) {
+      source->headerGuardName = std::string(getText(*ts));
+      source->headerProtectionLevel = int(evaluating_.size());
+      source->guardState = isDefined(*ts)
+                               ? SourceFile::HeaderGuardState::kActive
+                               : SourceFile::HeaderGuardState::kSawIfndef;
+    } else {
+      source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+    }
+  } else if (source->guardState == SourceFile::HeaderGuardState::kSawIfndef) {
+    if (directiveKind == PreprocessorDirectiveKind::T_DEFINE && !skipping &&
+        ts < directiveEnd && ts->is(TokenKind::T_IDENTIFIER) &&
+        getText(*ts) == source->headerGuardName) {
+      source->guardState = SourceFile::HeaderGuardState::kActive;
+    } else {
+      source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+    }
+  } else if (source->guardState == SourceFile::HeaderGuardState::kActive) {
+    if ((directiveKind == PreprocessorDirectiveKind::T_ELSE ||
+         directiveKind == PreprocessorDirectiveKind::T_ELIF ||
+         directiveKind == PreprocessorDirectiveKind::T_ELIFDEF ||
+         directiveKind == PreprocessorDirectiveKind::T_ELIFNDEF) &&
+        int(evaluating_.size()) == source->headerProtectionLevel + 1) {
+      source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+    }
+  }
 
   switch (directiveKind) {
     case PreprocessorDirectiveKind::T_INCLUDE_NEXT:
@@ -2937,9 +3497,7 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
         break;
       }
       if (ts->is(TokenKind::T_IDENTIFIER)) {
-        auto name = getText(*ts);
-        auto it = macros_.find(name);
-        if (it != macros_.end()) macros_.erase(it);
+        eraseMacro(getText(*ts));
       }
       break;
     }
@@ -3012,8 +3570,8 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
       if (evaluating_.empty()) {
         error(directiveLine + 1, "unexpected '#endif'");
       }
-      if (!source->headerGuardName.empty() &&
-          evaluating_.size() == source->headerProtectionLevel) {
+      if (source->guardState == SourceFile::HeaderGuardState::kActive &&
+          int(evaluating_.size()) == source->headerProtectionLevel) {
         bool hasTrailingTokens = false;
         for (auto p = ts; p < directiveEnd; ++p) {
           if (p->is(TokenKind::T_EOF_SYMBOL)) break;
@@ -3022,7 +3580,9 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
           break;
         }
         if (hasTrailingTokens) {
-          ifndefProtectedFiles_.erase(source->identity);
+          source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+        } else {
+          source->guardState = SourceFile::HeaderGuardState::kClosed;
         }
       }
       break;
@@ -3291,6 +3851,10 @@ auto Preprocessor::Private::expandPragmaOperator(Cursor& cursor,
     error(&pragmaToken, "'_Pragma' requires a parenthesized string literal");
   };
 
+  while (cursor.pos + 1 >= cursor.end && cursor.kind == Cursor::FileCursor &&
+         !cursor.lexDone && appendFileCursorTokens(cursor)) {
+  }
+
   auto pos = cursor.pos + 1;
 
   if (pos >= cursor.end) {
@@ -3309,18 +3873,28 @@ auto Preprocessor::Private::expandPragmaOperator(Cursor& cursor,
     return true;
   }
 
-  auto argumentBegin = pos + 1;
-  auto argumentEnd = argumentBegin;
-  int depth = 1;
+  const Tok* argumentBegin = nullptr;
+  const Tok* argumentEnd = nullptr;
+  for (;;) {
+    argumentBegin = cursor.pos + 2;
+    argumentEnd = argumentBegin;
+    int depth = 1;
 
-  while (argumentEnd < cursor.end &&
-         argumentEnd->isNot(TokenKind::T_EOF_SYMBOL)) {
-    if (argumentEnd->is(TokenKind::T_LPAREN)) ++depth;
-    if (argumentEnd->is(TokenKind::T_RPAREN)) {
-      --depth;
-      if (!depth) break;
+    while (argumentEnd < cursor.end &&
+           argumentEnd->isNot(TokenKind::T_EOF_SYMBOL)) {
+      if (argumentEnd->is(TokenKind::T_LPAREN)) ++depth;
+      if (argumentEnd->is(TokenKind::T_RPAREN)) {
+        --depth;
+        if (!depth) break;
+      }
+      ++argumentEnd;
     }
-    ++argumentEnd;
+
+    if (argumentEnd < cursor.end && argumentEnd->is(TokenKind::T_RPAREN)) break;
+    if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
+        !appendFileCursorTokens(cursor)) {
+      break;
+    }
   }
 
   if (argumentEnd >= cursor.end || argumentEnd->isNot(TokenKind::T_RPAREN)) {
@@ -3350,7 +3924,7 @@ auto Preprocessor::Private::expandPragmaOperator(Cursor& cursor,
   auto pragma = handlePragma(sourceFile, offset, tokens.data(),
                              tokens.data() + tokens.size());
 
-  if (pragma.has_value()) emitToken(*pragma);
+  if (pragma.has_value()) emitToken(*pragma, nullptr);
 
   return true;
 }
@@ -3545,7 +4119,7 @@ auto Preprocessor::Private::shouldInsertCodeCompletionBefore(
 }
 
 void Preprocessor::Private::finalizeToken(std::vector<Token>& tokens,
-                                          const Tok& tk) {
+                                          const Tok& tk, IdentEntry* entry) {
   if (tk.sourceFile == mainSourceFileId_ &&
       tk.kind != TokenKind::T_PRAGMA_PACK) {
     if (!preambleSize_) {
@@ -3558,70 +4132,84 @@ void Preprocessor::Private::finalizeToken(std::vector<Token>& tokens,
   auto kind = tk.kind;
   const auto fileId = tk.sourceFile;
   TokenValue value{};
-  auto text = getText(tk);
 
-  if (shouldInsertCodeCompletionBefore(tk, text)) {
-    auto& completionToken =
-        tokens.emplace_back(TokenKind::T_CODE_COMPLETION, tk.offset, 0);
-    completionToken.setFileId(fileId);
-    codeCompletionLocation_ = std::nullopt;
+  if (codeCompletionLocation_.has_value()) {
+    auto text = entry ? std::string_view(entry->spelling) : getText(tk);
+    if (shouldInsertCodeCompletionBefore(tk, text)) {
+      auto& completionToken =
+          tokens.emplace_back(TokenKind::T_CODE_COMPLETION, tk.offset, 0);
+      completionToken.setFileId(fileId);
+      codeCompletionLocation_ = std::nullopt;
+    }
   }
 
   switch (tk.kind) {
     case TokenKind::T_IDENTIFIER: {
-      kind =
-          Lexer::classifyKeyword(text, language_, targetArch_, &value.intValue);
+      if (!entry) entry = getIdent(getText(tk));
+      if (entry->keywordEpoch != keywordEpoch_) {
+        entry->keywordKind = Lexer::classifyKeyword(
+            entry->spelling, language_, targetArch_, &entry->keywordAliasId);
+        entry->keywordEpoch = keywordEpoch_;
+        if (entry->keywordKind == TokenKind::T_IDENTIFIER && !entry->ident) {
+          entry->ident = control_->getIdentifier(entry->spelling);
+        }
+      }
+      kind = entry->keywordKind;
       if (kind == TokenKind::T_IDENTIFIER) {
-        value.idValue = control_->getIdentifier(text);
+        value.idValue = entry->ident;
+      } else {
+        value.intValue = entry->keywordAliasId;
       }
       break;
     }
 
     case TokenKind::T_CHARACTER_LITERAL:
-      value.literalValue = control_->charLiteral(text);
+      value.literalValue = control_->charLiteral(getText(tk));
       break;
 
     case TokenKind::T_WIDE_STRING_LITERAL:
       if (updateStringLiteralValue(tokens, tk)) return;
-      value.literalValue = control_->wideStringLiteral(text);
+      value.literalValue = control_->wideStringLiteral(getText(tk));
       break;
 
     case TokenKind::T_UTF8_STRING_LITERAL:
       if (updateStringLiteralValue(tokens, tk)) return;
-      value.literalValue = control_->utf8StringLiteral(text);
+      value.literalValue = control_->utf8StringLiteral(getText(tk));
       break;
 
     case TokenKind::T_UTF16_STRING_LITERAL:
       if (updateStringLiteralValue(tokens, tk)) return;
-      value.literalValue = control_->utf16StringLiteral(text);
+      value.literalValue = control_->utf16StringLiteral(getText(tk));
       break;
 
     case TokenKind::T_UTF32_STRING_LITERAL:
       if (updateStringLiteralValue(tokens, tk)) return;
-      value.literalValue = control_->utf32StringLiteral(text);
+      value.literalValue = control_->utf32StringLiteral(getText(tk));
       break;
 
     case TokenKind::T_STRING_LITERAL:
       if (updateStringLiteralValue(tokens, tk)) return;
-      value.literalValue = control_->stringLiteral(text);
+      value.literalValue = control_->stringLiteral(getText(tk));
       break;
 
-    case TokenKind::T_USER_DEFINED_STRING_LITERAL:
+    case TokenKind::T_USER_DEFINED_STRING_LITERAL: {
       if (updateStringLiteralValue(tokens, tk)) return;
+      auto text = getText(tk);
       value.literalValue =
           internStringLiteral(encodingPrefixOf(text), std::string(text));
       break;
+    }
 
     case TokenKind::T_INTEGER_LITERAL:
-      value.literalValue = control_->integerLiteral(text);
+      value.literalValue = control_->integerLiteral(getText(tk));
       break;
 
     case TokenKind::T_FLOATING_POINT_LITERAL:
-      value.literalValue = control_->floatLiteral(text);
+      value.literalValue = control_->floatLiteral(getText(tk));
       break;
 
     case TokenKind::T_PRAGMA_PACK:
-      value.intValue = std::stoi(std::string(text));
+      value.intValue = std::stoi(std::string(getText(tk)));
       break;
 
     default:
@@ -3651,55 +4239,6 @@ void Preprocessor::Private::finalizeToken(std::vector<Token>& tokens,
     token.setStartOfLine(tk.bol);
     tokens.push_back(token);
   }
-}
-
-auto Preprocessor::Private::checkHeaderProtection(const TokVector& tokens) const
-    -> std::string {
-  const Tok* ts = tokens.data();
-  const Tok* end = ts + tokens.size();
-  if (ts >= end) return {};
-  if (ts->isNot(TokenKind::T_HASH)) return {};
-  ++ts;
-  if (ts >= end || ts->bol) return {};
-  if (getText(*ts) != "ifndef") return {};
-  ++ts;
-  if (ts >= end || ts->bol || ts->isNot(TokenKind::T_IDENTIFIER)) return {};
-  auto protName = std::string(getText(*ts));
-  ++ts;
-  if (ts >= end || !ts->bol || ts->isNot(TokenKind::T_HASH)) return {};
-  ++ts;
-  if (ts >= end || ts->bol) return {};
-  if (getText(*ts) != "define") return {};
-  ++ts;
-  if (ts >= end || ts->bol) return {};
-  if (getText(*ts) != protName) return {};
-
-  int depth = 1;
-  ++ts;
-  while (ts < end && ts->isNot(TokenKind::T_EOF_SYMBOL)) {
-    if (ts->bol && ts->is(TokenKind::T_HASH)) {
-      auto dir = ts + 1;
-      if (dir < end && !dir->bol && dir->is(TokenKind::T_IDENTIFIER)) {
-        auto text = getText(*dir);
-        if (text == "if" || text == "ifdef" || text == "ifndef") {
-          ++depth;
-        } else if (text == "endif") {
-          --depth;
-          if (depth == 0) {
-            auto p = dir + 1;
-            while (p < end && !p->bol && p->isNot(TokenKind::T_EOF_SYMBOL)) ++p;
-            while (p < end && p->isNot(TokenKind::T_EOF_SYMBOL)) {
-              return {};
-            }
-            return protName;
-          }
-        }
-      }
-    }
-    ++ts;
-  }
-
-  return protName;
 }
 
 auto Preprocessor::Private::resolve(const Include& include,
@@ -3937,17 +4476,22 @@ void Preprocessor::Private::defineMacro(const Tok* ts, const Tok* lineEnd) {
   auto macro = parseMacroDefinition(ts, lineEnd);
   auto name = std::string(getMacroName(macro));
 
-  if (auto it = macros_.find(name); it != macros_.end()) {
-    auto previousBody = getMacroBody(it->second);
+  auto* entry = getIdent(name);
+  if (entry->macro) {
+    auto previousBody = getMacroBody(*entry->macro);
     auto newBody = getMacroBody(macro);
     if (previousBody && newBody &&
         !isSameBody(*newBody, *previousBody, texts_, sourceFiles_)) {
       warning(ts, std::format("'{}' macro redefined", name));
     }
-    macros_.erase(it);
   }
 
-  macros_.insert_or_assign(name, std::move(macro));
+  prepareMacro(macro);
+  if (entry->macro) {
+    *entry->macro = std::move(macro);
+  } else {
+    entry->macro = std::make_unique<Macro>(std::move(macro));
+  }
 }
 
 static auto wantSpace(TokenKind kind) -> bool {
@@ -4056,7 +4600,12 @@ auto Preprocessor::diagnosticsClient() const -> DiagnosticsClient* {
 
 auto Preprocessor::language() const -> LanguageKind { return d->language_; }
 
-void Preprocessor::setLanguage(LanguageKind lang) { d->language_ = lang; }
+void Preprocessor::setLanguage(LanguageKind lang) {
+  if (d->language_ != lang) {
+    d->language_ = lang;
+    ++d->keywordEpoch_;
+  }
+}
 
 auto Preprocessor::cplusplusVersion() const -> long {
   return d->cplusplusVersion_;
@@ -4068,7 +4617,12 @@ void Preprocessor::setCplusplusVersion(long version) {
 
 auto Preprocessor::targetArch() const -> TripleArch { return d->targetArch_; }
 
-void Preprocessor::setTargetArch(TripleArch arch) { d->targetArch_ = arch; }
+void Preprocessor::setTargetArch(TripleArch arch) {
+  if (d->targetArch_ != arch) {
+    d->targetArch_ = arch;
+    ++d->keywordEpoch_;
+  }
+}
 
 auto Preprocessor::preprocessorDelegate() const -> PreprocessorDelegate* {
   return nullptr;
@@ -4152,7 +4706,7 @@ void Preprocessor::beginPreprocessing(std::string source, std::string fileName,
   mainCursor.sourceFile = sourceFile;
   mainCursor.currentPath = dirpath;
   mainCursor.includeDepth = d->includeDepth_;
-  mainCursor.initFromSourceFile();
+  mainCursor.initFromSourceFile(d->language_, d->commentHandler_ != nullptr);
   d->cursors_.push_back(std::move(mainCursor));
 
   {
@@ -4166,7 +4720,7 @@ void Preprocessor::beginPreprocessing(std::string source, std::string fileName,
     builtinsCursor.sourceFile = builtinsSourceFile;
     builtinsCursor.currentPath = fs::path{};
     builtinsCursor.includeDepth = d->includeDepth_;
-    builtinsCursor.initFromSourceFile();
+    builtinsCursor.initFromSourceFile(d->language_, false);
     d->cursors_.push_back(std::move(builtinsCursor));
   }
 
@@ -4242,7 +4796,9 @@ auto Preprocessor::continuePreprocessing(std::vector<Token>& tokens)
     }
   }
 
-  auto emitToken = [&](const Tok& tk) { d->finalizeToken(tokens, tk); };
+  auto emitToken = [&](const Tok& tk, IdentEntry* entry) {
+    d->finalizeToken(tokens, tk, entry);
+  };
 
   auto state = d->expand(emitToken);
   d->flushStringConcatenation(tokens);
@@ -4455,7 +5011,7 @@ auto Preprocessor::snapshotBlocker() const -> std::string_view {
   if (d->evaluating_.size() != 1) return "a conditional group is still open";
   if (d->skipping_.size() != 1) return "a skipped group is still open";
   if (d->continuation_) return "a directive is waiting to be resumed";
-  if (!d->taintedIdents_.empty()) return "a macro expansion is in progress";
+  if (d->taintedCount_ > 0) return "a macro expansion is in progress";
   return {};
 }
 
@@ -4469,7 +5025,10 @@ auto Preprocessor::snapshot() const -> PreprocessorSnapshot {
   snapshot.packStack = d->packStack_;
   snapshot.includedFiles = d->includedFiles_;
 
-  for (const auto& [name, macro] : d->macros_) {
+  for (const auto& entry : d->idents_.entries()) {
+    if (!entry.macro) continue;
+    const auto& name = entry.spelling;
+    const auto& macro = *entry.macro;
     if (std::holds_alternative<BuiltinObjectMacro>(macro)) continue;
     if (std::holds_alternative<BuiltinFunctionMacro>(macro)) continue;
 
@@ -4504,7 +5063,7 @@ auto Preprocessor::snapshot() const -> PreprocessorSnapshot {
             });
 
   for (const auto& [name, macro] : d->builtinMacros_) {
-    if (!d->macros_.contains(name)) snapshot.undefinedBuiltins.push_back(name);
+    if (!d->isDefined(name)) snapshot.undefinedBuiltins.push_back(name);
   }
 
   std::ranges::sort(snapshot.undefinedBuiltins);
@@ -4553,22 +5112,21 @@ void Preprocessor::restore(const PreprocessorSnapshot& snapshot) {
   d->ifndefProtectedFiles_.clear();
   d->pragmaOnceProtectedFiles_.clear();
 
-  for (auto it = d->macros_.begin(); it != d->macros_.end();) {
+  for (auto& entry : d->idents_.entries()) {
+    if (!entry.macro) continue;
     const auto isBuiltin =
-        std::holds_alternative<BuiltinObjectMacro>(it->second) ||
-        std::holds_alternative<BuiltinFunctionMacro>(it->second);
-    if (isBuiltin) {
-      ++it;
-    } else {
-      it = d->macros_.erase(it);
+        std::holds_alternative<BuiltinObjectMacro>(*entry.macro) ||
+        std::holds_alternative<BuiltinFunctionMacro>(*entry.macro);
+    if (!isBuiltin) {
+      entry.macro.reset();
     }
   }
 
   for (const auto& [name, macro] : d->builtinMacros_) {
-    d->macros_.insert_or_assign(name, macro);
+    d->setMacro(name, macro);
   }
 
-  for (const auto& name : snapshot.undefinedBuiltins) d->macros_.erase(name);
+  for (const auto& name : snapshot.undefinedBuiltins) d->eraseMacro(name);
 
   for (const auto& record : snapshot.macros) {
     TokVector body;
@@ -4583,12 +5141,11 @@ void Preprocessor::restore(const PreprocessorSnapshot& snapshot) {
     }
 
     if (record.isFunctionLike) {
-      d->macros_.insert_or_assign(
-          record.name, FunctionMacro(record.name, record.formals,
-                                     std::move(body), record.isVariadic));
+      d->setMacro(record.name,
+                  FunctionMacro(record.name, record.formals, std::move(body),
+                                record.isVariadic));
     } else {
-      d->macros_.insert_or_assign(record.name,
-                                  ObjectMacro(record.name, std::move(body)));
+      d->setMacro(record.name, ObjectMacro(record.name, std::move(body)));
     }
   }
 
@@ -4616,10 +5173,7 @@ void Preprocessor::defineMacro(const std::string& name,
   d->defineMacro(begin, end);
 }
 
-void Preprocessor::undefMacro(const std::string& name) {
-  auto it = d->macros_.find(name);
-  if (it != d->macros_.end()) d->macros_.erase(it);
-}
+void Preprocessor::undefMacro(const std::string& name) { d->eraseMacro(name); }
 
 auto Preprocessor::macros() const -> Macros { return {*this}; }
 
@@ -4664,8 +5218,9 @@ auto Preprocessor::Macros::formatTo(std::format_context::iterator out) const
 
   } printMacro{preprocessor, out};
 
-  for (const auto& [name, macro] : preprocessor.d->macros_) {
-    std::visit(printMacro, macro);
+  for (const auto& entry : preprocessor.d->idents_.entries()) {
+    if (!entry.macro) continue;
+    std::visit(printMacro, *entry.macro);
   }
   return printMacro.out;
 }
@@ -4784,8 +5339,7 @@ void PendingInclude::resolveWith(std::optional<std::string> resolvedFileName,
     if (d->pragmaOnceProtectedFiles_.contains(identity)) return std::nullopt;
 
     if (auto it = d->ifndefProtectedFiles_.find(identity);
-        it != d->ifndefProtectedFiles_.end() &&
-        d->macros_.contains(it->second)) {
+        it != d->ifndefProtectedFiles_.end() && d->isDefined(it->second)) {
       return std::nullopt;
     }
 
@@ -4824,14 +5378,7 @@ void PendingFileContent::setContent(std::optional<std::string> content) const {
 
   auto sourceFile = d->createSourceFile(fileName, std::move(*content));
   sourceFile->isSystemHeader = isSystemHeader;
-
-  sourceFile->headerGuardName = d->checkHeaderProtection(sourceFile->tokens);
-
-  if (!sourceFile->headerGuardName.empty()) {
-    sourceFile->headerProtectionLevel = int(d->evaluating_.size());
-    d->ifndefProtectedFiles_.insert_or_assign(sourceFile->identity,
-                                              sourceFile->headerGuardName);
-  }
+  sourceFile->guardState = SourceFile::HeaderGuardState::kStart;
 
   d->enterIncludedFile(sourceFile, location, isSystemHeader);
 }
