@@ -942,7 +942,7 @@ auto ASTRewriter::foldStep(ExpressionAST* left, TokenKind op,
     return check(assignment);
   }
 
-  if (get_underlying_binary_op(op) != TokenKind::T_EOF_SYMBOL) {
+  if (get_underlying_binary_op(op) != op) {
     auto assignment = CompoundAssignmentExpressionAST::create(arena());
     assignment->leftExpression = TargetExpressionAST::create(arena());
     assignment->adjustExpression = RightExpressionAST::create(arena());

@@ -4828,7 +4828,7 @@ auto Codegen::ExpressionVisitor::emitAtomicCompoundAssignment(
   auto loc = ast->opLoc;
   auto address = gen.expression(ast->targetExpression);
 
-  if (binaryOp == TokenKind::T_EOF_SYMBOL || !address.value || !operand.value) {
+  if (!address.value || !operand.value) {
     return {gen.emitTodoExpr(ast->firstSourceLocation(),
                              "atomic compound assignment")};
   }
@@ -4889,12 +4889,6 @@ auto Codegen::ExpressionVisitor::operator()(
   auto resultType = gen.emitter_.typeOf(leftExpressionResult.value);
 
   auto binaryOp = get_underlying_binary_op(ast->op);
-
-  if (binaryOp == TokenKind::T_EOF_SYMBOL) {
-    auto op = gen.emitTodoExpr(ast->firstSourceLocation(),
-                               "unsupported compound assignment operator");
-    return {op};
-  }
 
   auto loc = ast->opLoc;
 

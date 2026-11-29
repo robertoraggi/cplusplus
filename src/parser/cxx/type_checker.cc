@@ -6830,7 +6830,7 @@ void TypeChecker::Visitor::report_invalid_operands(TokenKind op,
                                                    SourceLocation loc,
                                                    ExpressionAST* left,
                                                    ExpressionAST* right) {
-  if (get_underlying_binary_op(op) != TokenKind::T_EOF_SYMBOL) {
+  if (get_underlying_binary_op(op) != op) {
     error(loc,
           std::format(
               "invalid compound assignment operator '{}' for "
@@ -6847,17 +6847,12 @@ void TypeChecker::Visitor::report_invalid_operands(TokenKind op,
             to_diag_string(right->type, "", check.diagnosticPrintOptions())));
 }
 
-[[nodiscard]] static auto builtin_operator(TokenKind op) -> TokenKind {
-  auto underlying = get_underlying_binary_op(op);
-  return underlying != TokenKind::T_EOF_SYMBOL ? underlying : op;
-}
-
 auto TypeChecker::Visitor::check_builtin_operands(TokenKind op,
                                                   ExpressionAST*& left,
                                                   ExpressionAST*& right,
                                                   SourceLocation loc)
     -> const Type* {
-  const auto builtin = builtin_operator(op);
+  const auto builtin = get_underlying_binary_op(op);
   if (builtin == TokenKind::T_PLUS || builtin == TokenKind::T_MINUS)
     return builtin_additive_type(op, left, right, loc);
 
@@ -6912,14 +6907,14 @@ auto TypeChecker::Visitor::builtin_additive_type(TokenKind op,
     return left->type;
   }
 
-  if (builtin_operator(op) == TokenKind::T_PLUS && rightIsPointer &&
+  if (get_underlying_binary_op(op) == TokenKind::T_PLUS && rightIsPointer &&
       leftIsIntegral) {
     if (!check_pointer_arithmetic_operand(right->type, loc)) return nullptr;
     stdconv_.promoteOperand(left);
     return right->type;
   }
 
-  if (builtin_operator(op) == TokenKind::T_MINUS && leftIsPointer &&
+  if (get_underlying_binary_op(op) == TokenKind::T_MINUS && leftIsPointer &&
       rightIsPointer) {
     auto leftElement = traits.remove_cv(traits.get_element_type(left->type));
     auto rightElement = traits.remove_cv(traits.get_element_type(right->type));
