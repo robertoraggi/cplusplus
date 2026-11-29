@@ -144,9 +144,9 @@ class TypeTraits {
   [[nodiscard]] auto converted_integral_constant(const Type* type,
                                                  const ConstInt& value) const
       -> std::optional<ConstInt>;
-  [[nodiscard]] auto converted_constant_value(const Type* type,
-                                              const ConstValue& value) const
-      -> std::optional<ConstValue>;
+  [[nodiscard]] auto converted_constant_value(
+      const Type* type, const ConstValue& value,
+      const Type* fromType = nullptr) const -> std::optional<ConstValue>;
 
   [[nodiscard]] auto remove_reference(const Type* type) const -> const Type*;
   [[nodiscard]] auto size_of(const Type* type) -> std::optional<std::size_t>;

@@ -1134,8 +1134,8 @@ auto TypeDeduction::matchesSpecifiedArgument(int slot,
   if (!specified) return compare_single_arg(unit_, deduced_[slot], A);
   auto value = template_argument_value(A);
   if (!value) return compare_single_arg(unit_, deduced_[slot], A);
-  auto converted =
-      unit_->typeTraits().converted_constant_value(valueType(A), *specified);
+  auto converted = unit_->typeTraits().converted_constant_value(
+      valueType(A), *specified, valueType(deduced_[slot]));
   if (!converted) return false;
   return equivalent_values(*converted, *value);
 }
