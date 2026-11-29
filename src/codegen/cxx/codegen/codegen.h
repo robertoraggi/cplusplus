@@ -342,7 +342,7 @@ class Codegen {
   };
   struct DynamicLane {
     ir::ValueRef index;
-    bool isSigned = false;
+    const Type* indexType = nullptr;
   };
   using VectorLanes = std::variant<DynamicLane, std::vector<std::int64_t>>;
   struct VectorElementAccess {
@@ -351,8 +351,20 @@ class Codegen {
     ir::Access access;
     VectorLanes lanes;
   };
+  struct AddressAccess {
+    ir::ValueRef address;
+    ir::Access access;
+  };
+  struct ConditionalAccess;
   using NonAddressableAccess =
-      std::variant<BitFieldAccess, VectorElementAccess>;
+      std::variant<BitFieldAccess, VectorElementAccess, AddressAccess,
+                   std::shared_ptr<const ConditionalAccess>>;
+  struct ConditionalAccess {
+    ir::ValueRef selector;
+    const Type* type = nullptr;
+    NonAddressableAccess iftrue;
+    NonAddressableAccess iffalse;
+  };
   [[nodiscard]] auto bitFieldAccess(ExpressionAST* expression)
       -> std::optional<BitFieldAccess>;
   [[nodiscard]] auto uncapturedStructuredBindingAlias(Symbol* symbol) const

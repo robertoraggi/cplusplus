@@ -2650,18 +2650,23 @@ auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)
   }
 
   if (auto binary = ast_cast<BinaryExpressionAST>(expr)) {
-    if (binary->op != TokenKind::T_COMMA)
+    if (binary->op != TokenKind::T_COMMA || binary->symbol)
       return NonAddressableDesignation::kNone;
     return nonAddressableDesignation(binary->rightExpression);
   }
 
-  if (auto assignment = ast_cast<AssignmentExpressionAST>(expr))
+  if (auto assignment = ast_cast<AssignmentExpressionAST>(expr)) {
+    if (assignment->symbol) return NonAddressableDesignation::kNone;
     return nonAddressableDesignation(assignment->leftExpression);
+  }
 
-  if (auto compound = ast_cast<CompoundAssignmentExpressionAST>(expr))
+  if (auto compound = ast_cast<CompoundAssignmentExpressionAST>(expr)) {
+    if (compound->symbol) return NonAddressableDesignation::kNone;
     return nonAddressableDesignation(compound->targetExpression);
+  }
 
   if (auto unary = ast_cast<UnaryExpressionAST>(expr)) {
+    if (unary->symbol) return NonAddressableDesignation::kNone;
     if (unary->op != TokenKind::T_PLUS_PLUS &&
         unary->op != TokenKind::T_MINUS_MINUS)
       return NonAddressableDesignation::kNone;

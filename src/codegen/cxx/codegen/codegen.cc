@@ -327,10 +327,6 @@ namespace {
   return linkage == ir::Linkage::Weak || linkage == ir::Linkage::WeakODR;
 }
 
-[[nodiscard]] auto isBitPreciseInteger(const Type* type) -> bool {
-  return type_cast<BitIntType>(type) || type_cast<UnsignedBitIntType>(type);
-}
-
 [[nodiscard]] auto initializingConstructor(TypeTraits& traits,
                                            ExpressionAST* initializer,
                                            FunctionSymbol* constructor)
@@ -3202,7 +3198,8 @@ auto Codegen::scalarExtensionAbi(const Type* type) const -> ir::ParameterAbi {
 
 auto Codegen::isPassedWidenedToInt(const Type* integerType) const -> bool {
   if (!traits.is_integral(integerType)) return false;
-  if (isBitPreciseInteger(integerType)) {
+  if (type_cast<BitIntType>(integerType) ||
+      type_cast<UnsignedBitIntType>(integerType)) {
     const auto intWidth =
         traits.integral_representation(control()->getIntType());
     return traits.integral_representation(integerType)->bits < intWidth->bits;
