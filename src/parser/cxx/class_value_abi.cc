@@ -62,6 +62,13 @@ struct Subobject {
 
 using SubobjectVisitor = std::function<bool(const Subobject&)>;
 
+enum class X86Class { NoClass, Integer, Sse, SseUp, X87, X87Up, Memory };
+
+struct X86BasicTypeClasses {
+  X86Class leastSignificant = X86Class::NoClass;
+  X86Class mostSignificant = X86Class::NoClass;
+};
+
 struct ClassValueAbiRules {
   Control* control;
   MemoryLayout* memoryLayout;
@@ -128,6 +135,11 @@ struct ClassValueAbiRules {
   [[nodiscard]] auto classifyAArch64(const Type* type,
                                      ClassValueAbiContext context)
       -> ClassValueAbi;
+  [[nodiscard]] auto isX87ExtendedPrecision(const Type* type) const -> bool;
+  [[nodiscard]] auto isX86SseType(const Type* type) const -> bool;
+  [[nodiscard]] auto isComplexLongDouble(const Type* type) const -> bool;
+  [[nodiscard]] auto x86BasicTypeClasses(const Subobject& sub) const
+      -> X86BasicTypeClasses;
   [[nodiscard]] auto classifyX86_64(const Type* type,
                                     ClassValueAbiContext context) const
       -> ClassValueAbi;
@@ -419,8 +431,6 @@ auto ClassValueAbiRules::classifyAArch64(const Type* type,
       control->getUnsignedBitIntType(static_cast<int>(registerSize) * 8), 2)});
 }
 
-enum class X86Class { NoClass, Integer, Sse, SseUp, X87, X87Up, Memory };
-
 auto merge(X86Class lhs, X86Class rhs) -> X86Class {
   if (lhs == rhs) return lhs;
   if (lhs == X86Class::NoClass) return rhs;
@@ -435,6 +445,40 @@ auto merge(X86Class lhs, X86Class rhs) -> X86Class {
   return X86Class::Sse;
 }
 
+auto ClassValueAbiRules::isX87ExtendedPrecision(const Type* type) const
+    -> bool {
+  if (!traits.is_floating_point(type)) return false;
+  auto format = memoryLayout->floatingPointFormat(type);
+  return format && format->explicitIntegerBit;
+}
+
+auto ClassValueAbiRules::isX86SseType(const Type* type) const -> bool {
+  if (traits.is_floating_point(type)) return true;
+  if (!traits.is_vector(type)) return false;
+  const auto size = sizeOf(type);
+  return size == 8 || size == 16;
+}
+
+auto ClassValueAbiRules::isComplexLongDouble(const Type* type) const -> bool {
+  auto complexType = unqualified_cast<ComplexType>(type);
+  return complexType && isX87ExtendedPrecision(complexType->elementType());
+}
+
+auto ClassValueAbiRules::x86BasicTypeClasses(const Subobject& sub) const
+    -> X86BasicTypeClasses {
+  if (sub.isBitField)
+    return {.leastSignificant = X86Class::Integer,
+            .mostSignificant = X86Class::Integer};
+  if (isX87ExtendedPrecision(sub.type))
+    return {.leastSignificant = X86Class::X87,
+            .mostSignificant = X86Class::X87Up};
+  if (isX86SseType(sub.type))
+    return {.leastSignificant = X86Class::Sse,
+            .mostSignificant = X86Class::SseUp};
+  return {.leastSignificant = X86Class::Integer,
+          .mostSignificant = X86Class::Integer};
+}
+
 auto ClassValueAbiRules::classifyX86_64(const Type* type,
                                         ClassValueAbiContext context) const
     -> ClassValueAbi {
@@ -442,6 +486,12 @@ auto ClassValueAbiRules::classifyX86_64(const Type* type,
     return indirect(context, type, /*byValue=*/true,
                     memoryLayout->sizeOfPointer());
   };
+
+  if (isComplexLongDouble(type)) {
+    if (context == ClassValueAbiContext::Argument) return memoryClass();
+    return coerceTo(
+        {control->getLongDoubleType(), control->getLongDoubleType()});
+  }
 
   constexpr std::uint64_t kEightByte = 8;
   constexpr std::size_t kMaxEightBytes = 2;
@@ -451,6 +501,7 @@ auto ClassValueAbiRules::classifyX86_64(const Type* type,
 
   std::array<X86Class, kMaxEightBytes> classes{X86Class::NoClass,
                                                X86Class::NoClass};
+  const Type* vectorRegisterType = nullptr;
 
   const auto ok = forEachSubobject(type, 0, [&](const Subobject& sub) {
     if (sub.isUnnamedBitField) return true;
@@ -463,20 +514,13 @@ auto ClassValueAbiRules::classifyX86_64(const Type* type,
     const auto last = (sub.offset + sub.size - 1) / kEightByte;
     if (last >= kMaxEightBytes) return false;
 
-    if (!sub.isBitField && traits.is_floating_point(sub.type) &&
-        sub.size > kEightByte) {
-      classes[first] = merge(classes[first], X86Class::X87);
-      classes[last] = merge(classes[last], X86Class::X87Up);
-      return true;
-    }
+    const auto basicClasses = x86BasicTypeClasses(sub);
+    classes[first] = merge(classes[first], basicClasses.leastSignificant);
+    for (auto unit = first + 1; unit <= last; ++unit)
+      classes[unit] = merge(classes[unit], basicClasses.mostSignificant);
 
-    const auto memberClass =
-        !sub.isBitField && traits.is_floating_point(sub.type)
-            ? X86Class::Sse
-            : X86Class::Integer;
-
-    for (auto unit = first; unit <= last; ++unit)
-      classes[unit] = merge(classes[unit], memberClass);
+    if (basicClasses.mostSignificant == X86Class::SseUp && first != last)
+      vectorRegisterType = sub.type;
 
     return true;
   });
@@ -492,10 +536,15 @@ auto ClassValueAbiRules::classifyX86_64(const Type* type,
   if (classes[1] == X86Class::X87Up && classes[0] != X86Class::X87)
     return memoryClass();
 
+  if (classes[1] == X86Class::SseUp && classes[0] != X86Class::Sse)
+    classes[1] = X86Class::Sse;
+
   if (classes[0] == X86Class::X87) {
     if (context == ClassValueAbiContext::Argument) return memoryClass();
     return coerceTo({control->getLongDoubleType()});
   }
+
+  if (classes[1] == X86Class::SseUp) return coerceTo({vectorRegisterType});
 
   std::vector<const Type*> slots;
 
