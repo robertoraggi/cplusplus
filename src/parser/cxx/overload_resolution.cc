@@ -1104,6 +1104,36 @@ auto OverloadResolution::builtinUnaryOperatorParameterTypes(
   return types;
 }
 
+namespace {
+
+[[nodiscard]] auto hasMatchingNonMemberCandidate(
+    TypeTraits& traits, const std::vector<BinaryOperatorCandidate>& candidates,
+    std::span<const Type* const> builtinParams) -> bool {
+  for (const auto& entry : candidates) {
+    auto symbol = entry.symbol;
+    if (!symbol || symbol->isImplicitObjectMemberFunction()) continue;
+    if (symbol->isTemplatePattern() || symbol->isSpecialization()) continue;
+    auto funcType = type_cast<FunctionType>(symbol->type());
+    if (!funcType) continue;
+    const auto& params = funcType->parameterTypes();
+    if (params.size() != builtinParams.size()) continue;
+    bool matched = true;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      const auto paramIndex =
+          (entry.reversed && params.size() == 2) ? 1 - i : i;
+      if (!traits.is_same(traits.remove_cv(params[paramIndex]),
+                          traits.remove_cv(builtinParams[i]))) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
 auto OverloadResolution::resolveBinaryOperator(
     TokenKind op, const std::vector<BinaryOperatorCandidate>& candidates,
     const Type* leftType, const Type* rightType, bool* ambiguous,
@@ -1268,6 +1298,9 @@ auto OverloadResolution::resolveBinaryOperator(
   if (!rightExpr && leftExpr) {
     for (auto parameterType :
          builtinUnaryOperatorParameterTypes(op, leftType)) {
+      const Type* builtinParams[] = {parameterType};
+      if (hasMatchingNonMemberCandidate(traits, candidates, builtinParams))
+        continue;
       auto initializationKind = InitializationKind::kCopyInitialization;
       if (op == TokenKind::T_EXCLAIM)
         initializationKind = InitializationKind::kDirectInitialization;
@@ -1282,10 +1315,14 @@ auto OverloadResolution::resolveBinaryOperator(
   if (rightExpr) {
     if (auto parameterType =
             builtinBinaryOperatorParameterType(op, leftType, rightType)) {
-      auto left = stdconv_.computeConversionSequence(leftExpr, parameterType);
-      auto right = stdconv_.computeConversionSequence(rightExpr, parameterType);
-      if (left && right)
-        viable.push_back({nullptr, left, right, nullptr, false, false});
+      const Type* builtinParams[] = {parameterType, parameterType};
+      if (!hasMatchingNonMemberCandidate(traits, candidates, builtinParams)) {
+        auto left = stdconv_.computeConversionSequence(leftExpr, parameterType);
+        auto right =
+            stdconv_.computeConversionSequence(rightExpr, parameterType);
+        if (left && right)
+          viable.push_back({nullptr, left, right, nullptr, false, false});
+      }
     }
   }
 
@@ -1304,6 +1341,16 @@ auto OverloadResolution::resolveBinaryOperator(
     }
 
     if (!viable[i].symbol || !best->symbol) {
+      const bool candidateIsTemplate =
+          viable[i].symbol && viable[i].symbol->isSpecialization();
+      const bool bestIsTemplate =
+          best->symbol && best->symbol->isSpecialization();
+      if (!candidateIsTemplate && bestIsTemplate) {
+        best = &viable[i];
+        foundEquivalent = false;
+        continue;
+      }
+      if (candidateIsTemplate && !bestIsTemplate) continue;
       foundEquivalent = true;
       continue;
     }

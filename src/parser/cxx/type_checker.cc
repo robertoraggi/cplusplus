@@ -5642,6 +5642,12 @@ void TypeChecker::Visitor::check_three_way_comparison(
     }
   }
 
+  if (traits.is_scoped_enum(leftType) && traits.is_same(leftType, rightType)) {
+    ast->type =
+        comparison_category_type(ast->opLoc, WellKnownName::T_STRONG_ORDERING);
+    return;
+  }
+
   auto commonType = stdconv_.usualArithmeticConversion(ast->leftExpression,
                                                        ast->rightExpression);
 
