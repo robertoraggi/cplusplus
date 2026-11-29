@@ -305,6 +305,8 @@ class StandardConversion {
       ImplicitConversionSequence sequence, const Type* sourceType,
       const Type* targetType) -> std::optional<ImplicitConversionSequence>;
 
+  void warnPointerSignedness(ExpressionAST* expr, const Type* targetType);
+
   void applyStep(const ImplicitConversionSequence& sequence,
                  const ImplicitConversionSequence::Step& step,
                  ExpressionAST*& expr);

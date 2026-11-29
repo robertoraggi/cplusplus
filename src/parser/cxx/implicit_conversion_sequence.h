@@ -101,11 +101,15 @@ enum class ConversionSequenceForm {
   }
 }
 
+enum class InitializationKind;
+
 struct ImplicitConversionSequence {
   struct Step {
     ImplicitCastKind kind;
     const Type* type = nullptr;
   };
+
+  InitializationKind initializationKind{};
 
   struct ReferenceBinding {
     enum class Kind {

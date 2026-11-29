@@ -42,6 +42,7 @@
 #include <cxx/views/symbols.h>
 
 #include <algorithm>
+#include <format>
 #include <optional>
 
 namespace cxx {
@@ -1336,6 +1337,7 @@ auto StandardConversion::computeConversionSequence(
     -> ImplicitConversionSequence {
   auto sequence = computeConversionSequenceSteps(expr, targetType,
                                                  initializationKind, context);
+  sequence.initializationKind = initializationKind;
 
   if (!sequence) return sequence;
 
@@ -1768,6 +1770,9 @@ auto StandardConversion::pointerConversionSequence(
     return completedSequence(std::move(sequence),
                              ImplicitCastKind::kPointerConversion, targetType);
   if (traits.is_compatible(sourceUnqualified, targetUnqualified))
+    return completedSequence(std::move(sequence),
+                             ImplicitCastKind::kPointerConversion, targetType);
+  if (traits.differ_only_in_signedness(sourceUnqualified, targetUnqualified))
     return completedSequence(std::move(sequence),
                              ImplicitCastKind::kPointerConversion, targetType);
   return sequence;
@@ -2374,6 +2379,30 @@ void StandardConversion::checkUserDefinedConversionAccess(
                           sourceClass, expr->firstSourceLocation());
 }
 
+namespace {
+
+[[nodiscard]] auto isCopyInitialization(InitializationKind kind) -> bool {
+  return kind == InitializationKind::kCopyInitialization ||
+         kind == InitializationKind::kCopyListInitialization;
+}
+
+}  // namespace
+
+void StandardConversion::warnPointerSignedness(ExpressionAST* expr,
+                                               const Type* targetType) {
+  auto source = unqualified_cast<PointerType>(expr->type);
+  auto target = unqualified_cast<PointerType>(targetType);
+  if (!source || !target) return;
+  if (!traits.differ_only_in_signedness(source->elementType(),
+                                        target->elementType()))
+    return;
+  unit_->warning(
+      expr->firstSourceLocation(),
+      std::format("converting '{}' to '{}' changes the signedness "
+                  "of the pointed-to type",
+                  to_diag_string(expr->type), to_diag_string(targetType)));
+}
+
 void StandardConversion::applyStep(const ImplicitConversionSequence& sequence,
                                    const ImplicitConversionSequence::Step& step,
                                    ExpressionAST*& expr) {
@@ -2401,6 +2430,10 @@ void StandardConversion::applyStep(const ImplicitConversionSequence& sequence,
       isC_ && step.kind == ImplicitCastKind::kPointerConversion &&
       traits.is_pointer(expr->type) && traits.is_pointer(step.type) &&
       isNullPointerConstant(expr);
+
+  if (isC_ && step.kind == ImplicitCastKind::kPointerConversion &&
+      isCopyInitialization(sequence.initializationKind))
+    warnPointerSignedness(expr, step.type);
 
   wrapWithImplicitCast(step.kind, step.type, expr);
 
