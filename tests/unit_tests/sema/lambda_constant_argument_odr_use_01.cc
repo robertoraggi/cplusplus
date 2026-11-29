@@ -122,3 +122,32 @@ constexpr int qualifiedDependentArgument() {
 }
 
 static_assert(qualifiedDependentArgument() == 5);
+
+struct Reader {
+  template <class T, T extent>
+  constexpr int get() const {
+    return extent;
+  }
+};
+
+template <auto extent>
+constexpr int argumentValue = extent;
+
+template <const int& argument>
+constexpr int referencedValue() {
+  return argument;
+}
+
+constexpr int stable = 13;
+
+constexpr int memberAndVariableTemplates() {
+  constexpr int extent = 7;
+  constexpr const int& reference = stable;
+  auto read = []<class T>(T object) {
+    return object.template get<int, extent>() + argumentValue<extent> +
+           referencedValue<reference>();
+  };
+  return read(Reader{});
+}
+
+static_assert(memberAndVariableTemplates() == 27);
