@@ -743,41 +743,6 @@ auto StandardConversion::constructClassByDirectInitialization(
   return true;
 }
 
-namespace {
-
-template <class Select>
-[[nodiscard]] auto conversionTargets(TypeTraits& traits,
-                                     ClassSymbol* classSymbol, Select select,
-                                     const Type* preferred)
-    -> std::vector<const Type*> {
-  std::vector<const Type*> targets;
-
-  for (auto convFunc : classSymbol->visibleConversionFunctions()) {
-    if (convFunc->isExplicit()) continue;
-
-    auto convFuncType = type_cast<FunctionType>(convFunc->type());
-    if (!convFuncType) continue;
-
-    auto declared = convFuncType->returnType();
-    if (!declared) continue;
-
-    auto value = traits.remove_cvref(declared);
-    if (preferred && traits.is_same(value, preferred)) return {value};
-
-    auto candidate = select(declared);
-    if (!candidate) continue;
-
-    const auto known = std::ranges::any_of(targets, [&](auto target) {
-      return traits.is_same(target, candidate);
-    });
-    if (!known) targets.push_back(candidate);
-  }
-
-  return targets;
-}
-
-}  // namespace
-
 auto StandardConversion::bestConversionTarget(
     ExpressionAST* expr, const std::vector<const Type*>& targets)
     -> const Type* {
@@ -800,36 +765,9 @@ auto StandardConversion::bestConversionTarget(
   return nullptr;
 }
 
-auto StandardConversion::convertClassOperandForBuiltinOperator(
-    ExpressionAST*& expr, const Type* enumeration) -> bool {
-  if (!expr || !expr->type) return false;
-
-  auto classType = type_cast<ClassType>(traits.remove_cvref(expr->type));
-  if (!classType) return false;
-
-  auto classSymbol = classType->symbol();
-  if (!classSymbol) return false;
-
-  traits.require_complete_class(classSymbol);
-
-  auto arithmeticOrPointer = [&](const Type* declared) -> const Type* {
-    auto value = traits.decay(declared);
-    if (traits.is_arithmetic_or_unscoped_enum(value)) return value;
-    if (traits.is_pointer(value)) return value;
-    return nullptr;
-  };
-
-  auto target = bestConversionTarget(
-      expr,
-      conversionTargets(traits, classSymbol, arithmeticOrPointer, enumeration));
-
-  if (!target) return false;
-
-  return convertImplicitly(expr, target);
-}
-
-auto StandardConversion::convertClassTargetForBuiltinCompoundAssignment(
-    ExpressionAST*& expr) -> bool {
+auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
+                                             ClassOperandTarget target,
+                                             const Type* enumeration) -> bool {
   if (!expr || !expr->type) return false;
 
   auto classType = type_cast<ClassType>(traits.remove_cvref(expr->type));
@@ -838,50 +776,71 @@ auto StandardConversion::convertClassTargetForBuiltinCompoundAssignment(
   auto classSymbol = classType->symbol();
   traits.require_complete_class(classSymbol);
 
-  auto modifiableArithmeticOrPointer =
-      [&](const Type* declared) -> const Type* {
-    auto reference = type_cast<LvalueReferenceType>(declared);
-    if (!reference) return nullptr;
-    auto referred = reference->elementType();
-    if (traits.is_const(referred)) return nullptr;
-    if (traits.is_arithmetic(traits.remove_cv(referred))) return reference;
-    if (traits.is_pointer(traits.remove_cv(referred))) return reference;
+  auto allowed = [&](const Type* declared) -> const Type* {
+    switch (target) {
+      case ClassOperandTarget::kArithmeticOrPointer: {
+        auto value = traits.decay(declared);
+        if (traits.is_arithmetic_or_unscoped_enum(value)) return value;
+        if (traits.is_pointer(value)) return value;
+        return nullptr;
+      }
+      case ClassOperandTarget::kModifiableArithmeticOrPointer: {
+        auto reference = type_cast<LvalueReferenceType>(declared);
+        if (!reference) return nullptr;
+        auto referred = reference->elementType();
+        if (traits.is_const(referred)) return nullptr;
+        if (traits.is_arithmetic(traits.remove_cv(referred))) return reference;
+        if (traits.is_pointer(traits.remove_cv(referred))) return reference;
+        return nullptr;
+      }
+      case ClassOperandTarget::kIntegralOrEnumeration: {
+        auto value = traits.remove_cvref(declared);
+        if (traits.is_integral_or_enum(value)) return value;
+        return nullptr;
+      }
+      case ClassOperandTarget::kPointerToObject: {
+        auto value = traits.remove_cvref(declared);
+        auto pointer = type_cast<PointerType>(value);
+        if (pointer && traits.is_object(pointer->elementType())) return value;
+        return nullptr;
+      }
+    }
     return nullptr;
   };
 
-  auto target = bestConversionTarget(
-      expr, conversionTargets(traits, classSymbol,
-                              modifiableArithmeticOrPointer, nullptr));
+  std::vector<const Type*> targets;
+  for (auto function : classSymbol->visibleConversionFunctions()) {
+    if (function->isExplicit() || function->isTemplatePattern()) continue;
+    auto functionType = type_cast<FunctionType>(function->type());
+    if (!functionType || !functionType->returnType()) continue;
+    auto declared = functionType->returnType();
+    auto value = traits.remove_cvref(declared);
+    if (enumeration && traits.is_same(value, enumeration)) {
+      targets = {enumeration};
+      break;
+    }
+    auto candidate = allowed(declared);
+    if (!candidate) continue;
+    const auto known = std::ranges::any_of(targets, [&](auto existing) {
+      return traits.is_same(existing, candidate);
+    });
+    if (!known) targets.push_back(candidate);
+  }
 
-  if (!target) return false;
-  return convertImplicitly(expr, target);
-}
+  const Type* selected = nullptr;
+  switch (target) {
+    case ClassOperandTarget::kArithmeticOrPointer:
+    case ClassOperandTarget::kModifiableArithmeticOrPointer:
+      selected = bestConversionTarget(expr, targets);
+      break;
+    case ClassOperandTarget::kIntegralOrEnumeration:
+    case ClassOperandTarget::kPointerToObject:
+      if (targets.size() == 1) selected = targets.front();
+      break;
+  }
 
-auto StandardConversion::convertClassOperandToIntegralOrEnumeration(
-    ExpressionAST*& expr) -> bool {
-  if (!expr || !expr->type) return false;
-
-  auto classType = type_cast<ClassType>(traits.remove_cvref(expr->type));
-  if (!classType) return false;
-
-  auto classSymbol = classType->symbol();
-  if (!classSymbol) return false;
-
-  traits.require_complete_class(classSymbol);
-
-  auto integralOrEnumeration = [&](const Type* declared) -> const Type* {
-    auto value = traits.decay(declared);
-    if (traits.is_integral_or_enum(value)) return value;
-    return nullptr;
-  };
-
-  auto target = bestConversionTarget(
-      expr,
-      conversionTargets(traits, classSymbol, integralOrEnumeration, nullptr));
-
-  if (!target) return false;
-
-  return convertImplicitly(expr, target);
+  if (!selected) return false;
+  return convertImplicitly(expr, selected);
 }
 
 auto StandardConversion::canSplatIntoVector(ExpressionAST* expr,

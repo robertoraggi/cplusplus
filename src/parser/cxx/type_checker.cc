@@ -1566,7 +1566,9 @@ void TypeChecker::Visitor::operator()(SubscriptExpressionAST* ast) {
   }
   for (auto operand : {&ast->baseExpression, &indexExpression}) {
     if (!traits.is_class_or_union((*operand)->type)) continue;
-    if (!stdconv_.convertClassOperandForBuiltinOperator(*operand)) return;
+    if (!stdconv_.convertClassOperand(*operand,
+                                      ClassOperandTarget::kArithmeticOrPointer))
+      return;
   }
 
   auto array_subscript = [this](ExpressionAST* ast, ExpressionAST*& base,
@@ -6593,40 +6595,71 @@ void TypeChecker::Visitor::operator()(DeleteExpressionAST* ast) {
 
   if (!ast->expression) return;
   if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
+  if (!ast->expression->type) return;
+  if (is_dependent_type(ast->expression->type)) return;
 
-  auto operandType = traits.remove_cv(ast->expression->type);
-  auto pointerType = type_cast<PointerType>(operandType);
-  if (!pointerType) return;
+  auto operandLoc = ast->expression->firstSourceLocation();
+  auto operandType = ast->expression->type;
+
+  if (traits.is_class_or_union(traits.remove_cvref(operandType))) {
+    if (!stdconv_.convertClassOperand(ast->expression,
+                                      ClassOperandTarget::kPointerToObject)) {
+      error(operandLoc,
+            std::format("cannot contextually implicitly convert '{}' to a "
+                        "pointer to object type",
+                        to_diag_string(operandType, "",
+                                       check.diagnosticPrintOptions())));
+      return;
+    }
+  } else {
+    stdconv_.prepareOperand(ast->expression);
+  }
+
+  auto pointerType =
+      type_cast<PointerType>(traits.remove_cv(ast->expression->type));
+  if (!pointerType || !traits.is_object(pointerType->elementType())) {
+    error(operandLoc,
+          std::format("operand of type '{}' is not a pointer to object type",
+                      to_diag_string(ast->expression->type, "",
+                                     check.diagnosticPrintOptions())));
+    return;
+  }
 
   auto pointeeType = traits.remove_cv(pointerType->elementType());
-  if (is_dependent_type(pointeeType)) return;
 
   const bool isArrayDelete = static_cast<bool>(ast->lbracketLoc);
   if (isArrayDelete) pointeeType = traits.remove_all_extents(pointeeType);
 
   ClassSymbol* classSymbol = nullptr;
-  if (auto classType = type_cast<ClassType>(pointeeType))
+  if (auto classType = type_cast<ClassType>(pointeeType)) {
     classSymbol = classType->symbol();
+    if (!traits.require_complete_class(classSymbol)) {
+      error(operandLoc,
+            std::format("object being deleted has incomplete class type '{}'",
+                        to_diag_string(pointeeType, "",
+                                       check.diagnosticPrintOptions())));
+      return;
+    }
+  }
 
   ast->arrayCookieRequired =
       isArrayDelete && requiresArrayCookie(check.unit_, pointeeType);
 
-  ASTRewriter::requireDestructorOfType(check.unit_, pointeeType);
-
-  if (classSymbol) {
-    check.checkDestructorAccess(classSymbol->resolvedDefinition()->destructor(),
-                                ast->expression->firstSourceLocation());
-  }
-
-  if (ast->scopeLoc) classSymbol = nullptr;
-  ast->symbol = resolveUsualOperatorDelete(check.unit_, classSymbol,
+  auto lookupClass = classSymbol;
+  if (ast->scopeLoc) lookupClass = nullptr;
+  ast->symbol = resolveUsualOperatorDelete(check.unit_, lookupClass,
                                            pointeeType, isArrayDelete);
   if (!ast->symbol) {
     error(ast->deleteLoc, "no suitable deallocation function");
     return;
   }
+
+  auto deallocation = deallocationSignatureOf(check.unit_, ast->symbol);
+  if (!deallocation || !deallocation->isDestroying)
+    check.checkPotentiallyInvokedDestructor(pointeeType, operandLoc);
+
   if (check.useFunction(ast->symbol, ast->deleteLoc)) return;
-  (void)checkMemberAccessible(ast->symbol, classSymbol, nullptr,
+  (void)checkMemberAccessible(ast->symbol, lookupClass, nullptr,
                               ast->deleteLoc);
 }
 
@@ -7738,7 +7771,8 @@ void TypeChecker::Visitor::CheckConditionalExpression::
     convertClassOperandsToBuiltinTypes() {
   for (auto operand : {&ast->iftrueExpression, &ast->iffalseExpression}) {
     if (!traits.is_class_or_union(traits.remove_cv((*operand)->type))) continue;
-    (void)stdconv.convertClassOperandForBuiltinOperator(*operand);
+    (void)stdconv.convertClassOperand(*operand,
+                                      ClassOperandTarget::kArithmeticOrPointer);
   }
 }
 
@@ -7965,14 +7999,16 @@ void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
   if (resolve_compound_assignment_overload(ast)) return;
 
   if (traits.is_class_or_union(ast->targetExpression->type))
-    (void)stdconv_.convertClassTargetForBuiltinCompoundAssignment(
-        ast->targetExpression);
+    (void)stdconv_.convertClassOperand(
+        ast->targetExpression,
+        ClassOperandTarget::kModifiableArithmeticOrPointer);
 
   if (!check_modifiable_lvalue(ast->targetExpression, ast->opLoc, "assign to"))
     return;
 
   if (traits.is_class_or_union(ast->rightExpression->type))
-    (void)stdconv_.convertClassOperandForBuiltinOperator(ast->rightExpression);
+    (void)stdconv_.convertClassOperand(
+        ast->rightExpression, ClassOperandTarget::kArithmeticOrPointer);
 
   ast->leftExpression->type = ast->targetExpression->type;
   ast->leftExpression->valueCategory = ast->targetExpression->valueCategory;
@@ -9361,7 +9397,8 @@ auto TypeChecker::Visitor::convert_class_operands_for_builtin(
 
   const auto convertsForBuiltin = [&](ExpressionAST*& operand) {
     if (!traits.is_class_or_union(operand->type)) return true;
-    return stdconv_.convertClassOperandForBuiltinOperator(operand, enumeration);
+    return stdconv_.convertClassOperand(
+        operand, ClassOperandTarget::kArithmeticOrPointer, enumeration);
   };
 
   if (convertsForBuiltin(ast->leftExpression) &&
@@ -10579,7 +10616,8 @@ void TypeChecker::check_integral_condition(ExpressionAST*& expr) {
   auto conditionType = expr->type;
 
   if (traits.is_class_or_union(traits.remove_cv(conditionType)))
-    (void)visitor.stdconv_.convertClassOperandToIntegralOrEnumeration(expr);
+    (void)visitor.stdconv_.convertClassOperand(
+        expr, ClassOperandTarget::kIntegralOrEnumeration);
 
   if (!traits.is_integral(expr->type) && !traits.is_enum(expr->type)) {
     error(expr->firstSourceLocation(),

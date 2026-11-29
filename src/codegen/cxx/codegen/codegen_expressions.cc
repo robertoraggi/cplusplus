@@ -3154,12 +3154,6 @@ auto Codegen::ExpressionVisitor::operator()(DeleteExpressionAST* ast)
 
   auto ptrValue = ptrResult.value;
 
-  if (ast->expression->valueCategory == ValueCategory::kLValue) {
-    auto loadedType = gen.convertType(ast->expression->type);
-    ptrValue = gen.emitter_.load(loc, loadedType, ptrValue,
-                                 gen.lvalueAccess(ast->expression));
-  }
-
   const Type* pointeeType = nullptr;
   if (auto ptrTy = unqualified_cast<PointerType>(ast->expression->type)) {
     pointeeType = gen.traits.remove_cv(ptrTy->elementType());
