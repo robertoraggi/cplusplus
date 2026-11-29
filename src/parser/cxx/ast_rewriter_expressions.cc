@@ -300,7 +300,8 @@ auto ASTRewriter::substitutedNonTypeValue(IdExpressionAST* ast)
 
   if (auto value = var->constValue()) {
     if (auto integer = std::get_if<ConstInt>(&*value))
-      return TemplateArguments{unit_}.integerLiteralExpression(*integer, type);
+      return TemplateArguments{unit_}.integerLiteralExpression(
+          *integer, type, ast->firstSourceLocation());
   }
 
   if (auto initializer = var->initializer()) return initializer->clone(arena());

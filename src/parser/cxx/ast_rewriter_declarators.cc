@@ -40,15 +40,20 @@
 
 namespace cxx {
 namespace {
+[[nodiscard]] auto initializerDeducesDeclaredType(Symbol* variable,
+                                                  SpecifierAST* typeSpecifier,
+                                                  ScopeSymbol* scope) -> bool {
+  if (containsPlaceholderType(variable->type())) return true;
+  return ClassTemplateArgumentDeduction::placeholderClassTemplate(
+             typeSpecifier, scope) != nullptr;
+}
+
 [[nodiscard]] auto initializerCompletesDeclaredType(Symbol* variable,
                                                     SpecifierAST* typeSpecifier,
                                                     ScopeSymbol* scope)
     -> bool {
-  auto type = variable->type();
-  if (containsPlaceholderType(type)) return true;
-  if (type_cast<UnboundedArrayType>(type)) return true;
-  return ClassTemplateArgumentDeduction::placeholderClassTemplate(
-             typeSpecifier, scope) != nullptr;
+  if (type_cast<UnboundedArrayType>(variable->type())) return true;
+  return initializerDeducesDeclaredType(variable, typeSpecifier, scope);
 }
 
 [[nodiscard]] auto redeclaresStaticDataMemberTemplate(VariableSymbol* variable)
@@ -494,9 +499,6 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   copy->requiresClause = requiresClause(ast->requiresClause);
   decl.trailingRequiresClause = copy->requiresClause;
 
-  auto type =
-      getDeclaratorType(translationUnit(), copy->declarator, declSpecs.type());
-
   const auto addSymbolToParentScope =
       binder().instantiatingSymbol() != ast->symbol;
 
@@ -584,8 +586,8 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
 
     const auto canDeferInitializer =
         hasInitializer &&
-        !initializerCompletesDeclaredType(
-            fieldSymbol, declSpecs.typeSpecifier(), binder_.scope()) &&
+        !initializerDeducesDeclaredType(fieldSymbol, declSpecs.typeSpecifier(),
+                                        binder_.scope()) &&
         !isEnclosedInDependentTemplate(unit_, binder_.scope(),
                                        /*stopAtConcreteSpecialization=*/true);
 
@@ -600,6 +602,9 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   }
 
   addSymbolRemap(ast->symbol, copy->symbol);
+
+  auto scopeGuard = Binder::ScopeGuard{&binder_};
+  if (auto scope = decl.getScope()) binder_.setScope(scope);
 
   if (defersSpecializationInitializer(unit_, specialization, ast,
                                       declSpecs.typeSpecifier(),
@@ -856,6 +861,9 @@ auto ASTRewriter::DeclaratorChunkVisitor::operator()(
 
   copy->attributeList =
       rewrite.rewriteList(ast->attributeList, &ASTRewriter::attributeSpecifier);
+
+  if (isDependent(translationUnit(), ast->expression))
+    checkArrayBound(translationUnit(), copy);
 
   return copy;
 }

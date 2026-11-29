@@ -642,7 +642,7 @@ class Binder {
                           const Identifier* name, Symbol* unqualifiedCandidate);
 
   [[nodiscard]] auto lookupFriendClass(const Identifier* name,
-                                       bool namesTemplate) -> ClassSymbol*;
+                                       bool namesTemplate) -> Symbol*;
 
   [[nodiscard]] auto adoptFriendDeclaredClass(
       ScopeSymbol* targetScope, const Identifier* name,
@@ -736,6 +736,17 @@ class Binder {
   void setTemplateHead(ClassSymbol* symbol,
                        TemplateDeclarationAST* templateHead);
 
+  [[nodiscard]] static auto declaresClassTemplate(
+      TemplateDeclarationAST* templateHead,
+      ClassSymbol* enclosingClass = nullptr) -> bool;
+  enum class ClassRedeclaration { kSameEntity, kDistinctEntity, kIllFormed };
+
+  [[nodiscard]] auto checkClassRedeclaration(ClassSymbol* found,
+                                             bool redeclaresClassTemplate,
+                                             SourceLocation location)
+      -> ClassRedeclaration;
+  [[nodiscard]] auto isDeclaredOnlyByDependentFriends(
+      ClassSymbol* classSymbol) const -> bool;
   void mergeClassTemplateHead(ClassSymbol* symbol,
                               TemplateDeclarationAST* templateHead);
 

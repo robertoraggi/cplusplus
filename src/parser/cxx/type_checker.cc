@@ -1374,7 +1374,7 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
     return;
   }
 
-  if (namesTypeDependentPredefinedVariable(check.unit_, ast->symbol)) {
+  if (namesTypeDependentVariable(check.unit_, ast->symbol)) {
     ast->type = dependent_type();
     ast->valueCategory = ValueCategory::kLValue;
     return;

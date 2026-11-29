@@ -981,6 +981,10 @@ struct GetDefinition {
     return symbol->definition();
   }
 
+  auto operator()(FieldSymbol* field) const -> Symbol* {
+    return field->definition();
+  }
+
   auto operator()(Symbol*) const -> Symbol* { return nullptr; }
 };
 
@@ -1174,8 +1178,25 @@ auto template_declaration_of(Symbol* symbol) -> TemplateDeclarationAST* {
   return visit(GetTemplateDeclaration{}, symbol);
 }
 
+auto template_parameter_depth_of(Symbol* symbol) -> int {
+  for (auto current = symbol; current; current = current->parent()) {
+    if (auto templateDecl = template_declaration_of(current))
+      return templateDecl->depth;
+  }
+  return -1;
+}
+
 auto Symbol::canonical() const -> Symbol* {
   return visit(GetCanonical{}, const_cast<Symbol*>(this));
+}
+
+auto out_of_class_definition_of(Symbol* member) -> Symbol* {
+  for (auto pattern = member; pattern;
+       pattern = pattern->instantiationPattern()) {
+    auto definition = pattern->definition();
+    if (definition && definition != pattern) return definition;
+  }
+  return nullptr;
 }
 
 auto find_specialization(TranslationUnit* unit, Symbol* templateSymbol,
@@ -3317,9 +3338,20 @@ void ClassSymbol::setClosureInitializerOwner(Symbol* owner) {
   closureInitializerOwner_ = owner;
 }
 
+auto ClassSymbol::definingPattern() const -> ClassSymbol* {
+  auto self = const_cast<ClassSymbol*>(this);
+  for (auto candidate = self; candidate;
+       candidate =
+           symbol_cast<ClassSymbol>(candidate->instantiationPattern())) {
+    auto definition = candidate->resolvedDefinition();
+    if (definition->isComplete()) return definition;
+  }
+  return self->resolvedDefinition();
+}
+
 auto ClassSymbol::instantiationTemplate() const -> ClassSymbol* {
   if (auto pattern = symbol_cast<ClassSymbol>(instantiationPattern()))
-    return pattern->resolvedDefinition();
+    return pattern->definingPattern();
   if (auto primary = primaryTemplateSymbol())
     return primary->resolvedDefinition();
   return nullptr;

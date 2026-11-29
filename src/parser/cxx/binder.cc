@@ -354,6 +354,60 @@ void Binder::setTemplateHead(ClassSymbol* symbol,
   applyTemplateHead(*this, symbol, templateHead);
 }
 
+namespace {
+[[nodiscard]] auto templateHeadsConsumedBy(ClassSymbol* enclosing) -> int {
+  auto count = 0;
+  for (auto current = enclosing; current; current = current->enclosingClass()) {
+    if (current->isExplicitSpecialization()) break;
+    if (current->templateParameters() || current->isSpecialization()) ++count;
+  }
+  return count;
+}
+}  // namespace
+
+auto Binder::declaresClassTemplate(TemplateDeclarationAST* templateHead,
+                                   ClassSymbol* enclosingClass) -> bool {
+  if (!templateHead || !templateHead->templateParameterList) return false;
+  const auto templateHeads = templateHead->depth + 1;
+  return templateHeads > templateHeadsConsumedBy(enclosingClass);
+}
+
+auto Binder::isDeclaredOnlyByDependentFriends(ClassSymbol* classSymbol) const
+    -> bool {
+  if (!classSymbol->isFriend()) return false;
+  const auto& befriendingClasses = classSymbol->befriendingClasses();
+  if (befriendingClasses.empty()) return false;
+  return std::ranges::all_of(befriendingClasses, [this](
+                                                     ClassSymbol* befriending) {
+    return isEnclosedInDependentTemplate(unit_, befriending,
+                                         /*stopAtConcreteSpecialization=*/true);
+  });
+}
+
+auto Binder::checkClassRedeclaration(ClassSymbol* found,
+                                     bool redeclaresClassTemplate,
+                                     SourceLocation location)
+    -> ClassRedeclaration {
+  auto canonical = found->canonical();
+  const auto declaredAsClassTemplate = canonical->isTemplatePattern();
+  if (declaredAsClassTemplate == redeclaresClassTemplate)
+    return ClassRedeclaration::kSameEntity;
+  if (isDeclaredOnlyByDependentFriends(canonical))
+    return ClassRedeclaration::kDistinctEntity;
+  const auto name = to_diag_string(found->name());
+  if (declaredAsClassTemplate) {
+    error(location,
+          std::format("class template '{}' redeclared as a non-template class",
+                      name));
+  } else {
+    error(location,
+          std::format("non-template class '{}' redeclared as a class template",
+                      name));
+  }
+  note(canonical->location(), "previous declaration is here");
+  return ClassRedeclaration::kIllFormed;
+}
+
 void Binder::mergeClassTemplateHead(ClassSymbol* symbol,
                                     TemplateDeclarationAST* templateHead) {
   if (!symbol->templateParameters()) {
@@ -1130,6 +1184,15 @@ void Binder::bindElaboratedEnum(ElaboratedTypeSpecifierAST* ast,
   if (isCxx()) (void)rejectsElaboratedTypeReference(ast, candidate);
 }
 
+namespace {
+[[nodiscard]] auto redeclaresClassByName(ElaboratedTypeSpecifierAST* ast,
+                                         ClassSymbol* classSymbol,
+                                         bool isDeclaration) -> bool {
+  if (!classSymbol || !isDeclaration) return false;
+  return !ast->nestedNameSpecifier;
+}
+}  // namespace
+
 void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
                   bool isDeclaration, Symbol* unqualifiedCandidate) {
   const auto _ = ScopeGuard{this};
@@ -1187,8 +1250,8 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
       return;
     }
 
-    if (auto injected = symbol_cast<InjectedClassNameSymbol>(candidate))
-      candidate = injected->classSymbol();
+    auto injected = symbol_cast<InjectedClassNameSymbol>(candidate);
+    if (injected) candidate = injected->classSymbol();
 
     auto classSymbol = symbol_cast<ClassSymbol>(candidate);
 
@@ -1209,6 +1272,17 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
                             /*checkTemplates=*/true);
       declSpecs.accept(ast);
       return;
+    }
+
+    if (!injected && redeclaresClassByName(ast, classSymbol, isDeclaration)) {
+      const auto redeclaration = checkClassRedeclaration(
+          classSymbol, declaresClassTemplate(declSpecs.templateHead), location);
+      if (redeclaration == ClassRedeclaration::kIllFormed) {
+        declSpecs.setTypeSpecifier(ast);
+        return;
+      }
+      if (redeclaration == ClassRedeclaration::kDistinctEntity)
+        classSymbol = nullptr;
     }
 
     if (isDeclaration && !declSpecs.isFriend) {
@@ -1253,7 +1327,7 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
       classSymbol->setDeclaration(ast);
     }
 
-    if (declSpecs.templateHead && (isDeclaration || declaresClass))
+    if (declSpecs.templateHead && declaresClass)
       mergeClassTemplateHead(classSymbol, declSpecs.templateHead);
 
     if (declSpecs.templateHead && isDeclaration && declSpecs.isFriend) {
@@ -1314,17 +1388,18 @@ void Binder::undoSpeculativeMutations(std::size_t count) {
 }
 
 auto Binder::lookupFriendClass(const Identifier* name, bool namesTemplate)
-    -> ClassSymbol* {
+    -> Symbol* {
   auto isClass = [](Symbol* symbol) {
     return symbol->isClass() || symbol_cast<InjectedClassNameSymbol>(symbol);
   };
   for (auto scope = declaringScope(); scope; scope = scope->parent()) {
     if (auto found = qualifiedLookup(scope, name, isClass)) {
-      if (namesTemplate)
-        return symbol_cast<ClassSymbol>(templated_symbol(found));
-      if (auto injected = symbol_cast<InjectedClassNameSymbol>(found))
-        return injected->classSymbol();
-      return symbol_cast<ClassSymbol>(found);
+      if (namesTemplate) {
+        if (auto classTemplate =
+                symbol_cast<ClassSymbol>(templated_symbol(found)))
+          return classTemplate;
+      }
+      return found;
     }
     for (auto candidate : scope->find(name) | views::classes) {
       if (candidate->isFriend()) return candidate;
@@ -1345,6 +1420,10 @@ auto Binder::adoptFriendDeclaredClass(ScopeSymbol* targetScope,
     if (!classSymbol) continue;
     if (!classSymbol->isFriend()) continue;
     if (classSymbol->parent() != targetScope) continue;
+    if (checkClassRedeclaration(classSymbol,
+                                declaresClassTemplate(templateHead),
+                                location) != ClassRedeclaration::kSameEntity)
+      continue;
 
     classSymbol->setFirstNonFriendDeclarationLocation(location);
     classSymbol->setFriend(false);

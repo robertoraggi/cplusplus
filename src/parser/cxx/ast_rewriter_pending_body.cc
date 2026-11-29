@@ -136,13 +136,19 @@ void ASTRewriter::remapInitCapture(
 }
 
 void ASTRewriter::remapEnclosingClassPatterns(ScopeSymbol* scope) {
-  for (auto current = scope; current; current = current->parent()) {
-    auto instanceClass = symbol_cast<ClassSymbol>(current);
-    if (!instanceClass) continue;
-    auto patternClass = instanceClass->instantiationTemplate();
-    if (!patternClass) continue;
-    remapScopeMembers(patternClass, instanceClass);
-  }
+  if (!scope) return;
+  auto instanceClass = symbol_cast<ClassSymbol>(scope);
+  if (!instanceClass) instanceClass = scope->enclosingClass();
+  if (!instanceClass) return;
+  remapEnclosingClasses(instanceClass->instantiationTemplate(), instanceClass);
+}
+
+void ASTRewriter::remapEnclosingClasses(ClassSymbol* patternClass,
+                                        ClassSymbol* instanceClass) {
+  if (!patternClass || !instanceClass || patternClass == instanceClass) return;
+  remapEnclosingClasses(patternClass->enclosingClass(),
+                        instanceClass->enclosingClass());
+  remapScopeMembers(patternClass, instanceClass);
 }
 
 template <typename S>
@@ -441,9 +447,7 @@ void ASTRewriter::requireExplicitInstantiationMember(TranslationUnit* unit,
 
 auto ASTRewriter::hasInstantiableDefinition(FieldSymbol* member) -> bool {
   if (Binder::declaresVariableDefinition(member)) return true;
-  if (member->definition()) return true;
-  auto pattern = symbol_cast<FieldSymbol>(member->instantiationPattern());
-  return pattern && pattern->definition();
+  return out_of_class_definition_of(member) != nullptr;
 }
 
 void ASTRewriter::requireExplicitInstantiationMember(TranslationUnit* unit,
@@ -944,6 +948,7 @@ auto ASTRewriter::completedSymbolType(TranslationUnit* unit, Symbol* symbol)
   if (!symbol) return nullptr;
   if (auto field = symbol_cast<FieldSymbol>(symbol);
       field && field->isStatic()) {
+    completeStaticDataMemberType(unit, field);
     if (auto definition = field->definition()) return definition->type();
   }
   completeDeducedReturnType(unit, symbol);
@@ -1059,18 +1064,8 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
   rewriter.binder_.setInstantiatingSymbol(func);
 
   if (auto oldFunc = symbol_cast<FunctionSymbol>(originalDef->symbol)) {
-    auto oldClass = symbol_cast<ClassSymbol>(oldFunc->parent());
-    auto newClass = symbol_cast<ClassSymbol>(func->parent());
-
-    std::vector<std::pair<ClassSymbol*, ClassSymbol*>> enclosingClasses;
-    while (oldClass && newClass && oldClass != newClass) {
-      enclosingClasses.emplace_back(oldClass, newClass);
-      oldClass = symbol_cast<ClassSymbol>(oldClass->parent());
-      newClass = symbol_cast<ClassSymbol>(newClass->parent());
-    }
-    std::ranges::reverse(enclosingClasses);
-    for (auto [patternClass, instanceClass] : enclosingClasses)
-      rewriter.remapScopeMembers(patternClass, instanceClass);
+    rewriter.remapEnclosingClasses(oldFunc->enclosingClass(),
+                                   func->enclosingClass());
 
     if (auto oldParams = oldFunc->functionParameters()) {
       if (auto newParams = func->functionParameters()) {

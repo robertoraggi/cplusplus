@@ -65,6 +65,10 @@ struct [[nodiscard]] Binder::BindClass {
   void bind();
   void check_optional_nested_name_specifier();
   auto check_template_specialization() -> bool;
+  [[nodiscard]] auto redeclaresOtherEntity(ClassSymbol* found,
+                                           SourceLocation location) -> bool;
+  [[nodiscard]] auto definesNonTemplateMemberOfClassTemplate(
+      ClassSymbol* declared) const -> bool;
   auto bindOutOfClassNestedDefinition(ClassSymbol* declared) -> bool;
 };
 
@@ -363,6 +367,8 @@ void Binder::BindClass::bind() {
   const auto name = className();
   const auto location = classLocation();
   auto classSymbol = findExistingClass(name);
+  if (classSymbol && redeclaresOtherEntity(classSymbol, location))
+    classSymbol = nullptr;
   classSymbol = binder.specializeMemberClassTemplate(
       classSymbol, declSpecs.templateHead, location);
 
@@ -393,18 +399,26 @@ void Binder::BindClass::bind() {
   initializeClassSymbol(classSymbol);
 }
 
+auto Binder::BindClass::redeclaresOtherEntity(ClassSymbol* found,
+                                              SourceLocation location) -> bool {
+  const auto redeclaresClassTemplate = declaresClassTemplate(
+      declSpecs.templateHead, enclosingClassOfDeclaration());
+  return binder.checkClassRedeclaration(found, redeclaresClassTemplate,
+                                        location) !=
+         ClassRedeclaration::kSameEntity;
+}
+
+auto Binder::BindClass::definesNonTemplateMemberOfClassTemplate(
+    ClassSymbol* declared) const -> bool {
+  if (!declSpecs.templateHead) return false;
+  if (!declSpecs.templateHead->templateParameterList) return false;
+  if (declared->canonical()->isTemplatePattern()) return false;
+  return is_templated_class(enclosingClassOfDeclaration());
+}
+
 auto Binder::BindClass::bindOutOfClassNestedDefinition(ClassSymbol* declared)
     -> bool {
-  if (!ast->nestedNameSpecifier) return false;
-  if (!declSpecs.templateHead) return false;
-
-  auto enclosing = symbol_cast<ClassSymbol>(ast->nestedNameSpecifier->symbol);
-  if (!enclosing) return false;
-
-  auto enclosingHead = enclosing->templateDeclaration();
-  if (!enclosingHead) return false;
-
-  if (declSpecs.templateHead->depth != enclosingHead->depth) return false;
+  if (!definesNonTemplateMemberOfClassTemplate(declared)) return false;
 
   auto defSymbol = createClassSymbol(className(), classLocation());
   binder.addRedeclaration(declared->canonical(), defSymbol);

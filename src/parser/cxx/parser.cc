@@ -397,7 +397,7 @@ struct Parser::RestoredScopeChain {
         savedTemplateParameterDepth(parser->templateParameterDepth_),
         savedAccessCheckScope(parser->accessCheckScope_) {
     parser->enterScopeChain(scope);
-    parser->templateParameterDepth_ = templateParameterDepthOf(scope);
+    parser->templateParameterDepth_ = template_parameter_depth_of(scope);
     parser->accessCheckScope_ = scope;
   }
 
@@ -8064,6 +8064,8 @@ auto Parser::parse_array_declarator(ArrayDeclaratorChunkAST*& yyast) -> bool {
   modifier->rbracketLoc = rbracketLoc;
   modifier->attributeList = attributes;
 
+  checkArrayBound(unit_, modifier);
+
   return true;
 }
 
@@ -13299,14 +13301,6 @@ void Parser::completePendingFunctionDefinitions() {
   }
 }
 
-auto Parser::templateParameterDepthOf(Symbol* symbol) -> int {
-  for (auto current = symbol; current; current = current->parent()) {
-    if (auto templateDecl = template_declaration_of(current))
-      return templateDecl->depth;
-  }
-  return -1;
-}
-
 auto Parser::getCurrentNonClassScope() const -> ScopeSymbol* {
   for (auto current = scope(); current; current = current->parent()) {
     if (current->isClassOrNamespace()) continue;
@@ -13486,7 +13480,7 @@ void Parser::checkCaptureNames(LambdaExpressionAST* ast) {
 }
 
 auto Parser::declaresMemberTemplateOf(ScopeSymbol* scope) const -> bool {
-  return templateParameterDepth_ > templateParameterDepthOf(scope);
+  return templateParameterDepth_ > template_parameter_depth_of(scope);
 }
 
 void Parser::enterDeclaratorScopeChain(ScopeSymbol* scope) {

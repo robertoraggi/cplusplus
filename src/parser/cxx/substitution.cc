@@ -448,7 +448,8 @@ auto TemplateArity::matches(TemplateDeclarationAST* templateDecl,
 }
 
 auto TemplateArguments::integerLiteralExpression(const ConstInt& value,
-                                                 const Type* type) const
+                                                 const Type* type,
+                                                 SourceLocation location) const
     -> ExpressionAST* {
   if (!value.magnitudeFitsInUIntMax()) return nullptr;
 
@@ -462,20 +463,23 @@ auto TemplateArguments::integerLiteralExpression(const ConstInt& value,
   auto literal =
       unit_->control()->integerLiteral(literalValue.toDecimalString());
 
-  ExpressionAST* expression = IntLiteralExpressionAST::create(
+  auto integerLiteral = IntLiteralExpressionAST::create(
       arena, literal, /*literalOperatorCall=*/nullptr, ValueCategory::kPrValue,
       type);
+  integerLiteral->literalLoc = location;
+  ExpressionAST* expression = integerLiteral;
 
   if (!value.isNegative()) return expression;
 
-  expression = UnaryExpressionAST::create(arena, SourceLocation{}, expression,
+  expression = UnaryExpressionAST::create(arena, location, expression,
                                           TokenKind::T_MINUS, nullptr, false,
                                           ValueCategory::kPrValue, type);
   if (!isMinimum) return expression;
   auto one = IntLiteralExpressionAST::create(
       arena, unit_->control()->integerLiteral("1"), nullptr,
       ValueCategory::kPrValue, type);
-  return BinaryExpressionAST::create(arena, expression, SourceLocation{}, one,
+  one->literalLoc = location;
+  return BinaryExpressionAST::create(arena, expression, location, one,
                                      TokenKind::T_MINUS, nullptr, false,
                                      ValueCategory::kPrValue, type);
 }

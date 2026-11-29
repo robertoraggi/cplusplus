@@ -77,9 +77,9 @@ class TemplateArguments {
   [[nodiscard]] auto templateName(Symbol* templateSymbol) const
       -> TemplateArgumentAST*;
 
-  [[nodiscard]] auto integerLiteralExpression(const ConstInt& value,
-                                              const Type* type) const
-      -> ExpressionAST*;
+  [[nodiscard]] auto integerLiteralExpression(
+      const ConstInt& value, const Type* type,
+      SourceLocation location = {}) const -> ExpressionAST*;
 
  private:
   TranslationUnit* unit_;

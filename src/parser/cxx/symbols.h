@@ -143,6 +143,10 @@ void add_extern_instantiation_declaration(
 [[nodiscard]] auto template_declaration_of(Symbol* symbol)
     -> TemplateDeclarationAST*;
 
+[[nodiscard]] auto template_parameter_depth_of(Symbol* symbol) -> int;
+
+[[nodiscard]] auto out_of_class_definition_of(Symbol* member) -> Symbol*;
+
 [[nodiscard]] auto find_specialization(
     TranslationUnit* unit, Symbol* templateSymbol,
     std::span<const TemplateArgument> arguments) -> Symbol*;
@@ -1631,6 +1635,7 @@ class ClassSymbol final : public ScopeSymbol,
   [[nodiscard]] auto closureInitializerOwner() const -> Symbol*;
   void setClosureInitializerOwner(Symbol* owner);
 
+  [[nodiscard]] auto definingPattern() const -> ClassSymbol*;
   [[nodiscard]] auto instantiationTemplate() const -> ClassSymbol*;
 
  private:

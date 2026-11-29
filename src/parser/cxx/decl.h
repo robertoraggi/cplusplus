@@ -32,6 +32,8 @@ namespace cxx {
 void checkFunctionType(TranslationUnit* unit, const FunctionType* type,
                        SourceLocation location);
 
+void checkArrayBound(TranslationUnit* unit, ArrayDeclaratorChunkAST* ast);
+
 class Decl {
  public:
   DeclSpecs specs;
