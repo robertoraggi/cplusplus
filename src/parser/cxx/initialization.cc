@@ -2052,6 +2052,8 @@ void ListInitChecker::enumerationFromScalar(const Type* type,
 auto ListInitChecker::referenceFromPrvalue(const Type* type,
                                            BracedInitListAST* ast)
     -> ExpressionAST* {
+  if (isUntypedAfterError(singleInitializerClause(ast))) return ast;
+
   auto referencedType = ctx.traits.remove_reference(type);
 
   if (auto unbounded =
@@ -2561,6 +2563,7 @@ auto ReferenceInitChecker::check(const Type* targetType,
               "reference initializer must be a single expression");
     return initializer;
   }
+  if (isUntypedAfterError(initExpr)) return initializer;
 
   InitializerOperand operand{initializer, initExpr};
 
