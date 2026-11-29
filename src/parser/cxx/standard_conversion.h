@@ -43,11 +43,9 @@ struct ConstructorResult;
 
 enum class ClassAdjustment { kNone, kDerivedToBase, kBaseToDerived };
 
-[[nodiscard]] auto checkBaseClassConversion(TranslationUnit* unit,
-                                            ScopeSymbol* accessingScope,
-                                            ClassSymbol* derived,
-                                            ClassSymbol* base,
-                                            SourceLocation loc) -> bool;
+[[nodiscard]] auto checkBaseClassConversion(
+    TranslationUnit* unit, ScopeSymbol* accessingScope, ClassSymbol* derived,
+    ClassSymbol* base, SourceLocation loc, bool checkAccess = true) -> bool;
 
 enum class ConversionContext { kImplicit, kStandardOnly };
 
@@ -237,6 +235,11 @@ class StandardConversion {
 
   [[nodiscard]] static auto designatesAddressableStorage(ExpressionAST* expr)
       -> bool;
+
+  [[nodiscard]] auto checkBaseAccess() const -> bool {
+    return checkBaseAccess_;
+  }
+  void setCheckBaseAccess(bool check) { checkBaseAccess_ = check; }
 
  private:
   void error(SourceLocation loc, std::string message);
@@ -463,5 +466,6 @@ class StandardConversion {
   ScopeSymbol* accessingScope_ = nullptr;
   TypeChecker* checker_ = nullptr;
   bool isC_ = false;
+  bool checkBaseAccess_ = true;
 };
 }  // namespace cxx

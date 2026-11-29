@@ -535,13 +535,19 @@ struct TypeChecker::Visitor {
 
   void check_cpp_cast_expression(CppCastExpressionAST* ast);
 
+  enum class StaticCastMode {
+    kExplicit,
+    kCStyle,
+  };
+
   [[nodiscard]] auto check_static_cast(ExpressionAST*& expression,
                                        const Type* targetType,
                                        ValueCategory targetVC) -> bool;
 
   [[nodiscard]] auto check_static_cast_to_derived_ref(
       ExpressionAST*& expression, const Type* targetType,
-      ValueCategory targetVC) -> bool;
+      ValueCategory targetVC, StaticCastMode mode = StaticCastMode::kExplicit)
+      -> bool;
 
   [[nodiscard]] auto requireRuntimeTypeInformation(SourceLocation location,
                                                    std::string_view construct)
@@ -584,20 +590,20 @@ struct TypeChecker::Visitor {
   enum class BaseConversionKind {
     kDerivedToBase,
     kBaseToDerived,
+    kPointerToMember,
   };
 
-  [[nodiscard]] auto requireValidBaseConversion(ClassSymbol* derived,
-                                                ClassSymbol* base,
-                                                BaseConversionKind kind,
-                                                SourceLocation location)
-      -> bool;
+  [[nodiscard]] auto requireValidBaseConversion(
+      ClassSymbol* derived, ClassSymbol* base, BaseConversionKind kind,
+      SourceLocation location, bool checkAccess = true) -> bool;
 
   [[nodiscard]] auto requireCompleteTypeidOperand(const Type* type,
                                                   SourceLocation loc) -> bool;
 
-  [[nodiscard]] auto binds_reference(ExpressionAST*& expression,
-                                     const Type* targetType,
-                                     ValueCategory targetVC) -> bool;
+  [[nodiscard]] auto binds_reference(
+      ExpressionAST*& expression, const Type* targetType,
+      ValueCategory targetVC, StaticCastMode mode = StaticCastMode::kExplicit)
+      -> bool;
 
   [[nodiscard]] auto check_const_cast(ExpressionAST*& expression,
                                       const Type* targetType,
@@ -4457,6 +4463,7 @@ struct TypeChecker::Visitor::CheckStaticCast {
   ExpressionAST*& expression;
   const Type* targetType;
   ValueCategory targetVC;
+  StaticCastMode mode;
 
   TypeTraits traits;
 
@@ -4464,11 +4471,13 @@ struct TypeChecker::Visitor::CheckStaticCast {
   const Type* sourceType = nullptr;
 
   CheckStaticCast(Visitor& visitor, ExpressionAST*& expression,
-                  const Type* targetType, ValueCategory targetVC)
+                  const Type* targetType, ValueCategory targetVC,
+                  StaticCastMode mode = StaticCastMode::kExplicit)
       : visitor(visitor),
         expression(expression),
         targetType(targetType),
         targetVC(targetVC),
+        mode(mode),
         traits(visitor.traits) {}
 
   [[nodiscard]] auto operator()() -> bool;
@@ -4482,18 +4491,34 @@ struct TypeChecker::Visitor::CheckStaticCast {
   [[nodiscard]] auto castsBetweenScalars() -> bool;
   [[nodiscard]] auto castsPointerToDerived() -> bool;
   [[nodiscard]] auto castsVoidPointerToObject() -> bool;
-  [[nodiscard]] auto castsMemberPointerToDerived() -> bool;
+  [[nodiscard]] auto castsMemberPointer() -> bool;
 
   [[nodiscard]] auto targetIsReference() const -> bool {
     return targetVC == ValueCategory::kLValue ||
            targetVC == ValueCategory::kXValue;
+  }
+
+  [[nodiscard]] auto checkBaseAccess() const -> bool {
+    return mode != StaticCastMode::kCStyle;
+  }
+
+  [[nodiscard]] auto allowsConstCast() const -> bool {
+    return mode == StaticCastMode::kCStyle;
+  }
+
+  [[nodiscard]] auto allowsInaccessibleBaseForTarget() const -> bool {
+    if (mode != StaticCastMode::kCStyle) return false;
+    if (targetIsReference()) return true;
+    auto target = traits.remove_cv(targetType);
+    return traits.is_pointer(target) || traits.is_member_pointer(target);
   }
 };
 
 auto TypeChecker::Visitor::check_static_cast(ExpressionAST*& expression,
                                              const Type* targetType,
                                              ValueCategory targetVC) -> bool {
-  return CheckStaticCast{*this, expression, targetType, targetVC}();
+  return CheckStaticCast{*this, expression, targetType, targetVC,
+                         StaticCastMode::kExplicit}();
 }
 
 auto TypeChecker::Visitor::CheckStaticCast::operator()() -> bool {
@@ -4510,7 +4535,8 @@ auto TypeChecker::Visitor::CheckStaticCast::operator()() -> bool {
 
   if (castsToPrvalue()) return true;
 
-  if (visitor.binds_reference(expression, targetType, targetVC)) return true;
+  if (visitor.binds_reference(expression, targetType, targetVC, mode))
+    return true;
 
   source = expression;
   visitor.stdconv_.prepareOperand(source);
@@ -4519,7 +4545,7 @@ auto TypeChecker::Visitor::CheckStaticCast::operator()() -> bool {
   if (castsBetweenScalars()) return true;
   if (castsPointerToDerived()) return true;
   if (castsVoidPointerToObject()) return true;
-  if (castsMemberPointerToDerived()) return true;
+  if (castsMemberPointer()) return true;
 
   return false;
 }
@@ -4538,10 +4564,10 @@ auto TypeChecker::Visitor::CheckStaticCast::bindReference() -> bool {
       traits.is_class_or_union(sourceUnqualified)) {
     auto derivedClass = unqualified_cast<ClassType>(sourceUnqualified);
     auto baseClass = unqualified_cast<ClassType>(target);
-    if (!visitor.requireValidBaseConversion(derivedClass->definition(),
-                                            baseClass->definition(),
-                                            BaseConversionKind::kDerivedToBase,
-                                            expression->firstSourceLocation()))
+    if (!visitor.requireValidBaseConversion(
+            derivedClass->definition(), baseClass->definition(),
+            BaseConversionKind::kDerivedToBase,
+            expression->firstSourceLocation(), checkBaseAccess()))
       return true;
     (void)visitor.stdconv_.convertToBaseClass(expression, targetType);
   }
@@ -4561,17 +4587,20 @@ auto TypeChecker::Visitor::CheckStaticCast::castsToReference() -> bool {
     return visitor.implicit_conversion(expression, referenceType);
   }
 
-  if (visitor.check_static_cast_to_derived_ref(expression, targetType,
-                                               targetVC))
+  if (visitor.check_static_cast_to_derived_ref(expression, targetType, targetVC,
+                                               mode))
     return true;
 
+  const bool referenceCompatible =
+      traits.is_reference_compatible(targetType, expression->type) ||
+      (allowsConstCast() &&
+       traits.is_reference_related(targetType, expression->type));
+
   if (targetVC == ValueCategory::kXValue && is_lvalue(expression) &&
-      traits.is_reference_compatible(targetType, expression->type))
+      referenceCompatible)
     return bindReference();
 
-  if (is_glvalue(expression) &&
-      traits.is_reference_compatible(targetType, expression->type))
-    return bindReference();
+  if (is_glvalue(expression) && referenceCompatible) return bindReference();
 
   return false;
 }
@@ -4580,7 +4609,7 @@ auto TypeChecker::Visitor::CheckStaticCast::castsToPrvalue() -> bool {
   if (targetVC != ValueCategory::kPrValue) return false;
 
   auto sourcePointer =
-      unqualified_cast<PointerType>(traits.remove_cv(expression->type));
+      unqualified_cast<PointerType>(traits.decay(expression->type));
   auto targetPointer =
       unqualified_cast<PointerType>(traits.remove_cv(targetType));
 
@@ -4592,17 +4621,32 @@ auto TypeChecker::Visitor::CheckStaticCast::castsToPrvalue() -> bool {
     if (sourceClass && targetClass &&
         !traits.is_same(traits.remove_cv(sourceClass),
                         traits.remove_cv(targetClass)) &&
-        traits.is_base_of(targetClass, sourceClass) &&
-        !visitor.requireValidBaseConversion(sourceClass->definition(),
-                                            targetClass->definition(),
-                                            BaseConversionKind::kDerivedToBase,
-                                            expression->firstSourceLocation()))
-      return true;
+        traits.is_base_of(targetClass, sourceClass)) {
+      const auto sourceCv = cv_qualifiers(sourcePointer->elementType());
+      const auto targetCv = cv_qualifiers(targetPointer->elementType());
+      if (allowsConstCast() ||
+          is_at_least_as_cv_qualified(targetCv, sourceCv)) {
+        if (!visitor.requireValidBaseConversion(
+                sourceClass->definition(), targetClass->definition(),
+                BaseConversionKind::kDerivedToBase,
+                expression->firstSourceLocation(), checkBaseAccess()))
+          return true;
+        auto operand = expression;
+        visitor.stdconv_.prepareOperand(operand);
+        visitor.emit_implicit_cast(expression, operand, targetType,
+                                   ImplicitCastKind::kDerivedToBaseConversion);
+        return true;
+      }
+    }
   }
 
-  if (visitor.implicit_conversion(expression, targetType,
-                                  InitializationKind::kDirectInitialization))
-    return true;
+  const bool prevCheckBaseAccess = visitor.stdconv_.checkBaseAccess();
+  if (allowsInaccessibleBaseForTarget())
+    visitor.stdconv_.setCheckBaseAccess(false);
+  const bool converted = visitor.implicit_conversion(
+      expression, targetType, InitializationKind::kDirectInitialization);
+  visitor.stdconv_.setCheckBaseAccess(prevCheckBaseAccess);
+  if (converted) return true;
 
   if (!traits.is_class_or_union(traits.remove_cv(targetType))) return false;
 
@@ -4698,17 +4742,19 @@ auto TypeChecker::Visitor::CheckStaticCast::castsPointerToDerived() -> bool {
   auto sourceCv = cv_qualifiers(sourcePointer->elementType());
   auto targetCv = cv_qualifiers(targetPointer->elementType());
 
+  if (traits.is_same(sourceElement, targetElement)) return false;
   if (!traits.is_base_of(sourceElement, targetElement)) return false;
-  if (!is_at_least_as_cv_qualified(targetCv, sourceCv)) return false;
+  if (!allowsConstCast() && !is_at_least_as_cv_qualified(targetCv, sourceCv))
+    return false;
 
   auto derivedClass = unqualified_cast<ClassType>(targetElement);
   auto baseClass = unqualified_cast<ClassType>(sourceElement);
   if (!derivedClass || !baseClass) return false;
 
-  if (!visitor.requireValidBaseConversion(derivedClass->definition(),
-                                          baseClass->definition(),
-                                          BaseConversionKind::kBaseToDerived,
-                                          expression->firstSourceLocation()))
+  if (!visitor.requireValidBaseConversion(
+          derivedClass->definition(), baseClass->definition(),
+          BaseConversionKind::kBaseToDerived, expression->firstSourceLocation(),
+          checkBaseAccess()))
     return true;
 
   visitor.emit_implicit_cast(expression, source, targetType,
@@ -4738,25 +4784,52 @@ auto TypeChecker::Visitor::CheckStaticCast::castsVoidPointerToObject() -> bool {
   return true;
 }
 
-auto TypeChecker::Visitor::CheckStaticCast::castsMemberPointerToDerived()
-    -> bool {
-  auto sourceMember = unqualified_cast<MemberObjectPointerType>(sourceType);
-  if (!sourceMember) return false;
-
-  auto targetMember = unqualified_cast<MemberObjectPointerType>(targetType);
-  if (!targetMember) return false;
-
-  if (!traits.is_base_of(targetMember->classType(), sourceMember->classType()))
+auto TypeChecker::Visitor::CheckStaticCast::castsMemberPointer() -> bool {
+  auto sourceMember = decomposeMemberPointer(sourceType);
+  auto targetMember = decomposeMemberPointer(traits.remove_cv(targetType));
+  if (!sourceMember || !targetMember) return false;
+  if (traits.is_function(sourceMember.pointeeType) !=
+      traits.is_function(targetMember.pointeeType))
     return false;
 
-  auto sourceCv = cv_qualifiers(sourceMember->elementType());
-  auto targetCv = cv_qualifiers(targetMember->elementType());
+  if (traits.is_function(sourceMember.pointeeType)) {
+    if (!traits.is_same(sourceMember.pointeeType, targetMember.pointeeType) &&
+        !traits.is_reference_compatible(targetMember.pointeeType,
+                                        sourceMember.pointeeType))
+      return false;
+  } else {
+    auto sourcePtr =
+        visitor.control()->getPointerType(sourceMember.pointeeType);
+    auto targetPtr =
+        visitor.control()->getPointerType(targetMember.pointeeType);
+    if (!traits.is_qualification_convertible(sourcePtr, targetPtr) &&
+        (!allowsConstCast() ||
+         !visitor.are_similar_types(sourceMember.pointeeType,
+                                    targetMember.pointeeType)))
+      return false;
+  }
 
-  if (!is_at_least_as_cv_qualified(targetCv, sourceCv)) return false;
+  auto sourceClass = unqualified_cast<ClassType>(sourceMember.classType);
+  auto targetClass = unqualified_cast<ClassType>(targetMember.classType);
+  if (!sourceClass || !targetClass) return false;
+  if (traits.is_same(sourceClass, targetClass)) return false;
 
-  if (!traits.is_same(traits.remove_cv(sourceMember->elementType()),
-                      traits.remove_cv(targetMember->elementType())))
+  ClassSymbol* derived = nullptr;
+  ClassSymbol* base = nullptr;
+  if (traits.is_base_of(targetClass, sourceClass)) {
+    derived = sourceClass->definition();
+    base = targetClass->definition();
+  } else if (traits.is_base_of(sourceClass, targetClass)) {
+    derived = targetClass->definition();
+    base = sourceClass->definition();
+  } else {
     return false;
+  }
+
+  if (!visitor.requireValidBaseConversion(
+          derived, base, BaseConversionKind::kPointerToMember,
+          expression->firstSourceLocation(), checkBaseAccess()))
+    return true;
 
   visitor.emit_implicit_cast(expression, source, targetType,
                              ImplicitCastKind::kPointerToMemberConversion);
@@ -4766,7 +4839,8 @@ auto TypeChecker::Visitor::CheckStaticCast::castsMemberPointerToDerived()
 
 auto TypeChecker::Visitor::binds_reference(ExpressionAST*& expression,
                                            const Type* targetType,
-                                           ValueCategory targetVC) -> bool {
+                                           ValueCategory targetVC,
+                                           StaticCastMode mode) -> bool {
   if (targetVC != ValueCategory::kLValue && targetVC != ValueCategory::kXValue)
     return false;
 
@@ -4775,29 +4849,41 @@ auto TypeChecker::Visitor::binds_reference(ExpressionAST*& expression,
                            : static_cast<const Type*>(
                                  control()->getRvalueReferenceType(targetType));
 
+  const bool prevCheckBaseAccess = stdconv_.checkBaseAccess();
+  if (mode == StaticCastMode::kCStyle) stdconv_.setCheckBaseAccess(false);
+  auto restoreBaseAccess = [&] {
+    stdconv_.setCheckBaseAccess(prevCheckBaseAccess);
+  };
+
   auto binding = stdconv_.referenceBinding(
       referenceType, expression->type, expression->valueCategory,
       StandardConversion::nonAddressableDesignation(expression));
   if (!binding) {
     auto converted = expression;
-    if (!implicit_conversion(converted, referenceType,
-                             InitializationKind::kCopyInitialization))
-      return false;
+    const bool ok = implicit_conversion(
+        converted, referenceType, InitializationKind::kCopyInitialization);
+    restoreBaseAccess();
+    if (!ok) return false;
     expression = converted;
     return true;
   }
 
-  if (!*binding || !binding->binding.bindsToTemporary()) return false;
+  if (!*binding || !binding->binding.bindsToTemporary()) {
+    restoreBaseAccess();
+    return false;
+  }
 
   auto materialized = expression;
-  (void)stdconv_.temporaryMaterialization(materialized);
+  stdconv_.setAccessingScope(scope());
+  stdconv_.applyConversionSequence(*binding, materialized);
+  restoreBaseAccess();
   expression = materialized;
   return true;
 }
 
 auto TypeChecker::Visitor::check_static_cast_to_derived_ref(
-    ExpressionAST*& expression, const Type* targetType, ValueCategory targetVC)
-    -> bool {
+    ExpressionAST*& expression, const Type* targetType, ValueCategory targetVC,
+    StaticCastMode mode) -> bool {
   if (!is_glvalue(expression)) return false;
 
   if (targetVC == ValueCategory::kLValue && !is_lvalue(expression))
@@ -4810,7 +4896,9 @@ auto TypeChecker::Visitor::check_static_cast_to_derived_ref(
   auto tgtCV = cv_qualifiers(targetType);
   auto tgtBase = traits.remove_cv(targetType);
 
-  if (!is_at_least_as_cv_qualified(tgtCV, srcCV)) return false;
+  if (mode != StaticCastMode::kCStyle &&
+      !is_at_least_as_cv_qualified(tgtCV, srcCV))
+    return false;
 
   if (traits.is_same(sourceType, tgtBase)) return false;
   if (!traits.is_base_of(sourceType, tgtBase)) return false;
@@ -4818,10 +4906,10 @@ auto TypeChecker::Visitor::check_static_cast_to_derived_ref(
   auto derivedClass = unqualified_cast<ClassType>(tgtBase);
   auto baseClass = unqualified_cast<ClassType>(sourceType);
   if (!derivedClass || !baseClass) return false;
-  if (!requireValidBaseConversion(derivedClass->definition(),
-                                  baseClass->definition(),
-                                  BaseConversionKind::kBaseToDerived,
-                                  expression->firstSourceLocation()))
+  if (!requireValidBaseConversion(
+          derivedClass->definition(), baseClass->definition(),
+          BaseConversionKind::kBaseToDerived, expression->firstSourceLocation(),
+          mode != StaticCastMode::kCStyle))
     return true;
 
   (void)stdconv_.convertToDerivedClass(expression, targetType);
@@ -4920,19 +5008,18 @@ auto TypeChecker::Visitor::requireRuntimeTypeInformation(
   return false;
 }
 
-auto TypeChecker::Visitor::requireValidBaseConversion(ClassSymbol* derived,
-                                                      ClassSymbol* base,
-                                                      BaseConversionKind kind,
-                                                      SourceLocation location)
-    -> bool {
+auto TypeChecker::Visitor::requireValidBaseConversion(
+    ClassSymbol* derived, ClassSymbol* base, BaseConversionKind kind,
+    SourceLocation location, bool checkAccess) -> bool {
   if (!derived || !base) return false;
   derived = derived->resolvedDefinition();
   base = base->resolvedDefinition();
 
-  if (!checkBaseClassConversion(check.unit_, scope(), derived, base, location))
+  if (!checkBaseClassConversion(check.unit_, scope(), derived, base, location,
+                                checkAccess))
     return false;
 
-  if (kind != BaseConversionKind::kBaseToDerived) return true;
+  if (kind == BaseConversionKind::kDerivedToBase) return true;
 
   if (derived->baseSubobjectInfo(base).nonVirtualSubobjectCount == 0) {
     error(location,
@@ -6657,7 +6744,9 @@ auto TypeChecker::Visitor::check_c_style_cast(ExpressionAST*& expr,
     if (!check_function_address(expr, expr->firstSourceLocation())) return true;
   }
   if (check_const_cast(expr, targetType, targetVC)) return true;
-  if (check_static_cast(expr, targetType, targetVC)) return true;
+  if (CheckStaticCast{*this, expr, targetType, targetVC,
+                      StaticCastMode::kCStyle}())
+    return true;
   if (check_reinterpret_cast(expr, targetType, targetVC)) return true;
   if (check_reinterpret_cast_permissive(expr, targetType, targetVC))
     return true;

@@ -2228,7 +2228,8 @@ auto StandardConversion::accessingScope() const -> ScopeSymbol* {
 
 auto checkBaseClassConversion(TranslationUnit* unit,
                               ScopeSymbol* accessingScope, ClassSymbol* derived,
-                              ClassSymbol* base, SourceLocation loc) -> bool {
+                              ClassSymbol* base, SourceLocation loc,
+                              bool checkAccess) -> bool {
   if (derived == base) return true;
   if (isDependent(unit, derived->type())) return true;
 
@@ -2238,6 +2239,8 @@ auto checkBaseClassConversion(TranslationUnit* unit,
                                  to_diag_string(derived->type())));
     return false;
   }
+
+  if (!checkAccess) return true;
 
   AccessContext accessContext{unit, accessingScope};
   if (accessContext.isAccessibleBaseClass(derived, base)) return true;
@@ -2315,9 +2318,9 @@ void StandardConversion::checkBaseConversion(const Type* sourceType,
                                              SourceLocation loc) {
   auto [derived, base] = baseConversionClasses(sourceType, targetType, kind);
   if (!derived || !base) return;
-  (void)checkBaseClassConversion(unit_, accessingScope(),
-                                 derived->resolvedDefinition(),
-                                 base->resolvedDefinition(), loc);
+  (void)checkBaseClassConversion(
+      unit_, accessingScope(), derived->resolvedDefinition(),
+      base->resolvedDefinition(), loc, checkBaseAccess_);
 }
 
 void StandardConversion::checkUserDefinedConversionAccess(
