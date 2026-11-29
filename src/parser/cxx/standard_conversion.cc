@@ -88,17 +88,6 @@ void bindResultToReference(ImplicitConversionSequence& seq,
   return sequence;
 }
 
-[[nodiscard]] auto conversionResultValueCategory(const Type* type)
-    -> ValueCategory {
-  if (auto reference = type_cast<RvalueReferenceType>(type)) {
-    if (unqualified_cast<FunctionType>(reference->elementType()))
-      return ValueCategory::kLValue;
-    return ValueCategory::kXValue;
-  }
-  if (type_cast<LvalueReferenceType>(type)) return ValueCategory::kLValue;
-  return ValueCategory::kPrValue;
-}
-
 struct OverloadSetTarget {
   const FunctionType* functionType = nullptr;
   bool isMemberPointer = false;
@@ -2164,7 +2153,7 @@ void StandardConversion::addConversionFunctionCandidate(
     return;
   auto result = IdExpressionAST::create(arena_);
   result->type = resultType;
-  result->valueCategory = conversionResultValueCategory(returnType);
+  result->valueCategory = traits.value_category_of(returnType);
   auto second = computeConversionSequence(
       result, targetType, InitializationKind::kCopyInitialization,
       ConversionContext::kStandardOnly);
@@ -2905,7 +2894,7 @@ void StandardConversion::wrapWithImplicitCast(ImplicitCastKind castKind,
     case ImplicitCastKind::kUserDefinedConversion:
       if (traits.is_reference(type)) {
         cast->type = traits.remove_reference(type);
-        cast->valueCategory = conversionResultValueCategory(type);
+        cast->valueCategory = traits.value_category_of(type);
       }
       break;
     case ImplicitCastKind::kDerivedToBaseConversion:
