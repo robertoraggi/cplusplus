@@ -9506,16 +9506,33 @@ auto Parser::parse_using_directive(DeclarationAST*& yyast) -> bool {
 }
 
 auto Parser::parse_using_declaration(DeclarationAST*& yyast) -> bool {
+  List<AttributeSpecifierAST*>* attributes = nullptr;
   SourceLocation usingLoc;
 
-  if (!match(TokenKind::T_USING, usingLoc)) return false;
+  auto lookat_using_declaration = [&] {
+    LookaheadParser lookahead{this};
+
+    parse_optional_attribute_specifier_seq(attributes);
+
+    if (!match(TokenKind::T_USING, usingLoc)) return false;
+
+    lookahead.commit();
+
+    return true;
+  };
+
+  if (!lookat_using_declaration()) return false;
 
   auto ast = UsingDeclarationAST::create(pool_);
   yyast = ast;
 
+  ast->attributeList = attributes;
   ast->usingLoc = usingLoc;
 
-  if (!parse_using_declarator_list(ast->usingDeclaratorList)) {
+  const bool usingIfExists = static_cast<bool>(
+      findAttribute(unit_, ast->attributeList, AttributeKind::kUsingIfExists));
+
+  if (!parse_using_declarator_list(ast->usingDeclaratorList, usingIfExists)) {
     parse_error("expected a using declarator");
   }
 
@@ -9524,13 +9541,13 @@ auto Parser::parse_using_declaration(DeclarationAST*& yyast) -> bool {
   return true;
 }
 
-auto Parser::parse_using_declarator_list(List<UsingDeclaratorAST*>*& yyast)
-    -> bool {
+auto Parser::parse_using_declarator_list(List<UsingDeclaratorAST*>*& yyast,
+                                         bool usingIfExists) -> bool {
   auto it = &yyast;
 
   UsingDeclaratorAST* declarator = nullptr;
 
-  if (!parse_using_declarator(declarator)) return false;
+  if (!parse_using_declarator(declarator, usingIfExists)) return false;
 
   *it = make_list_node(pool_, declarator);
   it = &(*it)->next;
@@ -9539,7 +9556,7 @@ auto Parser::parse_using_declarator_list(List<UsingDeclaratorAST*>*& yyast)
 
   while (match(TokenKind::T_COMMA, commaLoc)) {
     if (UsingDeclaratorAST* declarator = nullptr;
-        parse_using_declarator(declarator)) {
+        parse_using_declarator(declarator, usingIfExists)) {
       *it = make_list_node(pool_, declarator);
       it = &(*it)->next;
     } else {
@@ -9550,7 +9567,8 @@ auto Parser::parse_using_declarator_list(List<UsingDeclaratorAST*>*& yyast)
   return true;
 }
 
-auto Parser::parse_using_declarator(UsingDeclaratorAST*& yyast) -> bool {
+auto Parser::parse_using_declarator(UsingDeclaratorAST*& yyast,
+                                    bool usingIfExists) -> bool {
   SourceLocation typenameLoc;
 
   match(TokenKind::T_TYPENAME, typenameLoc);
@@ -9578,14 +9596,23 @@ auto Parser::parse_using_declarator(UsingDeclaratorAST*& yyast) -> bool {
   SourceLocation ellipsisLoc;
   auto isPack = match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc);
 
+  List<AttributeSpecifierAST*>* attributeList = nullptr;
+  parse_optional_attribute_specifier_seq(attributeList);
+
   yyast = UsingDeclaratorAST::create(pool_);
   yyast->typenameLoc = typenameLoc;
   yyast->nestedNameSpecifier = nestedNameSpecifier;
   yyast->unqualifiedId = unqualifiedId;
   yyast->ellipsisLoc = ellipsisLoc;
+  yyast->attributeList = attributeList;
   yyast->isPack = isPack;
 
-  binder_.bind(yyast, target);
+  const bool hasUsingIfExists =
+      usingIfExists ||
+      static_cast<bool>(
+          findAttribute(unit_, attributeList, AttributeKind::kUsingIfExists));
+
+  binder_.bind(yyast, target, hasUsingIfExists);
   checkTemplateParameterRebinding(yyast->symbol);
 
   return true;

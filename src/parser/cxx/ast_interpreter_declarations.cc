@@ -163,6 +163,10 @@ auto ASTInterpreter::usingDeclarator(UsingDeclaratorAST* ast)
       nestedNameSpecifier(ast->nestedNameSpecifier);
   auto unqualifiedIdResult = unqualifiedId(ast->unqualifiedId);
 
+  for (auto node : ListView{ast->attributeList}) {
+    auto value = attributeSpecifier(node);
+  }
+
   return {};
 }
 
@@ -272,6 +276,10 @@ auto ASTInterpreter::DeclarationVisitor::operator()(
 
 auto ASTInterpreter::DeclarationVisitor::operator()(UsingDeclarationAST* ast)
     -> DeclarationResult {
+  for (auto node : ListView{ast->attributeList}) {
+    auto value = interp.attributeSpecifier(node);
+  }
+
   for (auto node : ListView{ast->usingDeclaratorList}) {
     auto value = interp.usingDeclarator(node);
   }

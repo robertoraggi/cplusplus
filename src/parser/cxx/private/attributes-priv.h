@@ -232,6 +232,13 @@ inline constexpr AttributeSpelling kUsedSpellings[] = {
     {AttributeSyntax::kCxx, "gnu", "used", AttributeKind::kUsed},
 };
 
+inline constexpr AttributeSpelling kUsingIfExistsSpellings[] = {
+    {AttributeSyntax::kGnu, "", "using_if_exists",
+     AttributeKind::kUsingIfExists},
+    {AttributeSyntax::kCxx, "clang", "using_if_exists",
+     AttributeKind::kUsingIfExists},
+};
+
 inline constexpr AttributeSpelling kVectorSizeSpellings[] = {
     {AttributeSyntax::kGnu, "", "vector_size", AttributeKind::kVectorSize},
     {AttributeSyntax::kCxx, "gnu", "vector_size", AttributeKind::kVectorSize},
@@ -714,6 +721,19 @@ inline constexpr AttributeInfo kAttributeInfos[] = {
         .documentation = "Emits the entity even when nothing references it.",
     },
     {
+        .kind = AttributeKind::kUsingIfExists,
+        .name = "using_if_exists",
+        .standardValue = 0,
+        .spellings = kUsingIfExistsSpellings,
+        .availability = AttributeAvailability::kAlways,
+        .cplusplusOnly = true,
+        .arguments = std::span<const std::string_view>{},
+        .optionalArguments = false,
+        .subjects = "using declarations",
+        .documentation = "Allows the using declaration to refer to a name that "
+                         "does not exist.",
+    },
+    {
         .kind = AttributeKind::kVectorSize,
         .name = "vector_size",
         .standardValue = 0,
@@ -800,6 +820,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kSectionSpellings[0],
     &kTrivialAbiSpellings[0],
     &kUsedSpellings[0],
+    &kUsingIfExistsSpellings[0],
     &kVectorSizeSpellings[0],
     &kWarnUnusedResultSpellings[0],
     &kWeakSpellings[0],
@@ -823,6 +844,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kImportNameSpellings[1],
     &kNoinlineSpellings[2],
     &kTrivialAbiSpellings[1],
+    &kUsingIfExistsSpellings[1],
     &kWarnUnusedResultSpellings[2],
     &kBufferSpellings[0],
     &kGlobalIdSpellings[0],

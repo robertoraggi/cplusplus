@@ -466,7 +466,8 @@ class Binder {
   void bind(ParameterDeclarationAST* ast, const Decl& decl,
             bool inTemplateParameters);
 
-  void bind(UsingDeclaratorAST* ast, Symbol* target);
+  void bind(UsingDeclaratorAST* ast, Symbol* target,
+            bool usingIfExists = false);
   void checkUsingDeclaratorAccess(UsingDeclaratorAST* ast,
                                   UsingDeclarationSymbol* symbol);
 

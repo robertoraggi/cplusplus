@@ -59,6 +59,7 @@ enum class AttributeKind {
   kTrivialAbi,
   kUnlikely,
   kUsed,
+  kUsingIfExists,
   kVectorSize,
   kWarnUnusedResult,
   kWeak,

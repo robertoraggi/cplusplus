@@ -2665,6 +2665,9 @@ class UsingDeclarationSymbol final : public Symbol {
 
   [[nodiscard]] auto isUnresolved() const -> bool;
 
+  [[nodiscard]] auto isUsingIfExists() const -> bool;
+  void setUsingIfExists(bool isUsingIfExists);
+
  private:
   [[nodiscard]] auto findIntroducedFunctions() const
       -> std::vector<FunctionSymbol*>;
@@ -2674,6 +2677,7 @@ class UsingDeclarationSymbol final : public Symbol {
   int targetFunctionCount_ = 0;
   int targetUsingDeclarationCount_ = 0;
   UsingDeclaratorAST* declarator_ = nullptr;
+  bool isUsingIfExists_ = false;
 };
 
 bool is_type(Symbol* symbol);

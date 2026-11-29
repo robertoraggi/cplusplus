@@ -539,6 +539,7 @@ class UsingDeclarationAST final : public DeclarationAST {
  public:
   static constexpr ASTKind Kind = ASTKind::UsingDeclaration;
 
+  List<AttributeSpecifierAST*>* attributeList = nullptr;
   SourceLocation usingLoc;
   List<UsingDeclaratorAST*>* usingDeclaratorList = nullptr;
   SourceLocation semicolonLoc;
@@ -553,13 +554,13 @@ class UsingDeclarationAST final : public DeclarationAST {
   [[nodiscard]] static auto create(Arena* arena) -> UsingDeclarationAST*;
 
   [[nodiscard]] static auto create(
-      Arena* arena, SourceLocation usingLoc,
-      List<UsingDeclaratorAST*>* usingDeclaratorList,
+      Arena* arena, List<AttributeSpecifierAST*>* attributeList,
+      SourceLocation usingLoc, List<UsingDeclaratorAST*>* usingDeclaratorList,
       SourceLocation semicolonLoc) -> UsingDeclarationAST*;
 
   [[nodiscard]] static auto create(
-      Arena* arena, List<UsingDeclaratorAST*>* usingDeclaratorList)
-      -> UsingDeclarationAST*;
+      Arena* arena, List<AttributeSpecifierAST*>* attributeList,
+      List<UsingDeclaratorAST*>* usingDeclaratorList) -> UsingDeclarationAST*;
 
  protected:
   UsingDeclarationAST() : DeclarationAST(Kind) {}
@@ -1765,6 +1766,7 @@ class UsingDeclaratorAST final : public AST {
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
   UnqualifiedIdAST* unqualifiedId = nullptr;
   SourceLocation ellipsisLoc;
+  List<AttributeSpecifierAST*>* attributeList = nullptr;
   UsingDeclarationSymbol* symbol = nullptr;
   bool isPack = false;
 
@@ -1781,12 +1783,14 @@ class UsingDeclaratorAST final : public AST {
                                    NestedNameSpecifierAST* nestedNameSpecifier,
                                    UnqualifiedIdAST* unqualifiedId,
                                    SourceLocation ellipsisLoc,
+                                   List<AttributeSpecifierAST*>* attributeList,
                                    UsingDeclarationSymbol* symbol, bool isPack)
       -> UsingDeclaratorAST*;
 
   [[nodiscard]] static auto create(Arena* arena,
                                    NestedNameSpecifierAST* nestedNameSpecifier,
                                    UnqualifiedIdAST* unqualifiedId,
+                                   List<AttributeSpecifierAST*>* attributeList,
                                    UsingDeclarationSymbol* symbol, bool isPack)
       -> UsingDeclaratorAST*;
 

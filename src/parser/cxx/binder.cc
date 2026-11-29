@@ -1937,7 +1937,8 @@ namespace {
   if (symbol_cast<FunctionSymbol>(candidate)) return true;
   auto usingDeclaration = symbol_cast<UsingDeclarationSymbol>(candidate);
   if (!usingDeclaration) return false;
-  return usingDeclaration->isUnresolved() ||
+  return (usingDeclaration->isUnresolved() &&
+          !usingDeclaration->isUsingIfExists()) ||
          !usingDeclaration->introducedFunctions().empty();
 }
 
@@ -2014,7 +2015,7 @@ auto Binder::bindInheritedConstructors(UsingDeclaratorAST* ast) -> bool {
   return true;
 }
 
-void Binder::bind(UsingDeclaratorAST* ast, Symbol* target) {
+void Binder::bind(UsingDeclaratorAST* ast, Symbol* target, bool usingIfExists) {
   auto makeDependentTypeTarget = [&]() -> Symbol* {
     if (!ast->typenameLoc) return nullptr;
     auto alias = control()->newTypeAliasSymbol(
@@ -2038,17 +2039,29 @@ void Binder::bind(UsingDeclaratorAST* ast, Symbol* target) {
 
   if (dependentQualifier) target = makeDependentTypeTarget();
 
+  bool unresolvedUsingIfExists = false;
+  if (!dependentQualifier) {
+    if (auto targetUsing = symbol_cast<UsingDeclarationSymbol>(target);
+        targetUsing && targetUsing->isUnresolved() &&
+        targetUsing->isUsingIfExists()) {
+      unresolvedUsingIfExists = true;
+    }
+  }
+
   target = resolve_using_declaration(target);
 
   if (!target && !dependentQualifier) {
-    if (!inTemplate()) {
+    if (usingIfExists || unresolvedUsingIfExists) {
+      unresolvedUsingIfExists = true;
+    } else if (!inTemplate()) {
       auto missingName = get_name(control(), ast->unqualifiedId);
       error(ast->unqualifiedId->firstSourceLocation(),
             std::format("using declaration refers to unresolved name '{}'",
                         to_diag_string(missingName)));
       return;
+    } else {
+      target = makeDependentTypeTarget();
     }
-    target = makeDependentTypeTarget();
   }
 
   const auto name = get_name(control(), ast->unqualifiedId);
@@ -2062,6 +2075,7 @@ void Binder::bind(UsingDeclaratorAST* ast, Symbol* target) {
   symbol->setName(name);
   symbol->setDeclarator(ast);
   symbol->setTarget(target);
+  symbol->setUsingIfExists(unresolvedUsingIfExists);
 
   if (!dependentQualifier) checkUsingDeclaratorAccess(ast, symbol);
 

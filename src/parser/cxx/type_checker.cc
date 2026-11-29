@@ -1229,7 +1229,11 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
   if (auto usingDecl = symbol_cast<UsingDeclarationSymbol>(ast->symbol)) {
     if (usingDecl->target()) {
       ast->symbol = resolve_using_declaration(ast->symbol);
-    } else if (in_template()) {
+    } else if (usingDecl->isUsingIfExists() || !in_template()) {
+      error(get_name_location(ast),
+            "reference to unresolved using declaration");
+      return;
+    } else {
       ast->type = dependent_type();
       ast->valueCategory = ValueCategory::kLValue;
       return;
@@ -10120,7 +10124,11 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
   if (auto usingDeclaration = symbol_cast<UsingDeclarationSymbol>(symbol)) {
     if (!usingDeclaration->isUnresolved()) {
       symbol = resolve_using_declaration(usingDeclaration);
-    } else if (visitor.in_template()) {
+    } else if (usingDeclaration->isUsingIfExists() || !visitor.in_template()) {
+      visitor.error(get_name_location(ast),
+                    "reference to unresolved using declaration");
+      return true;
+    } else {
       ast->type = visitor.dependent_type();
       ast->valueCategory = ValueCategory::kLValue;
       return true;

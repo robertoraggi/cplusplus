@@ -80,7 +80,7 @@ constexpr int NamespaceAliasDefinitionASTSlotBase =
 constexpr int UsingDeclarationASTSlotBase =
     NamespaceAliasDefinitionASTSlotBase + 8;
 
-constexpr int UsingEnumDeclarationASTSlotBase = UsingDeclarationASTSlotBase + 3;
+constexpr int UsingEnumDeclarationASTSlotBase = UsingDeclarationASTSlotBase + 4;
 
 constexpr int UsingDirectiveASTSlotBase = UsingEnumDeclarationASTSlotBase + 3;
 
@@ -169,7 +169,7 @@ constexpr int DeclaratorASTSlotBase = InitDeclaratorASTSlotBase + 4;
 
 constexpr int UsingDeclaratorASTSlotBase = DeclaratorASTSlotBase + 3;
 
-constexpr int EnumeratorASTSlotBase = UsingDeclaratorASTSlotBase + 6;
+constexpr int EnumeratorASTSlotBase = UsingDeclaratorASTSlotBase + 7;
 
 constexpr int TypeIdASTSlotBase = EnumeratorASTSlotBase + 6;
 
@@ -1095,15 +1095,21 @@ auto readAST(std::intptr_t handle, int slot) -> double {
     case UsingDeclarationASTSlotBase + 0: {
       auto self = static_cast<const ::cxx::UsingDeclarationAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
-      return static_cast<double>(self->usingLoc.index());
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->attributeList));
     }
     case UsingDeclarationASTSlotBase + 1: {
+      auto self = static_cast<const ::cxx::UsingDeclarationAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(self->usingLoc.index());
+    }
+    case UsingDeclarationASTSlotBase + 2: {
       auto self = static_cast<const ::cxx::UsingDeclarationAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(
           reinterpret_cast<std::intptr_t>(self->usingDeclaratorList));
     }
-    case UsingDeclarationASTSlotBase + 2: {
+    case UsingDeclarationASTSlotBase + 3: {
       auto self = static_cast<const ::cxx::UsingDeclarationAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(self->semicolonLoc.index());
@@ -2120,10 +2126,16 @@ auto readAST(std::intptr_t handle, int slot) -> double {
     case UsingDeclaratorASTSlotBase + 4: {
       auto self = static_cast<const ::cxx::UsingDeclaratorAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->attributeList));
+    }
+    case UsingDeclaratorASTSlotBase + 5: {
+      auto self = static_cast<const ::cxx::UsingDeclaratorAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(self->symbol)));
     }
-    case UsingDeclaratorASTSlotBase + 5: {
+    case UsingDeclaratorASTSlotBase + 6: {
       auto self = static_cast<const ::cxx::UsingDeclaratorAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(self->isPack);
@@ -8915,6 +8927,11 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->targetUsingDeclarationCount());
+    }
+    case UsingDeclarationSymbolSlotBase + 6: {
+      auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->isUsingIfExists());
     }
   }
   cxx_runtime_error("unknown model slot");

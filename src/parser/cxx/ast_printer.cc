@@ -199,6 +199,15 @@ void ASTPrinter::visit(NamespaceAliasDefinitionAST* ast) {
 
 void ASTPrinter::visit(UsingDeclarationAST* ast) {
   out_ = std::format_to(out_, "{}\n", "using-declaration");
+  if (ast->attributeList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "attribute-list");
+    for (auto node : ListView{ast->attributeList}) {
+      accept(node);
+    }
+    --indent_;
+  }
   if (ast->usingDeclaratorList) {
     ++indent_;
     out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
@@ -715,6 +724,15 @@ void ASTPrinter::visit(UsingDeclaratorAST* ast) {
   }
   accept(ast->nestedNameSpecifier, "nested-name-specifier");
   accept(ast->unqualifiedId, "unqualified-id");
+  if (ast->attributeList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "attribute-list");
+    for (auto node : ListView{ast->attributeList}) {
+      accept(node);
+    }
+    --indent_;
+  }
 }
 
 void ASTPrinter::visit(EnumeratorAST* ast) {

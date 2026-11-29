@@ -559,7 +559,8 @@ class [[nodiscard]] ASTRewriter {
                       PlaceholderReplacement& listReplacement)
       -> InitDeclaratorAST*;
   auto declarator(DeclaratorAST* ast) -> DeclaratorAST*;
-  auto usingDeclarator(UsingDeclaratorAST* ast) -> UsingDeclaratorAST*;
+  auto usingDeclarator(UsingDeclaratorAST* ast, bool usingIfExists = false)
+      -> UsingDeclaratorAST*;
   auto enumerator(EnumeratorAST* ast, const Type*& previousType,
                   std::optional<ConstValue>& lastValue) -> EnumeratorAST*;
   auto typeId(TypeIdAST* ast) -> TypeIdAST*;

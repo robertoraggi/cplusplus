@@ -4155,6 +4155,14 @@ auto UsingDeclarationSymbol::isUnresolved() const -> bool {
   return target_ == nullptr;
 }
 
+auto UsingDeclarationSymbol::isUsingIfExists() const -> bool {
+  return isUsingIfExists_;
+}
+
+void UsingDeclarationSymbol::setUsingIfExists(bool isUsingIfExists) {
+  isUsingIfExists_ = isUsingIfExists;
+}
+
 auto UsingDeclarationSymbol::declarator() const -> UsingDeclaratorAST* {
   return declarator_;
 }

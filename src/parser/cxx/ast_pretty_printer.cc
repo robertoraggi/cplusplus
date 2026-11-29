@@ -1129,6 +1129,10 @@ void ASTPrettyPrinter::operator()(UsingDeclaratorAST* ast) {
   if (ast->ellipsisLoc) {
     writeToken(ast->ellipsisLoc);
   }
+
+  for (auto it = ast->attributeList; it; it = it->next) {
+    operator()(it->value);
+  }
 }
 
 void ASTPrettyPrinter::operator()(EnumeratorAST* ast) {
@@ -1511,6 +1515,10 @@ void ASTPrettyPrinter::DeclarationVisitor::operator()(
 
 void ASTPrettyPrinter::DeclarationVisitor::operator()(
     UsingDeclarationAST* ast) {
+  for (auto it = ast->attributeList; it; it = it->next) {
+    accept(it->value);
+  }
+
   if (ast->usingLoc) {
     accept.writeToken(ast->usingLoc);
   }
