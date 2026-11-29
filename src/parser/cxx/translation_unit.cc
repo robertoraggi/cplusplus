@@ -707,8 +707,11 @@ void TranslationUnit::addPendingBodyCompletion(FunctionSymbol* function,
                                                SourceLocation location,
                                                FunctionSymbol* caller) {
   if (!function) return;
+  auto canonical = function->canonical();
+  function = canonical->resolvedDefinition();
   if (!function->hasUninstantiatedBody()) return;
-  if (!function->isDefinitionRequired()) return;
+  if (!function->isDefinitionRequired() && !canonical->isDefinitionRequired())
+    return;
   if (isEnclosedInDependentTemplate(this, function, true)) return;
   if (location)
     pendingBodyCompletionRequests_.try_emplace(function, location, caller);
