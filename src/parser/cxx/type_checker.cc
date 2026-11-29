@@ -876,8 +876,13 @@ struct TypeChecker::Visitor {
                                         ValueCategory targetVC) -> bool;
 
   void check_prefix_increment_decrement(UnaryExpressionAST* ast,
-                                        std::string_view action,
                                         std::string_view opWord);
+  [[nodiscard]] auto check_increment_operand(ExpressionAST* operand,
+                                             SourceLocation opLoc,
+                                             std::string_view opWord) -> bool;
+  [[nodiscard]] auto check_pointer_arithmetic_operand(const Type* pointerType,
+                                                      SourceLocation loc)
+      -> bool;
   void check_real_imag(UnaryExpressionAST* ast);
 
   [[nodiscard]] auto resolve_operator_overload(
@@ -4476,38 +4481,46 @@ void TypeChecker::Visitor::operator()(PostIncrExpressionAST* ast) {
 
   if (!check_modifiable_lvalue(ast->baseExpression, ast->opLoc, op)) return;
 
-  auto incr_arithmetic = [&]() {
-    auto valueType = traits.remove_atomic(ast->baseExpression->type);
+  if (!check_increment_operand(ast->baseExpression, ast->opLoc, op)) return;
 
-    if (isCxx() && !traits.is_arithmetic(valueType)) return false;
+  ast->type = traits.remove_cv(traits.remove_atomic(ast->baseExpression->type));
+  ast->valueCategory = ValueCategory::kPrValue;
+}
 
-    if (isC() && !traits.is_arithmetic_or_unscoped_enum(valueType))
-      return false;
+auto TypeChecker::Visitor::check_increment_operand(ExpressionAST* operand,
+                                                   SourceLocation opLoc,
+                                                   std::string_view opWord)
+    -> bool {
+  auto valueType = traits.remove_atomic(operand->type);
 
-    if (traits.is_bool(valueType)) return false;
+  if (traits.is_pointer(valueType))
+    return check_pointer_arithmetic_operand(valueType, opLoc);
 
-    auto ty = traits.remove_cv(valueType);
+  if (isC() && traits.is_arithmetic_or_unscoped_enum(valueType)) return true;
 
-    ast->type = ty;
-    ast->valueCategory = ValueCategory::kPrValue;
+  if (isCxx() && traits.is_arithmetic(valueType) && !traits.is_bool(valueType))
     return true;
-  };
 
-  auto incr_pointer = [&]() {
-    if (!traits.is_pointer(ast->baseExpression->type)) return false;
-    auto ty = traits.remove_cv(ast->baseExpression->type);
-    ast->type = ty;
-    ast->valueCategory = ValueCategory::kPrValue;
-    return true;
-  };
+  error(opLoc, std::format("cannot {} a value of type '{}'", opWord,
+                           to_diag_string(operand->type, "",
+                                          check.diagnosticPrintOptions())));
+  return false;
+}
 
-  if (incr_arithmetic()) return;
-  if (incr_pointer()) return;
+auto TypeChecker::Visitor::check_pointer_arithmetic_operand(
+    const Type* pointerType, SourceLocation loc) -> bool {
+  auto pointee = traits.remove_cv(traits.get_element_type(pointerType));
+  (void)traits.require_complete_class(pointee);
 
-  error(ast->opLoc,
-        std::format("cannot {} a value of type '{}'", op,
-                    to_diag_string(ast->baseExpression->type, "",
-                                   check.diagnosticPrintOptions())));
+  if (!traits.is_object(pointee) && isC()) return true;
+
+  if (traits.is_object(pointee) && traits.is_complete(pointee)) return true;
+
+  error(loc,
+        std::format(
+            "'{}' is not a pointer to a completely-defined object type",
+            to_diag_string(pointerType, "", check.diagnosticPrintOptions())));
+  return false;
 }
 
 void TypeChecker::Visitor::classify_reference_type(ExpressionAST* ast,
@@ -6128,11 +6141,11 @@ void TypeChecker::Visitor::operator()(UnaryExpressionAST* ast) {
       break;
 
     case TokenKind::T_PLUS_PLUS:
-      check_prefix_increment_decrement(ast, "increment", "increment");
+      check_prefix_increment_decrement(ast, "increment");
       break;
 
     case TokenKind::T_MINUS_MINUS:
-      check_prefix_increment_decrement(ast, "decrement", "decrement");
+      check_prefix_increment_decrement(ast, "decrement");
       break;
 
     default:
@@ -6949,12 +6962,14 @@ auto TypeChecker::Visitor::builtin_additive_type(TokenKind op,
   const auto rightIsIntegral = traits.is_integral_or_unscoped_enum(right->type);
 
   if (leftIsPointer && rightIsIntegral) {
+    if (!check_pointer_arithmetic_operand(left->type, loc)) return nullptr;
     stdconv_.promoteOperand(right);
     return left->type;
   }
 
   if (builtin_operator(op) == TokenKind::T_PLUS && rightIsPointer &&
       leftIsIntegral) {
+    if (!check_pointer_arithmetic_operand(right->type, loc)) return nullptr;
     stdconv_.promoteOperand(left);
     return right->type;
   }
@@ -6963,6 +6978,7 @@ auto TypeChecker::Visitor::builtin_additive_type(TokenKind op,
       rightIsPointer) {
     auto leftElement = traits.remove_cv(traits.get_element_type(left->type));
     auto rightElement = traits.remove_cv(traits.get_element_type(right->type));
+    if (!check_pointer_arithmetic_operand(left->type, loc)) return nullptr;
     if (traits.is_same(leftElement, rightElement))
       return traits.make_signed(control()->getSizeType());
     error(loc,
@@ -9516,36 +9532,27 @@ auto TypeChecker::Visitor::check_modifiable_lvalue(ExpressionAST* expr,
 }
 
 void TypeChecker::Visitor::check_prefix_increment_decrement(
-    UnaryExpressionAST* ast, std::string_view action, std::string_view opWord) {
+    UnaryExpressionAST* ast, std::string_view opWord) {
   if (in_template() && is_dependent_type(ast->expression->type)) {
     ast->type = dependent_type();
     ast->valueCategory = ValueCategory::kLValue;
     return;
   }
 
-  if (!check_modifiable_lvalue(ast->expression, ast->opLoc, action)) return;
+  if (!check_modifiable_lvalue(ast->expression, ast->opLoc, opWord)) return;
 
-  auto ty = traits.remove_atomic(ast->expression->type);
+  if (!check_increment_operand(ast->expression, ast->opLoc, opWord)) return;
 
-  if (isCxx() ? traits.is_arithmetic(ty)
-              : traits.is_arithmetic_or_unscoped_enum(ty)) {
-    ast->type = ty;
+  auto valueType = traits.remove_atomic(ast->expression->type);
+
+  if (isCxx()) {
+    ast->type = valueType;
     ast->valueCategory = ValueCategory::kLValue;
     return;
   }
 
-  if (auto ptrTy = unqualified_cast<PointerType>(ty)) {
-    if (!traits.is_void(ptrTy->elementType())) {
-      ast->type = ptrTy;
-      ast->valueCategory = ValueCategory::kLValue;
-      return;
-    }
-  }
-
-  error(ast->opLoc,
-        std::format("cannot {} a value of type '{}'", opWord,
-                    to_diag_string(ast->expression->type, "",
-                                   check.diagnosticPrintOptions())));
+  ast->type = traits.remove_cv(valueType);
+  ast->valueCategory = ValueCategory::kPrValue;
 }
 
 auto TypeChecker::Visitor::resolve_operator_overload(
