@@ -172,6 +172,8 @@ auto ASTInterpreter::sameObjectOperand(ExpressionAST* ast) -> ExpressionAST* {
     auto arguments = construction->expressionList;
     return arguments && !arguments->next ? arguments->value : nullptr;
   }
+  if (auto construction = ast_cast<BracedTypeConstructionAST>(ast))
+    return referenceInitializer(construction->initialization.expression);
   auto cast = ast_cast<CppCastExpressionAST>(ast);
   if (!cast || cast->castOp == TokenKind::T_DYNAMIC_CAST) return nullptr;
   return cast->expression;
@@ -3672,6 +3674,12 @@ auto ASTInterpreter::ExpressionVisitor::operator()(TypeConstructionAST* ast)
 auto ASTInterpreter::ExpressionVisitor::operator()(
     BracedTypeConstructionAST* ast) -> ExpressionResult {
   auto typeSpecifierResult = interp.specifier(ast->typeSpecifier);
+
+  if (is_glvalue(ast)) {
+    if (auto operand = interp.sameObjectOperand(ast))
+      return interp.expression(operand);
+    return std::nullopt;
+  }
 
   auto classType = unqualified_cast<ClassType>(ast->type);
   auto classSymbol = classType ? classType->symbol() : nullptr;
