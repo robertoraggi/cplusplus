@@ -2529,13 +2529,14 @@ auto ClassSymbol::hasDirectOrInheritedNonStaticDataMembers() -> bool {
         ->hasDirectOrInheritedNonStaticDataMembers();
   };
 
-  auto isUnnamedBitField = [](FieldSymbol* field) {
-    return field->isBitField() && !field->name();
+  auto isNonStaticDataMember = [traits =
+                                    TypeTraits{nullptr}](FieldSymbol* field) {
+    return traits.is_nonstatic_data_member(field);
   };
 
   const auto value =
-      !std::ranges::all_of(members() | views::non_static_fields,
-                           isUnnamedBitField) ||
+      std::ranges::any_of(members() | views::non_static_fields,
+                          isNonStaticDataMember) ||
       std::ranges::any_of(baseClasses_, inheritsNonStaticDataMembers);
 
   recordProperty(property, value);

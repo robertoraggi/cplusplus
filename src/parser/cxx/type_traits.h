@@ -473,6 +473,8 @@ class TypeTraits {
   [[nodiscard]] auto is_final(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_deleted(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_defaulted(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto has_comparison_parameters(FunctionSymbol* function,
+                                               ClassSymbol* cls) const -> bool;
   [[nodiscard]] auto is_user_provided(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_user_declared(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_explicit(Symbol* symbol) const -> bool;
@@ -492,6 +494,8 @@ class TypeTraits {
   [[nodiscard]] auto is_copy_assignment(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_move_assignment(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_special_member_function(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_postfix_increment_or_decrement_operator_function(
+      Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_conversion_function_template(Symbol* symbol) const
       -> bool;
   [[nodiscard]] auto is_operator_function_template(Symbol* symbol) const

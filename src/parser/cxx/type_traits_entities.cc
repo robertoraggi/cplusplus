@@ -348,10 +348,11 @@ class MemberEnumeration {
 };
 
 struct DataMemberKind {
+  const TypeTraits& traits;
   bool isStatic;
   [[nodiscard]] auto operator()(FieldSymbol* field) const -> bool {
-    if (field->isStatic() != isStatic) return false;
-    return !field->isBitField() || field->name();
+    if (field->isStatic()) return isStatic;
+    return !isStatic && traits.is_nonstatic_data_member(field);
   }
   [[nodiscard]] auto operator()(VariableSymbol* variable) const -> bool {
     return isStatic && !variable->isTemplatePattern() &&
@@ -362,12 +363,14 @@ struct DataMemberKind {
 
 [[nodiscard]] auto concreteFunction(Symbol* symbol) -> FunctionSymbol* {
   auto function = symbol_cast<FunctionSymbol>(symbol);
-  return function && !function->isTemplatePattern() ? function : nullptr;
+  if (!function || function->canonical()->isTemplatePattern()) return nullptr;
+  return function;
 }
 
 [[nodiscard]] auto functionTemplate(Symbol* symbol) -> FunctionSymbol* {
   auto function = symbol_cast<FunctionSymbol>(symbol);
-  return function && function->isTemplatePattern() ? function : nullptr;
+  if (!function || !function->canonical()->isTemplatePattern()) return nullptr;
+  return function;
 }
 
 [[nodiscard]] auto plainVariable(Symbol* symbol) -> VariableSymbol* {
@@ -521,6 +524,24 @@ auto TypeTraits::is_defaulted(Symbol* symbol) const -> bool {
   return function && function->resolvedDefinition()->isDefaulted();
 }
 
+auto TypeTraits::has_comparison_parameters(FunctionSymbol* function,
+                                           ClassSymbol* cls) const -> bool {
+  auto type = type_cast<FunctionType>(function->type());
+  if (!type || !cls) return false;
+  auto classType = cls->resolvedDefinition()->type();
+  auto constReference = add_const_ref(classType);
+  const auto& parameters = type->parameterTypes();
+  if (function->isImplicitObjectMemberFunction()) {
+    if (type->cvQualifiers() != CvQualifiers::kConst) return false;
+    if (type->refQualifier() == RefQualifier::kRvalue) return false;
+    return parameters.size() == 1 && parameters.front() == constReference;
+  }
+  if (parameters.size() != 2 || parameters.front() != parameters.back())
+    return false;
+  return parameters.front() == constReference ||
+         parameters.front() == classType;
+}
+
 auto TypeTraits::is_user_provided(Symbol* symbol) const -> bool {
   auto function = concreteFunction(symbol);
   return function && is_user_provided(function);
@@ -609,6 +630,20 @@ auto TypeTraits::is_special_member_function(Symbol* symbol) const -> bool {
   return function->isDestructor() || is_default_constructor(function) ||
          is_copy_constructor(function) || is_move_constructor(function) ||
          is_copy_assignment(function) || is_move_assignment(function);
+}
+
+auto TypeTraits::is_postfix_increment_or_decrement_operator_function(
+    Symbol* symbol) const -> bool {
+  auto function = concreteFunction(symbol);
+  if (!function) return false;
+  if (!isOperatorNamed(function, TokenKind::T_PLUS_PLUS) &&
+      !isOperatorNamed(function, TokenKind::T_MINUS_MINUS))
+    return false;
+  auto type = type_cast<FunctionType>(function->type());
+  if (!type) return false;
+  auto parameterCount = type->parameterTypes().size();
+  if (function->isImplicitObjectMemberFunction()) ++parameterCount;
+  return parameterCount == 2;
 }
 
 auto TypeTraits::is_conversion_function_template(Symbol* symbol) const -> bool {
@@ -904,7 +939,8 @@ auto TypeTraits::data_members_of(ClassSymbol* cls, bool isStatic) const
   std::vector<Symbol*> result;
   if (cls->isClosureType()) return result;
   for (auto member : cls->members())
-    if (visit(DataMemberKind{isStatic}, member)) result.push_back(member);
+    if (visit(DataMemberKind{*this, isStatic}, member))
+      result.push_back(member);
   return result;
 }
 

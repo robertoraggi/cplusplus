@@ -119,25 +119,32 @@ class ImplicitDefinitionScope {
   return count;
 }
 
-[[nodiscard]] static auto comparisonParameters(FunctionSymbol* fn)
-    -> std::vector<ParameterSymbol*> {
-  std::vector<ParameterSymbol*> parameters;
-  if (auto parameterScope = fn->functionParameters()) {
-    for (auto parameter : views::members(parameterScope) | views::parameters)
-      parameters.push_back(parameter);
+[[nodiscard]] static auto isComparisonOperator(TokenKind op) -> bool {
+  switch (op) {
+    case TokenKind::T_EQUAL_EQUAL:
+    case TokenKind::T_EXCLAIM_EQUAL:
+    case TokenKind::T_LESS:
+    case TokenKind::T_LESS_EQUAL:
+    case TokenKind::T_GREATER:
+    case TokenKind::T_GREATER_EQUAL:
+    case TokenKind::T_LESS_EQUAL_GREATER:
+      return true;
+    default:
+      return false;
   }
-  return parameters;
 }
 
-[[nodiscard]] static auto hasComparisonParameters(FunctionSymbol* fn) -> bool {
-  const auto expected = fn->isImplicitObjectMemberFunction() ? 1u : 2u;
-  return comparisonParameters(fn).size() == expected;
+[[nodiscard]] static auto isComparisonOperatorFunction(FunctionSymbol* fn)
+    -> bool {
+  auto operatorId = name_cast<OperatorId>(fn->name());
+  return operatorId && isComparisonOperator(operatorId->op());
 }
 
 [[nodiscard]] static auto isFriendDeclaredIn(FunctionSymbol* function,
                                              ClassSymbol* classSymbol) -> bool {
-  if (!function->isFriend()) return false;
-  return std::ranges::contains(function->befriendingClasses(), classSymbol);
+  auto canonical = function->canonical();
+  if (!canonical->isFriend()) return false;
+  return std::ranges::contains(canonical->befriendingClasses(), classSymbol);
 }
 
 [[nodiscard]] static auto virtualBasesInInheritanceGraphOrder(
@@ -295,7 +302,7 @@ struct [[nodiscard]] Binder::CompleteClass {
   [[nodiscard]] auto threeWayCategoryRank(
       TypeChecker& check, FunctionSymbol* fn, Symbol* subobject,
       std::span<const Type* const> categories) -> std::optional<int>;
-  void deduceDefaultedThreeWayReturnTypes();
+  void deduceDefaultedThreeWayReturnType(FunctionSymbol* fn);
   void synthesizeDefaultedThreeWayBody(FunctionSymbol* fn);
   void synthesizeDefaultedSecondaryComparisonBodies();
   void synthesizeDefaultedSecondaryComparisonBody(FunctionSymbol* fn,
@@ -385,6 +392,7 @@ struct [[nodiscard]] Binder::CompleteClass {
       -> bool;
   void deferCopyAndMoveDeletion();
   void determineDeletion(FunctionSymbol* fn);
+  void defineDefaultedFunction(FunctionSymbol* fn);
   auto ensureSourceParameter(FunctionSymbol* fn) -> ParameterSymbol*;
   auto makeSourceSubobjectRef(ExpressionAST* expr, const Type* type,
                               bool isMove) -> ExpressionAST*;
@@ -446,65 +454,71 @@ void Binder::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
 }
 
 void Binder::synthesizeDefaultedMemberBody(FunctionSymbol* fn) {
-  if (!fn || unit_->typeTraits().is_deleted_function(fn)) return;
+  if (!fn) return;
 
   auto def = fn->declaration();
   if (!def || !ast_cast<DefaultFunctionBodyAST>(def->functionBody)) return;
 
-  if (fn->isConstructor()) synthesizeCompleteObjectCtor(fn);
-
   auto classSymbol = symbol_cast<ClassSymbol>(fn->parent());
-  if (!classSymbol && fn->isFriend()) {
-    auto parameters = comparisonParameters(fn);
+  if (!classSymbol && fn->canonical()->isFriend()) {
+    auto parameters = fn->parameters();
     if (parameters.empty()) return;
     auto classType =
         unqualified_cast<ClassType>(traits.remove_cvref(parameters[0]->type()));
-    if (!classType) return;
-    classSymbol = classType->symbol();
+    if (!classType || !classType->symbol()) return;
+    classSymbol = classType->symbol()->resolvedDefinition();
     if (!isFriendDeclaredIn(fn, classSymbol)) return;
   }
   if (!classSymbol) return;
   classSymbol = classSymbol->resolvedDefinition();
 
+  CompleteClass cc{*this, classSymbol};
+  const auto userProvided = traits.is_user_provided(fn);
+  if (userProvided) cc.determineDeletion(fn);
+  cc.defineDefaultedFunction(fn);
+
+  if (!userProvided || !fn->isDeleted()) return;
+  auto declaratorId = getDeclaratorId(def->declarator);
+  if (!declaratorId) return;
+  error(declaratorId->unqualifiedId->firstSourceLocation(),
+        "a user-provided explicitly-defaulted function shall not be "
+        "implicitly defined as deleted");
+}
+
+void Binder::CompleteClass::defineDefaultedFunction(FunctionSymbol* fn) {
+  if (binder.traits.is_deleted_function(fn)) return;
+
+  if (auto operatorId = name_cast<OperatorId>(fn->name());
+      operatorId && isComparisonOperator(operatorId->op())) {
+    if (operatorId->op() == TokenKind::T_EQUAL_EQUAL) {
+      synthesizeDefaultedEqualityBody(fn);
+    } else if (operatorId->op() == TokenKind::T_LESS_EQUAL_GREATER) {
+      deduceDefaultedThreeWayReturnType(fn);
+      synthesizeDefaultedThreeWayBody(fn);
+    } else {
+      synthesizeDefaultedSecondaryComparisonBody(fn, operatorId->op());
+    }
+    return;
+  }
+
+  if (fn->isConstructor()) binder.synthesizeCompleteObjectCtor(fn);
+
   auto canon = fn->canonical();
   if (classSymbol->isUnion() && !classSymbol->isDefaultConstructor(canon))
     return;
 
-  CompleteClass cc{*this, classSymbol};
-  if (fn->inheritedConstructor()) {
-    cc.synthesizeInheritedConstructorBody(fn);
-    return;
-  }
-  if (auto operatorId = name_cast<OperatorId>(fn->name())) {
-    switch (operatorId->op()) {
-      case TokenKind::T_EQUAL_EQUAL:
-        cc.synthesizeDefaultedEqualityBody(fn);
-        return;
-      case TokenKind::T_LESS_EQUAL_GREATER:
-        cc.deduceDefaultedThreeWayReturnTypes();
-        cc.synthesizeDefaultedThreeWayBody(fn);
-        return;
-      case TokenKind::T_EXCLAIM_EQUAL:
-      case TokenKind::T_LESS:
-      case TokenKind::T_LESS_EQUAL:
-      case TokenKind::T_GREATER:
-      case TokenKind::T_GREATER_EQUAL:
-        cc.synthesizeDefaultedSecondaryComparisonBody(fn, operatorId->op());
-        return;
-      default:
-        break;
-    }
-  }
-  if (classSymbol->isDefaultConstructor(canon))
-    cc.synthesizeDefaultConstructorBody(fn);
+  if (fn->inheritedConstructor())
+    synthesizeInheritedConstructorBody(fn);
+  else if (classSymbol->isDefaultConstructor(canon))
+    synthesizeDefaultConstructorBody(fn);
   else if (classSymbol->isCopyConstructor(canon))
-    cc.synthesizeCopyMoveCtorBody(fn, /*isMove=*/false);
+    synthesizeCopyMoveCtorBody(fn, /*isMove=*/false);
   else if (classSymbol->isMoveConstructor(canon))
-    cc.synthesizeCopyMoveCtorBody(fn, /*isMove=*/true);
+    synthesizeCopyMoveCtorBody(fn, /*isMove=*/true);
   else if (classSymbol->isCopyAssignmentOperator(canon))
-    cc.synthesizeCopyMoveAssignBody(fn, /*isMove=*/false);
+    synthesizeCopyMoveAssignBody(fn, /*isMove=*/false);
   else if (classSymbol->isMoveAssignmentOperator(canon))
-    cc.synthesizeCopyMoveAssignBody(fn, /*isMove=*/true);
+    synthesizeCopyMoveAssignBody(fn, /*isMove=*/true);
 }
 
 void Binder::CompleteClass::markComplete() { classSymbol->setComplete(true); }
@@ -536,6 +550,9 @@ void Binder::CompleteClass::synthesizeSpecialMembers() {
     }
   } else {
     addDefaultConstructor();
+    if (auto defaultConstructor = classSymbol->defaultConstructor();
+        defaultConstructor && defaultConstructor->isDefaulted())
+      determineDeletion(defaultConstructor);
   }
 
   addCopyConstructor();
@@ -575,7 +592,9 @@ void Binder::CompleteClass::deferCopyAndMoveDeletion() {
 }
 
 void Binder::CompleteClass::determineDeletion(FunctionSymbol* fn) {
-  if (classSymbol->isCopyConstructor(fn)) {
+  if (classSymbol->isDefaultConstructor(fn)) {
+    fn->setDeleted(defaultConstructorIsDeleted());
+  } else if (classSymbol->isCopyConstructor(fn)) {
     fn->setDeleted(hasNonCopyConstructibleSubobject(/*moveForm=*/false));
   } else if (classSymbol->isMoveConstructor(fn)) {
     fn->setDeleted(hasNonCopyConstructibleSubobject(/*moveForm=*/true));
@@ -663,7 +682,9 @@ auto Binder::subobjectMembersFirst(FunctionSymbol* fn,
 }
 
 void Binder::completeDeferredDeletion(FunctionSymbol* fn) {
-  if (!fn || !fn->hasDeferredDeletion()) return;
+  if (!fn) return;
+  completePendingDefaultedComparison(fn);
+  if (!fn->hasDeferredDeletion()) return;
 
   for (auto member :
        subobjectMembersFirst(fn, &FunctionSymbol::hasDeferredDeletion)) {
@@ -918,26 +939,6 @@ void Binder::CompleteClass::complete(DeferredMemberContexts deferred) {
 }
 
 namespace {
-[[nodiscard]] auto isComparisonOperator(TokenKind op) -> bool {
-  switch (op) {
-    case TokenKind::T_EQUAL_EQUAL:
-    case TokenKind::T_EXCLAIM_EQUAL:
-    case TokenKind::T_LESS:
-    case TokenKind::T_LESS_EQUAL:
-    case TokenKind::T_GREATER:
-    case TokenKind::T_GREATER_EQUAL:
-    case TokenKind::T_LESS_EQUAL_GREATER:
-      return true;
-    default:
-      return false;
-  }
-}
-
-[[nodiscard]] auto isComparisonOperatorFunction(FunctionSymbol* fn) -> bool {
-  auto operatorId = name_cast<OperatorId>(fn->name());
-  return operatorId && isComparisonOperator(operatorId->op());
-}
-
 [[nodiscard]] auto isThreeWayComparisonOperator(TokenKind op) -> bool {
   return op == TokenKind::T_LESS_EQUAL_GREATER;
 }
@@ -1080,6 +1081,84 @@ namespace {
 }
 }  // namespace
 
+void Binder::checkDefaultedFunction(FunctionSymbol* fn) {
+  auto operatorId = name_cast<OperatorId>(fn->name());
+  if (!operatorId || !isComparisonOperator(operatorId->op())) {
+    if (inTemplate() && !traits.is_function_template(fn)) return;
+    if (traits.is_special_member_function(fn)) return;
+    if (traits.is_postfix_increment_or_decrement_operator_function(fn)) return;
+    error(fn->location(),
+          "an explicitly-defaulted function shall be a special member "
+          "function, comparison operator function, or postfix increment or "
+          "decrement operator function");
+    return;
+  }
+
+  if (traits.is_function_template(fn)) {
+    error(fn->location(),
+          "a defaulted comparison operator function shall be a non-template "
+          "function");
+    return;
+  }
+
+  if (inTemplate()) return;
+
+  auto type = type_cast<FunctionType>(fn->type());
+  if (!type) return;
+
+  std::span<ClassSymbol* const> classes = fn->canonical()->befriendingClasses();
+  auto memberClass = symbol_cast<ClassSymbol>(fn->parent());
+  if (memberClass) classes = std::span{&memberClass, 1};
+
+  if (classes.empty() || fn->isStatic()) {
+    error(fn->location(),
+          "a defaulted comparison operator function shall be a non-static "
+          "member or friend of some class");
+    return;
+  }
+
+  if (std::ranges::none_of(classes, [&](ClassSymbol* cls) {
+        return traits.has_comparison_parameters(fn, cls);
+      })) {
+    auto className = to_diag_string(classes.front()->name());
+    error(fn->location(),
+          std::format("a defaulted comparison operator function for class "
+                      "'{}' shall have two parameters of type 'const {}&' or "
+                      "two parameters of type '{}'",
+                      className, className, className));
+  }
+
+  auto returnType = type->returnType();
+  if (isThreeWayComparisonOperator(operatorId->op())) {
+    if (!containsPlaceholderType(returnType) || type_cast<AutoType>(returnType))
+      return;
+    error(fn->location(),
+          "the declared return type of a defaulted three-way comparison "
+          "operator function shall be 'auto' or shall not contain a "
+          "placeholder type");
+    return;
+  }
+
+  if (type_cast<BoolType>(returnType)) return;
+
+  if (operatorId->op() == TokenKind::T_EQUAL_EQUAL) {
+    error(fn->location(),
+          "a defaulted equality operator function shall have a declared "
+          "return type 'bool'");
+    return;
+  }
+
+  error(fn->location(),
+        "a defaulted secondary comparison operator function shall have a "
+        "declared return type 'bool'");
+}
+
+void Binder::completePendingDefaultedComparison(FunctionSymbol* fn) {
+  if (!fn->isDefaulted() || !fn->hasPendingBody()) return;
+  if (!isComparisonOperatorFunction(fn)) return;
+  (void)ASTRewriter::completePendingBodyFor(unit_, fn);
+}
+
 void Binder::applyImplicitExceptionSpecification(FunctionSymbol* fn) {
   if (!classOfImplicitExceptionSpecification(fn)) return;
   fn->setDeferredImplicitExceptionSpecification(true);
@@ -1087,6 +1166,7 @@ void Binder::applyImplicitExceptionSpecification(FunctionSymbol* fn) {
 
 void Binder::completeDeferredImplicitExceptionSpecification(
     FunctionSymbol* fn) {
+  completePendingDefaultedComparison(fn);
   if (!fn->hasDeferredImplicitExceptionSpecification()) return;
 
   for (auto member : subobjectMembersFirst(
@@ -1278,10 +1358,10 @@ void Binder::CompleteClass::synthesizeDefaultedComparisonBodies() {
   if (!definesDefaultedComparison()) return;
 
   synthesizeDefaultedEqualityBodies();
-  deduceDefaultedThreeWayReturnTypes();
   for (auto function : comparisonFunctions(TokenKind::T_LESS_EQUAL_GREATER)) {
-    if (function->isDefaulted() && !function->isDeleted())
-      synthesizeDefaultedThreeWayBody(function);
+    if (!function->isDefaulted()) continue;
+    deduceDefaultedThreeWayReturnType(function);
+    if (!function->isDeleted()) synthesizeDefaultedThreeWayBody(function);
   }
   synthesizeDefaultedSecondaryComparisonBodies();
 }
@@ -1367,7 +1447,7 @@ void Binder::CompleteClass::synthesizeDefaultedEqualityBodies() {
 
 auto Binder::CompleteClass::checkUsable(TypeChecker& check,
                                         ExpressionAST*& expression) -> bool {
-  CapturingDiagnosticsScope diagnostics{binder.unit_};
+  SilentDiagnosticsScope diagnostics{binder.unit_};
   check.check(&expression);
   diagnostics.finish();
   if (!diagnostics.diagnostics().empty()) return false;
@@ -1401,44 +1481,46 @@ auto Binder::CompleteClass::threeWayCategoryRank(
   return std::nullopt;
 }
 
-void Binder::CompleteClass::deduceDefaultedThreeWayReturnTypes() {
+void Binder::CompleteClass::deduceDefaultedThreeWayReturnType(
+    FunctionSymbol* function) {
+  auto definition = function->declaration();
+  if (!definition) return;
+  if (!ast_cast<DefaultFunctionBodyAST>(definition->functionBody)) return;
+  auto type = type_cast<FunctionType>(function->type());
+  if (!type || !type_cast<AutoType>(type->returnType())) return;
+
   const Type* categories[] = {
       comparisonCategoryType(WellKnownName::T_STRONG_ORDERING),
       comparisonCategoryType(WellKnownName::T_WEAK_ORDERING),
       comparisonCategoryType(WellKnownName::T_PARTIAL_ORDERING)};
-  for (auto function : comparisonFunctions(TokenKind::T_LESS_EQUAL_GREATER)) {
-    if (!function->isDefaulted()) continue;
-    auto type = type_cast<FunctionType>(function->type());
-    if (!type || !type_cast<AutoType>(type->returnType())) continue;
-    TypeChecker check{binder.unit_};
-    check.setScope(function);
-    check.setReportErrors(true);
-    TranslationUnit::PotentiallyEvaluatedScope unevaluated{binder.unit_, false};
-    int rank = 0;
-    for (auto subobject : comparisonSubobjects(function)) {
-      auto categoryRank =
-          threeWayCategoryRank(check, function, subobject, categories);
-      if (!categoryRank) {
-        function->setDeleted(true);
-        break;
-      }
-      rank = std::max(rank, *categoryRank);
+  TypeChecker check{binder.unit_};
+  check.setScope(function);
+  check.setReportErrors(true);
+  TranslationUnit::PotentiallyEvaluatedScope unevaluated{binder.unit_, false};
+  int rank = 0;
+  for (auto subobject : comparisonSubobjects(function)) {
+    auto categoryRank =
+        threeWayCategoryRank(check, function, subobject, categories);
+    if (!categoryRank) {
+      function->setDeleted(true);
+      return;
     }
-    if (function->isDeleted()) continue;
-    if (!categories[rank]) {
-      binder.error(
-          function->location(),
-          "you need to include <compare> before using the '<=>' operator");
-      continue;
-    }
-    auto deducedType = control()->getFunctionType(
-        categories[rank], type->parameterTypes(), type->isVariadic(),
-        type->cvQualifiers(), type->refQualifier(),
-        type->exceptionSpecification());
-    for (auto declaration : function->declarations()) {
-      declaration->setType(deducedType);
-      declaration->setDeducedReturnType(true);
-    }
+    rank = std::max(rank, *categoryRank);
+  }
+  if (function->isDeleted()) return;
+  if (!categories[rank]) {
+    binder.error(function->location(),
+                 "you need to include <compare> before using the '<=>' "
+                 "operator");
+    return;
+  }
+  auto deducedType = control()->getFunctionType(
+      categories[rank], type->parameterTypes(), type->isVariadic(),
+      type->cvQualifiers(), type->refQualifier(),
+      type->exceptionSpecification());
+  for (auto declaration : function->declarations()) {
+    declaration->setType(deducedType);
+    declaration->setDeducedReturnType(true);
   }
 }
 
@@ -1681,7 +1763,7 @@ void Binder::CompleteClass::synthesizeDefaultedThreeWayBody(
   if (containsPlaceholderType(functionType->returnType())) return;
 
   DefaultedThreeWayComparison synthesis{*this, fn, functionType->returnType()};
-  CapturingDiagnosticsScope diagnostics{binder.unit_};
+  SilentDiagnosticsScope diagnostics{binder.unit_};
   auto compound = synthesis.body();
   diagnostics.finish();
   if (!compound || !diagnostics.diagnostics().empty()) {
@@ -1714,7 +1796,7 @@ void Binder::CompleteClass::synthesizeDefaultedSecondaryComparisonBody(
   if (!definition) return;
   if (!ast_cast<DefaultFunctionBodyAST>(definition->functionBody)) return;
   if (!type_cast<FunctionType>(fn->type())) return;
-  if (!hasComparisonParameters(fn)) return;
+  if (!binder.traits.has_comparison_parameters(fn, classSymbol)) return;
 
   auto block = newBlock(fn, fn->location());
   auto result = secondaryComparisonReturn(fn, op, block);
@@ -1742,7 +1824,7 @@ auto Binder::CompleteClass::secondaryComparisonReturn(FunctionSymbol* fn,
   check.setScope(block);
   check.setReportErrors(true);
   check.excludeOperatorCandidate(fn);
-  CapturingDiagnosticsScope diagnostics{binder.unit_};
+  SilentDiagnosticsScope diagnostics{binder.unit_};
 
   auto left = comparisonObject(fn, ComparisonSide::kLeft);
   auto right = comparisonObject(fn, ComparisonSide::kRight);
@@ -1786,7 +1868,7 @@ auto Binder::CompleteClass::comparisonSubobjects(FunctionSymbol* fn)
   }
 
   if (!type_cast<FunctionType>(fn->type())) return {};
-  if (!hasComparisonParameters(fn)) return {};
+  if (!binder.traits.has_comparison_parameters(fn, classSymbol)) return {};
 
   std::vector<Symbol*> subobjects;
   for (auto baseClass : classSymbol->baseClasses()) {
@@ -1794,6 +1876,7 @@ auto Binder::CompleteClass::comparisonSubobjects(FunctionSymbol* fn)
   }
 
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
+    if (!binder.traits.is_nonstatic_data_member(field)) continue;
     if (arrayElementCount(field->type()) == 0) continue;
     subobjects.push_back(field);
   }
@@ -1926,7 +2009,7 @@ auto Binder::CompleteClass::comparisonOperand(
 auto Binder::CompleteClass::comparisonObject(FunctionSymbol* fn,
                                              ComparisonSide side)
     -> ExpressionAST* {
-  auto parameters = comparisonParameters(fn);
+  auto parameters = fn->parameters();
   if (!fn->isImplicitObjectMemberFunction())
     return makeParamRef(parameters[side == ComparisonSide::kLeft ? 0 : 1]);
   if (side == ComparisonSide::kRight) return makeParamRef(parameters[0]);
@@ -2043,7 +2126,7 @@ void Binder::CompleteClass::synthesizeDefaultedEqualityBody(
 
   TypeChecker check{binder.unit_};
   check.setReportErrors(true);
-  CapturingDiagnosticsScope diagnostics{binder.unit_};
+  SilentDiagnosticsScope diagnostics{binder.unit_};
   ImplicitDefinitionScope implicitDefinition{binder.unit_, fn};
 
   auto block = newBlock(fn, fn->location());
@@ -2140,7 +2223,6 @@ void Binder::CompleteClass::addDefaultConstructor() {
   auto symbol = newDefaultedFunction(
       classSymbol->name(),
       control()->getFunctionType(control()->getVoidType(), {}));
-  if (defaultConstructorIsDeleted()) symbol->setDeleted(true);
   classSymbol->addConstructor(symbol);
   attachDeclaration(symbol, makeCtorNameId());
 }
@@ -2987,8 +3069,7 @@ void Binder::CompleteClass::synthesizeCopyMoveCtorBody(FunctionSymbol* fn,
   }
 
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
-    if (!field->name() && field->isBitField()) continue;
-
+    if (!binder.traits.is_nonstatic_data_member(field)) continue;
     auto init = ParenMemInitializerAST::create(pool);
     if (auto id = name_cast<Identifier>(field->name()))
       init->unqualifiedId = NameIdAST::create(pool, id);
@@ -3069,8 +3150,7 @@ void Binder::CompleteClass::synthesizeCopyMoveAssignBody(FunctionSymbol* fn,
   }
 
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
-    if (!field->name() && field->isBitField()) continue;
-
+    if (!binder.traits.is_nonstatic_data_member(field)) continue;
     if (assignsArrayElementwise(field, isMove)) {
       append(arrayMemberAssignment(check, fn, field, param, isMove));
       continue;
