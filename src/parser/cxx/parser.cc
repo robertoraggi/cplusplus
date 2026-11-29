@@ -5016,14 +5016,16 @@ auto Parser::parse_if_statement(StatementAST*& yyast,
   const auto [discardsBranch, discardsElseBranch] = discardedIfBranches(ast);
 
   {
-    Binder::DiscardedStatementGuard _{&binder_, discardsBranch};
+    TranslationUnit::DiscardedStatementScope _{
+        unit_, unit_->inDiscardedStatement() || discardsBranch};
     parse_statement(ast->statement, /*isSubstatement=*/true);
   }
 
   if (!match(TokenKind::T_ELSE, ast->elseLoc)) return true;
 
   {
-    Binder::DiscardedStatementGuard _{&binder_, discardsElseBranch};
+    TranslationUnit::DiscardedStatementScope _{
+        unit_, unit_->inDiscardedStatement() || discardsElseBranch};
     parse_statement(ast->elseStatement, /*isSubstatement=*/true);
   }
 
@@ -14101,7 +14103,7 @@ void Parser::check(StatementAST* ast) {
 
   CheckContext context{this, scope()};
   context.check.check_return_statement(returnStatement,
-                                       binder_.inDiscardedStatement());
+                                       unit_->inDiscardedStatement());
 }
 
 void Parser::check(DeclarationAST* ast) {

@@ -349,7 +349,7 @@ void ASTRewriter::requirePotentiallyInvokedDestructors(
     TranslationUnit* unit, FunctionSymbol* function) {
   if (!unit || !function) return;
   if (!function->isDestructor() && !function->isConstructor()) return;
-  if (!unit->requiresDefinitions()) return;
+  if (!unit->isOdrUseContext()) return;
 
   auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
   if (!classSymbol) return;
@@ -408,7 +408,7 @@ void ASTRewriter::requireCompleteDefinitionTypes(TranslationUnit* unit,
 void ASTRewriter::requireDestructorOfType(TranslationUnit* unit,
                                           const Type* type) {
   if (!unit || !type) return;
-  if (!unit->requiresDefinitions()) return;
+  if (!unit->isOdrUseContext()) return;
 
   TypeTraits traits{unit};
   auto objectType = traits.remove_cv(traits.remove_all_extents(type));
@@ -492,8 +492,12 @@ void ASTRewriter::requireFunctionDefinition(TranslationUnit* unit,
                                             SourceLocation location,
                                             FunctionSymbol* caller) {
   if (!unit || !function) return;
-  if (!unit->requiresDefinitions()) return;
+  if (!unit->isOdrUseContext()) return;
+  if (!unit->requiresDefinitions() &&
+      !unit->typeTraits().is_implicitly_defined_when_odr_used(function))
+    return;
 
+  TranslationUnit::DiscardedStatementScope definition{unit, false};
   auto& required = unit->requiredDefinitions();
   const auto outstanding = required.size();
   required.push_back({function, location, caller});
@@ -708,7 +712,7 @@ struct RequireNamedDefinitions final : ASTVisitor {
 
 void ASTRewriter::requireDefinitionsNamedBy(TranslationUnit* unit, AST* ast) {
   if (!unit || !ast) return;
-  if (!unit->requiresDefinitions()) return;
+  if (!unit->isOdrUseContext()) return;
   RequireNamedDefinitions{unit}.accept(ast);
 }
 

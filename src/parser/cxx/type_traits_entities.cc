@@ -547,6 +547,12 @@ auto TypeTraits::is_user_provided(Symbol* symbol) const -> bool {
   return function && is_user_provided(function);
 }
 
+auto TypeTraits::is_implicitly_defined_when_odr_used(
+    FunctionSymbol* function) const -> bool {
+  if (!function || is_user_provided(function)) return false;
+  return !is_deleted_function(function->resolvedDefinition());
+}
+
 auto TypeTraits::is_user_declared(Symbol* symbol) const -> bool {
   auto function = concreteFunction(symbol);
   return function && !function->isImplicitlyDeclared();

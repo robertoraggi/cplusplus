@@ -203,27 +203,6 @@ class Binder {
   [[nodiscard]] auto inExplicitInstantiation() const -> bool;
   [[nodiscard]] auto inExplicitInstantiationDefinition() const -> bool;
 
-  [[nodiscard]] auto inDiscardedStatement() const -> bool;
-
-  class DiscardedStatementGuard {
-   public:
-    DiscardedStatementGuard(Binder* binder, bool discarded)
-        : binder_(discarded ? binder : nullptr) {
-      if (binder_) ++binder_->discardedStatementDepth_;
-    }
-
-    ~DiscardedStatementGuard() {
-      if (binder_) --binder_->discardedStatementDepth_;
-    }
-
-    DiscardedStatementGuard(const DiscardedStatementGuard&) = delete;
-    auto operator=(const DiscardedStatementGuard&)
-        -> DiscardedStatementGuard& = delete;
-
-   private:
-    Binder* binder_;
-  };
-
   void setRetainsEnclosingTemplateLevels(bool value);
 
   void finishAutoReturnType(FunctionSymbol* functionSymbol);
@@ -1135,7 +1114,6 @@ class Binder {
   int explicitTemplateHeadDepth_ = 0;
   int explicitInstantiationDepth_ = 0;
   bool explicitInstantiationIsDefinition_ = false;
-  int discardedStatementDepth_ = 0;
   bool inTemplate_ = false;
   bool retainsEnclosingTemplateLevels_ = false;
   bool reportErrors_ = true;

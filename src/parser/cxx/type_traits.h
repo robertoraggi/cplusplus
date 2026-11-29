@@ -562,6 +562,8 @@ class TypeTraits {
       -> std::size_t;
   [[nodiscard]] auto unwrap_ref_decay(const Type* type) const -> const Type*;
   [[nodiscard]] static auto is_user_provided(FunctionSymbol* function) -> bool;
+  [[nodiscard]] auto is_implicitly_defined_when_odr_used(
+      FunctionSymbol* function) const -> bool;
   [[nodiscard]] auto is_deleted_function(FunctionSymbol* function) const
       -> bool;
   [[nodiscard]] auto is_excluded_defaulted_move_member(
