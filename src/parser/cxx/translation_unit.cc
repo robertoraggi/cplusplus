@@ -513,6 +513,13 @@ auto TranslationUnit::hasRewrittenComparisonCandidates() const -> bool {
   return preprocessor_->cplusplusVersion() >= 202002L;
 }
 
+auto TranslationUnit::hasChar8Type() const -> bool {
+  if (language() == LanguageKind::kC) {
+    return preprocessor_->stdcVersion() >= 202311L;
+  }
+  return preprocessor_->cplusplusVersion() >= 202002L;
+}
+
 auto TranslationUnit::config() const -> const ParserConfiguration& {
   return config_;
 }

@@ -751,6 +751,7 @@ struct Preprocessor::Private {
   CommentHandler* commentHandler_ = nullptr;
   LanguageKind language_ = LanguageKind::kCXX;
   long cplusplusVersion_ = 202400L;
+  long stdcVersion_ = 202311L;
   TripleArch targetArch_ = TripleArch::kUnknown;
   bool disableCurrentDirSearch_ = false;
   struct PendingConcatenation {
@@ -4625,6 +4626,10 @@ auto Preprocessor::cplusplusVersion() const -> long {
 void Preprocessor::setCplusplusVersion(long version) {
   d->cplusplusVersion_ = version;
 }
+
+auto Preprocessor::stdcVersion() const -> long { return d->stdcVersion_; }
+
+void Preprocessor::setStdcVersion(long version) { d->stdcVersion_ = version; }
 
 auto Preprocessor::targetArch() const -> TripleArch { return d->targetArch_; }
 
