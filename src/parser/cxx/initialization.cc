@@ -3668,14 +3668,17 @@ auto stringLiteralInitialization(const TypeTraits& traits, bool isCxx,
   init.sourceElementType =
       traits.remove_cv(traits.get_element_type(literalType));
 
-  if (!traits.is_char_type(init.destinationElementType)) return std::nullopt;
+  const auto sameElementType =
+      traits.is_same(init.destinationElementType, init.sourceElementType);
+  if (!sameElementType && !traits.is_char_type(init.destinationElementType))
+    return std::nullopt;
 
   const auto ordinaryLiteral =
       traits.is_narrow_char_type(init.sourceElementType);
   const auto utf8Literal = type_cast<Char8Type>(init.sourceElementType);
 
   init.compatible =
-      traits.is_same(init.destinationElementType, init.sourceElementType) ||
+      sameElementType ||
       (ordinaryLiteral &&
        traits.is_narrow_char_type(init.destinationElementType)) ||
       (utf8Literal &&

@@ -1091,6 +1091,15 @@ auto CharLiteral::Components::from(std::string_view text,
   return components;
 }
 
+auto CharLiteral::encoding() const -> StringLiteralEncoding {
+  const auto prefix = components_.prefix;
+  if (prefix == "u8") return StringLiteralEncoding::kUtf8;
+  if (prefix == "u") return StringLiteralEncoding::kUtf16;
+  if (prefix == "U") return StringLiteralEncoding::kUtf32;
+  if (prefix == "L") return StringLiteralEncoding::kWide;
+  return StringLiteralEncoding::kNone;
+}
+
 void CharLiteral::initialize() const {
   components_ = Components::from(value());
 }

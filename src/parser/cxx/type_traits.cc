@@ -2368,6 +2368,33 @@ auto TypeTraits::make_signed(const Type* type) const -> const Type* {
   return apply_sign(type, /*isUnsigned=*/false);
 }
 
+auto TypeTraits::character_type(LanguageKind language,
+                                StringLiteralEncoding encoding) const
+    -> const Type* {
+  const bool isC = language == LanguageKind::kC;
+  switch (encoding) {
+    case StringLiteralEncoding::kNone:
+      return control()->getCharType();
+    case StringLiteralEncoding::kWide: {
+      const Type* type = control()->getWideCharType();
+      if (!isC) return type;
+      if (control()->memoryLayout()->isWideCharSigned())
+        return make_signed(type);
+      return make_unsigned(type);
+    }
+    case StringLiteralEncoding::kUtf8:
+      if (isC) return control()->getUnsignedCharType();
+      return control()->getChar8Type();
+    case StringLiteralEncoding::kUtf16:
+      if (isC) return make_unsigned(control()->getChar16Type());
+      return control()->getChar16Type();
+    case StringLiteralEncoding::kUtf32:
+      if (isC) return make_unsigned(control()->getChar32Type());
+      return control()->getChar32Type();
+  }
+  return control()->getCharType();
+}
+
 auto TypeTraits::make_unsigned(const Type* type) const -> const Type* {
   return apply_sign(type, /*isUnsigned=*/true);
 }

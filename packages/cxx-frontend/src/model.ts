@@ -9142,6 +9142,11 @@ export class CharLiteral extends Literal {
       CharLiteralSlotBase + 1,
     ) as CharLiteral_Components;
   }
+  get encoding(): StringLiteralEncoding {
+    return stringLiteralEncodingNames[
+      cxx.readLiteral(this.handle, CharLiteralSlotBase + 2)
+    ]!;
+  }
 }
 /** @category Literals */
 export class CommentLiteral extends Literal {}
