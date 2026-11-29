@@ -403,20 +403,14 @@ struct ASTRewriter::Instantiate {
         rewriter.pendingInstantiationOf(pattern, nullptr, parentScope));
   }
 
-  [[nodiscard]] auto patternClassSpecifier(ClassSymbol* symbol)
-      -> ClassSpecifierAST* {
-    if (!symbol_cast<ClassSymbol>(symbol->instantiationPattern()))
-      return nullptr;
-    auto definition = symbol->instantiationTemplate();
-    if (definition == symbol) return nullptr;
-    return ast_cast<ClassSpecifierAST>(definition->declaration());
-  }
-
   auto operator()(ClassSymbol* symbol) -> Symbol* {
-    auto classSpecifier = ast_cast<ClassSpecifierAST>(symbol->declaration());
-    if (!classSpecifier) classSpecifier = patternClassSpecifier(symbol);
+    auto pattern = symbol->definingPattern();
+    auto classSpecifier = ast_cast<ClassSpecifierAST>(pattern->declaration());
     if (!classSpecifier) return nullptr;
 
+    rewriter.remapEnclosingClasses(pattern->enclosingClass(),
+                                   symbol->enclosingClass());
+    rewriter.addSymbolRemap(pattern, symbol);
     auto instance =
         ast_cast<ClassSpecifierAST>(rewriter.specifier(classSpecifier));
     if (!instance) return nullptr;
@@ -1025,13 +1019,10 @@ auto ASTRewriter::ensureCompleteClass(TranslationUnit* unit,
   auto primaryTemplate = classSymbol->primaryTemplateSymbol();
   if (!primaryTemplate) return false;
 
-  if (primaryTemplate->isTemplatePattern() &&
-      primaryTemplate->instantiationPattern()) {
-    (void)ensureCompleteClass(unit, primaryTemplate);
-  }
   auto templateDefinition = primaryTemplate->resolvedDefinition();
   const bool hasPrimaryDefinition =
-      ast_cast<ClassSpecifierAST>(templateDefinition->declaration()) != nullptr;
+      ast_cast<ClassSpecifierAST>(
+          templateDefinition->definingPattern()->declaration()) != nullptr;
   auto instantiationTemplate = primaryTemplate;
   if (hasPrimaryDefinition) instantiationTemplate = templateDefinition;
 

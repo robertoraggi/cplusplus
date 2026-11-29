@@ -348,8 +348,8 @@ auto ASTRewriter::RewritePartialSpecialization::apply(
   if (!selection.candidate) return {.resolutionFailed = selection.ambiguous};
   auto& selected = *selection.candidate;
   auto specClass = symbol_cast<ClassSymbol>(selected.symbol);
-  (void)ensureCompleteClass(unit, specClass);
-  auto specBody = ast_cast<ClassSpecifierAST>(specClass->declaration());
+  auto pattern = specClass->definingPattern();
+  auto specBody = ast_cast<ClassSpecifierAST>(pattern->declaration());
 
   TimeTrace::Scope trace{unit->timeTrace(), "Instantiate", specClass};
   if (auto trace = unit->timeTrace()) trace->count(TimeTrace::kInstantiations);
@@ -357,6 +357,8 @@ auto ASTRewriter::RewritePartialSpecialization::apply(
   auto specRewriter = ASTRewriter{unit, specParentScope, selected.deducedArgs};
   specRewriter.depth_ = selected.specTemplateDecl->depth;
   specRewriter.inheritEnclosingTemplateArguments(specParentScope);
+  specRewriter.remapEnclosingClasses(pattern->enclosingClass(),
+                                     specClass->enclosingClass());
   specRewriter.binder().setInstantiatingSymbol(specClass);
 
   auto pendingInstance = symbol_cast<ClassSymbol>(

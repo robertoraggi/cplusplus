@@ -35,9 +35,6 @@ template struct Outer<int>::Inner<char>;
 // CHECK-NEXT:        injected class name Outer
 // CHECK-NEXT:        template class Inner<type-param<0, 1>>
 // CHECK-NEXT:          parameter typename<0, 1> U
-// CHECK-NEXT:          injected class name Inner
-// CHECK-NEXT:          field float t
-// CHECK-NEXT:          field type-param<0, 1> u
 // CHECK-NEXT:        function constexpr inline defaulted ::Outer<float>& operator =(const ::Outer<float>&)
 // CHECK-NEXT:          parameters
 // CHECK-NEXT:            parameter const ::Outer<float>&
@@ -56,9 +53,6 @@ template struct Outer<int>::Inner<char>;
 // CHECK-NEXT:        injected class name Outer
 // CHECK-NEXT:        template class Inner<type-param<0, 1>>
 // CHECK-NEXT:          parameter typename<0, 1> U
-// CHECK-NEXT:          injected class name Inner
-// CHECK-NEXT:          field int t
-// CHECK-NEXT:          field type-param<0, 1> u
 // CHECK-NEXT:          [specializations]
 // CHECK-NEXT:            class Inner<char>
 // CHECK-NEXT:              constructor constexpr inline defaulted void Inner()
