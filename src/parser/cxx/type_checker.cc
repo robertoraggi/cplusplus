@@ -4166,7 +4166,10 @@ void TypeChecker::Visitor::operator()(BracedTypeConstructionAST* ast) {
     ast->constructorSymbol = nullptr;
     if (auto construction = ast_cast<BracedTypeConstructionAST>(initializer)) {
       ast->constructorSymbol = construction->constructorSymbol;
-      ast->initialization.expression = construction->bracedInitList;
+      ast->initialization.expression =
+          construction->initialization.expression
+              ? construction->initialization.expression
+              : construction->bracedInitList;
     }
     return;
   }

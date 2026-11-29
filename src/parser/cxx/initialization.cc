@@ -3596,6 +3596,7 @@ struct BackingArrayCollector {
   }
 
   void operator()(BracedTypeConstructionAST* ast) {
+    if (ast->constructorSymbol) return;
     collect(ast->bracedInitList);
   }
 
@@ -3866,8 +3867,10 @@ void TypeChecker::check_list_initialization(
   for (auto argument : Initializer{target.initializer}.arguments()) {
     list.append(argument);
   }
-  expression =
-      makeClassConstruction(unit_, type, target.constructor, arguments);
+  auto construction =
+      makeClassConstruction(unit_, type, target.constructor, braced);
+  construction->initialization.expression = arguments;
+  expression = construction;
 }
 
 auto TypeChecker::check_class_initializer(const Type* targetType,
