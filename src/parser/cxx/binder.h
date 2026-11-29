@@ -511,6 +511,8 @@ class Binder {
   [[nodiscard]] auto copyCaptureAccessType(Symbol* symbol, ScopeSymbol* scope,
                                            SourceLocation point) -> const Type*;
 
+  [[nodiscard]] auto constantCaptureSource(FieldSymbol* field) const -> Symbol*;
+
   void complete(LambdaExpressionAST* ast);
 
   [[nodiscard]] static auto lambdaTemplateParameters(LambdaExpressionAST* ast)

@@ -120,6 +120,7 @@ class StandardConversion {
 
   void atomicToNonAtomic(ExpressionAST*& expr);
   void prepareOperand(ExpressionAST*& expr);
+  void prepareConstantValueOperand(ExpressionAST*& expr);
   void bindDesignatedFunction(ExpressionAST* expr);
   void promoteOperand(ExpressionAST*& expr);
   [[nodiscard]] auto arithmeticPromotion(ExpressionAST*& expr) -> bool;
@@ -193,6 +194,7 @@ class StandardConversion {
   [[nodiscard]] auto isNullPointerConstant(ExpressionAST* expr) const -> bool;
 
   void foldConstantRead(ExpressionAST*& expression);
+  void foldConstantReference(ExpressionAST*& expression);
   [[nodiscard]] auto readsConstantVariable(ImplicitCastExpressionAST* read,
                                            Symbol* variable) -> bool;
   [[nodiscard]] auto readOfPotentialResult(ImplicitCastExpressionAST* read,

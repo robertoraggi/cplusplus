@@ -323,7 +323,10 @@ auto ASTRewriter::expression(ExpressionAST* ast) -> ExpressionAST* {
   auto expr = visit(ExpressionVisitor{*this}, ast);
   if (expr) {
     expr = check(expr, addressOfOperand);
-    StandardConversion{unit_}.foldConstantRead(expr);
+    StandardConversion conversions{unit_};
+    conversions.setAccessingScope(binder_.scope());
+    conversions.foldConstantReference(expr);
+    conversions.foldConstantRead(expr);
   }
   return expr;
 }
@@ -344,6 +347,13 @@ auto ASTRewriter::contextuallyConvertedConstantBool(ExpressionAST* ast)
 auto ASTRewriter::constantExpression(ExpressionAST* ast) -> ExpressionAST* {
   TranslationUnit::ImmediateFunctionContextScope immediate{unit_, true};
   return expression(ast);
+}
+
+auto ASTRewriter::constantValueExpression(ExpressionAST* ast)
+    -> ExpressionAST* {
+  auto copy = constantExpression(ast);
+  StandardConversion{unit_}.prepareConstantValueOperand(copy);
+  return copy;
 }
 
 void ASTRewriter::requireConstantExpression(ExpressionAST* ast,
@@ -688,7 +698,8 @@ auto ASTRewriter::ExpressionVisitor::operator()(IdExpressionAST* ast)
         copy->symbol = function;
     }
 
-    if (auto field = rewrite.lambdaCaptureField(copy->symbol)) {
+    if (auto field = rewrite.lambdaCaptureField(copy->symbol);
+        field && binder()->constantCaptureSource(field) != copy->symbol) {
       copy->symbol = field;
       copy->type =
           translationUnit()->typeTraits().remove_reference(field->type());

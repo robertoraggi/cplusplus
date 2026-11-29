@@ -1,0 +1,28 @@
+// RUN: %cxx -std=c++20 -verify -fsyntax-only %s
+
+struct Counter {
+  mutable int mutableValue;
+  int value;
+};
+
+int takeReference(const int&);
+
+void requiresCapture() {
+  constexpr int value = 2;
+  constexpr Counter counter{1, 3};
+  auto address = [] {
+    // expected-error@+1 {{variable 'value' cannot be implicitly captured in a lambda with no capture-default specified}}
+    return &value;
+  };
+  auto reference = [] {
+    // expected-error@+1 {{variable 'value' cannot be implicitly captured in a lambda with no capture-default specified}}
+    return takeReference(value);
+  };
+  auto member = [] {
+    // expected-error@+1 {{variable 'counter' cannot be implicitly captured in a lambda with no capture-default specified}}
+    return counter.value;
+  };
+  (void)address;
+  (void)reference;
+  (void)member;
+}

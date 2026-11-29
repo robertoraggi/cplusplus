@@ -2034,19 +2034,6 @@ auto ASTInterpreter::referenceInitializer(ExpressionAST* initializer)
   return arguments.front();
 }
 
-auto ASTInterpreter::staticTemporary(const Type* type, ConstValue value,
-                                     SourceLocation location,
-                                     std::string_view name)
-    -> std::shared_ptr<ConstAddress> {
-  auto temporary = control()->newVariableSymbol(nullptr, location);
-  temporary->setName(control()->newAnonymousId(name));
-  temporary->setType(type);
-  temporary->setConstexpr(traits.is_const(type));
-  temporary->setStatic(true);
-  temporary->setConstValue(std::move(value));
-  return std::make_shared<ConstAddress>(temporary);
-}
-
 auto ASTInterpreter::memberValue(const std::shared_ptr<ConstObject>& object,
                                  const Symbol* member)
     -> std::optional<ConstValue> {
@@ -5828,10 +5815,10 @@ auto ASTInterpreter::ExpressionVisitor::operator()(BracedInitListAST* ast)
     if (!interp.destroyObject(destroyed) || interp.aborted_)
       return std::nullopt;
   }
-  auto first =
-      interp.staticTemporary(arrayType, ConstValue{elements},
-                             ast->firstSourceLocation(), "initializer_list");
-  first = interp.arrayAddress(*first, first->symbol()->type());
+  auto backing = control()->newStaticConstant(arrayType, ConstValue{elements},
+                                              ast->firstSourceLocation(),
+                                              "initializer_list");
+  auto first = interp.arrayAddress(ConstAddress{backing}, arrayType);
   if (!first) return std::nullopt;
   auto object = std::make_shared<ConstObject>(ast->type);
   object->addMember(fields[0], first);

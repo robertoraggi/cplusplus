@@ -758,7 +758,7 @@ auto ASTRewriter::CoreDeclaratorVisitor::operator()(BitfieldDeclaratorAST* ast)
       ast_cast<NameIdAST>(rewrite.unqualifiedId(ast->unqualifiedId));
   copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
   copy->colonLoc = ast->colonLoc;
-  copy->sizeExpression = rewrite.constantExpression(ast->sizeExpression);
+  copy->sizeExpression = rewrite.constantValueExpression(ast->sizeExpression);
   copy->trailingAttributeList =
       rewrite.attributeSpecifierList(ast->trailingAttributeList);
 
