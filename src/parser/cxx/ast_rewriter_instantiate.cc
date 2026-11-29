@@ -664,8 +664,9 @@ void ASTRewriter::instantiateSelectedSpecializationDefinition(
     instantiationLoc = spec->pendingInstantiationLoc;
   }
 
-  auto declarationOnly =
-      !unit->isInstantiatingTemplate() && !selected->isConstexpr();
+  auto declarationOnly = !(unit->isCompletingPendingInstantiations() &&
+                           unit->isInstantiatingTemplate()) &&
+                         !selected->isConstexpr();
   if (auto functionType = type_cast<FunctionType>(selected->type());
       functionType && containsPlaceholderType(functionType->returnType()))
     declarationOnly = false;
@@ -1388,6 +1389,7 @@ void ASTRewriter::notePendingBodyInstantiation(TranslationUnit* unit,
 
 void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
   if (!unit || !unit->config().checkTypes) return;
+  TranslationUnit::PendingInstantiationsScope completing{unit};
 
   auto stopRequested = [unit] {
     const auto& stopParsing = unit->config().stopParsingPredicate;

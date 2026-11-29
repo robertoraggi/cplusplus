@@ -361,6 +361,30 @@ class TranslationUnit {
     return templateInstantiationDepth_ > 0;
   }
 
+  [[nodiscard]] auto isCompletingPendingInstantiations() const -> bool {
+    return completingPendingInstantiations_;
+  }
+
+  class PendingInstantiationsScope {
+   public:
+    explicit PendingInstantiationsScope(TranslationUnit* unit)
+        : unit_(unit), previous_(unit->completingPendingInstantiations_) {
+      unit_->completingPendingInstantiations_ = true;
+    }
+
+    ~PendingInstantiationsScope() {
+      unit_->completingPendingInstantiations_ = previous_;
+    }
+
+    PendingInstantiationsScope(const PendingInstantiationsScope&) = delete;
+    auto operator=(const PendingInstantiationsScope&)
+        -> PendingInstantiationsScope& = delete;
+
+   private:
+    TranslationUnit* unit_;
+    bool previous_;
+  };
+
   [[nodiscard]] auto isInstantiatingClass(const ClassSymbol* classSymbol) const
       -> bool {
     return std::ranges::contains(instantiatingClasses_, classSymbol);
@@ -660,6 +684,7 @@ class TranslationUnit {
   std::unique_ptr<PrefixSourceMap> prefixSourceMap_;
   std::unique_ptr<TimeTrace> timeTrace_;
   int templateInstantiationDepth_ = 0;
+  bool completingPendingInstantiations_ = false;
   int uniqueClosureCount_ = 0;
   std::vector<const ClassSymbol*> instantiatingClasses_;
   struct PendingImmediateEscalation {
