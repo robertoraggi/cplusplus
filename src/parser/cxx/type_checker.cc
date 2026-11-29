@@ -10092,9 +10092,15 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
   }
 
   if (!visitor.checkMemberSelection(ast, symbol)) return true;
-  if (auto usingDeclaration = symbol_cast<UsingDeclarationSymbol>(symbol);
-      usingDeclaration && usingDeclaration->target())
-    symbol = resolve_using_declaration(usingDeclaration);
+  if (auto usingDeclaration = symbol_cast<UsingDeclarationSymbol>(symbol)) {
+    if (!usingDeclaration->isUnresolved()) {
+      symbol = resolve_using_declaration(usingDeclaration);
+    } else if (visitor.in_template()) {
+      ast->type = visitor.dependent_type();
+      ast->valueCategory = ValueCategory::kLValue;
+      return true;
+    }
+  }
   ast->symbol = symbol;
 
   if (auto field = symbol_cast<FieldSymbol>(symbol);
