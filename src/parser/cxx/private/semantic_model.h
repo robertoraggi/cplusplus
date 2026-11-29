@@ -2453,6 +2453,10 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
     {"::cxx::ConstInt", "width_", FieldPersistence::kPersisted, ""},
     {"::cxx::ConstInt", "isSigned_", FieldPersistence::kPersisted, ""},
     {"::cxx::InitializerList", "elements_", FieldPersistence::kPersisted, ""},
+    {"::cxx::InitializerList", "designatedFillerElements_",
+     FieldPersistence::kRebuilt,
+     "the copies of the filler that give designated elements their identity, "
+     "made on first use"},
     {"::cxx::InitializerList", "size_", FieldPersistence::kPersisted, ""},
     {"::cxx::InitializerList", "filler_", FieldPersistence::kPersisted, ""},
     {"::cxx::ConstObject", "type_", FieldPersistence::kPersisted, ""},

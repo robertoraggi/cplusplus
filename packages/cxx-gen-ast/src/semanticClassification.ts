@@ -127,6 +127,10 @@ export const bindings: Record<string, ClassBindings> = {
       read: '$->filler()',
       write: '$->setFiller($value)',
     },
+    designatedFillerElements_: {
+      cls: 'R',
+      why: 'the copies of the filler that give designated elements their identity, made on first use',
+    },
   },
 
   '::cxx::ConstAddress': {

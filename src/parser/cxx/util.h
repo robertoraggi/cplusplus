@@ -22,9 +22,15 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
+#include <memory>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace cxx {
@@ -75,6 +81,204 @@ class InsertionOrderedSet {
 
   std::vector<T, Allocator> elements_;
   std::unordered_set<T, std::hash<T>, std::equal_to<T>, Allocator> index_;
+};
+
+template <typename T>
+class StableVector {
+  template <typename Vector, typename Reference>
+  class Iterator {
+   public:
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = T;
+    using difference_type = std::ptrdiff_t;
+    using reference = Reference;
+    using pointer = std::remove_reference_t<Reference>*;
+
+    Iterator() = default;
+    Iterator(Vector* vector, std::size_t index)
+        : vector_(vector), index_(index) {}
+
+    [[nodiscard]] auto operator*() const -> reference {
+      return (*vector_)[index_];
+    }
+    [[nodiscard]] auto operator->() const -> pointer {
+      return &(*vector_)[index_];
+    }
+    [[nodiscard]] auto operator[](difference_type n) const -> reference {
+      return (*vector_)[index_ + n];
+    }
+
+    auto operator++() -> Iterator& {
+      ++index_;
+      return *this;
+    }
+    auto operator++(int) -> Iterator {
+      auto previous = *this;
+      ++index_;
+      return previous;
+    }
+    auto operator--() -> Iterator& {
+      --index_;
+      return *this;
+    }
+    auto operator--(int) -> Iterator {
+      auto previous = *this;
+      --index_;
+      return previous;
+    }
+    auto operator+=(difference_type n) -> Iterator& {
+      index_ += n;
+      return *this;
+    }
+    auto operator-=(difference_type n) -> Iterator& {
+      index_ -= n;
+      return *this;
+    }
+
+    [[nodiscard]] friend auto operator+(Iterator it, difference_type n)
+        -> Iterator {
+      return it += n;
+    }
+    [[nodiscard]] friend auto operator+(difference_type n, Iterator it)
+        -> Iterator {
+      return it += n;
+    }
+    [[nodiscard]] friend auto operator-(Iterator it, difference_type n)
+        -> Iterator {
+      return it -= n;
+    }
+    [[nodiscard]] friend auto operator-(const Iterator& a, const Iterator& b)
+        -> difference_type {
+      return static_cast<difference_type>(a.index_) -
+             static_cast<difference_type>(b.index_);
+    }
+    [[nodiscard]] friend auto operator==(const Iterator& a, const Iterator& b)
+        -> bool {
+      return a.index_ == b.index_;
+    }
+    [[nodiscard]] friend auto operator<=>(const Iterator& a,
+                                          const Iterator& b) {
+      return a.index_ <=> b.index_;
+    }
+
+   private:
+    Vector* vector_ = nullptr;
+    std::size_t index_ = 0;
+  };
+
+ public:
+  using value_type = T;
+  using iterator = Iterator<StableVector, T&>;
+  using const_iterator = Iterator<const StableVector, const T&>;
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+  StableVector() = default;
+
+  template <typename InputIterator>
+  StableVector(InputIterator first, InputIterator last) {
+    for (; first != last; ++first) push_back(*first);
+  }
+
+  StableVector(const StableVector& other) {
+    for (const auto& element : other) push_back(element);
+  }
+
+  StableVector(StableVector&& other) noexcept
+      : chunks_(std::move(other.chunks_)),
+        size_(std::exchange(other.size_, 0)) {}
+
+  auto operator=(StableVector other) noexcept -> StableVector& {
+    chunks_ = std::move(other.chunks_);
+    size_ = std::exchange(other.size_, 0);
+    return *this;
+  }
+
+  [[nodiscard]] auto size() const -> std::size_t { return size_; }
+  [[nodiscard]] auto empty() const -> bool { return size_ == 0; }
+
+  [[nodiscard]] auto operator[](std::size_t index) -> T& {
+    const auto position = positionOf(index);
+    return chunks_[position.chunk][position.offset];
+  }
+
+  [[nodiscard]] auto operator[](std::size_t index) const -> const T& {
+    const auto position = positionOf(index);
+    return chunks_[position.chunk][position.offset];
+  }
+
+  [[nodiscard]] auto front() -> T& { return (*this)[0]; }
+  [[nodiscard]] auto front() const -> const T& { return (*this)[0]; }
+  [[nodiscard]] auto back() -> T& { return (*this)[size_ - 1]; }
+  [[nodiscard]] auto back() const -> const T& { return (*this)[size_ - 1]; }
+
+  void push_back(T element) {
+    const auto position = positionOf(size_);
+    if (position.chunk == chunks_.size())
+      chunks_.push_back(std::make_unique<T[]>(chunkSize(position.chunk)));
+    chunks_[position.chunk][position.offset] = std::move(element);
+    ++size_;
+  }
+
+  template <typename... Args>
+  auto emplace_back(Args&&... args) -> T& {
+    push_back(T{std::forward<Args>(args)...});
+    return back();
+  }
+
+  void clear() {
+    chunks_.clear();
+    size_ = 0;
+  }
+
+  template <typename Predicate>
+  void eraseIf(Predicate erases) {
+    std::size_t kept = 0;
+    for (std::size_t index = 0; index < size_; ++index) {
+      auto& element = (*this)[index];
+      if (erases(std::as_const(element))) continue;
+      if (kept != index) (*this)[kept] = std::move(element);
+      ++kept;
+    }
+    for (auto index = kept; index < size_; ++index) (*this)[index] = T{};
+    size_ = kept;
+  }
+
+  [[nodiscard]] auto begin() -> iterator { return {this, 0}; }
+  [[nodiscard]] auto end() -> iterator { return {this, size_}; }
+  [[nodiscard]] auto begin() const -> const_iterator { return {this, 0}; }
+  [[nodiscard]] auto end() const -> const_iterator { return {this, size_}; }
+  [[nodiscard]] auto rbegin() -> reverse_iterator {
+    return reverse_iterator{end()};
+  }
+  [[nodiscard]] auto rend() -> reverse_iterator {
+    return reverse_iterator{begin()};
+  }
+  [[nodiscard]] auto rbegin() const -> const_reverse_iterator {
+    return const_reverse_iterator{end()};
+  }
+  [[nodiscard]] auto rend() const -> const_reverse_iterator {
+    return const_reverse_iterator{begin()};
+  }
+
+ private:
+  struct Position {
+    std::size_t chunk = 0;
+    std::size_t offset = 0;
+  };
+
+  [[nodiscard]] static auto chunkSize(std::size_t chunk) -> std::size_t {
+    return std::size_t{2} << chunk;
+  }
+
+  [[nodiscard]] static auto positionOf(std::size_t index) -> Position {
+    const auto shifted = index + 2;
+    const auto chunk = static_cast<std::size_t>(std::bit_width(shifted)) - 2;
+    return {chunk, shifted - chunkSize(chunk)};
+  }
+
+  std::vector<std::unique_ptr<T[]>> chunks_;
+  std::size_t size_ = 0;
 };
 
 template <typename Key, typename Value>

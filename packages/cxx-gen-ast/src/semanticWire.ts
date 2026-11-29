@@ -353,6 +353,7 @@ export class WireMapper {
         };
 
       case "::std::deque":
+      case "::cxx::StableVector":
         return {
           k: "deque",
           cpp,
@@ -497,6 +498,7 @@ const keptArgumentCounts: Record<string, number> = {
   "::std::vector": 1,
   "::std::span": 1,
   "::std::deque": 1,
+  "::cxx::StableVector": 1,
   "::std::optional": 1,
   "::std::unique_ptr": 1,
   "::std::shared_ptr": 1,

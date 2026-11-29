@@ -1027,7 +1027,7 @@ void ASTInterpreter::gatherAnonymousMember(
     if (member.symbol && member.symbol->parent() == definition)
       gathered->addMember(member.symbol, std::move(member.value));
   }
-  std::erase_if(members, [definition](const auto& member) {
+  members.eraseIf([definition](const auto& member) {
     return member.symbol && member.symbol->parent() == definition;
   });
   object->setMember(symbol, std::move(gathered));

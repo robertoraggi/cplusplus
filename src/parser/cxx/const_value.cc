@@ -506,26 +506,40 @@ InitializerList::InitializerList(std::vector<Element> elements,
 
 auto InitializerList::element(std::size_t index) const -> const Element& {
   if (index < elements_.size()) return elements_[index];
+  if (auto designated = designatedFillerElements_.find(index);
+      designated != designatedFillerElements_.end())
+    return designated->second;
   return filler_;
 }
 
-auto InitializerList::mutableElement(std::size_t index) -> Element& {
-  if (index >= elements_.size()) {
-    while (elements_.size() <= index) {
-      const auto& [filler, type] = filler_;
-      elements_.emplace_back(cloneValueOfType(filler, type), type);
-    }
+auto InitializerList::takeNextFillerElement() -> Element {
+  auto designated = designatedFillerElements_.find(elements_.size());
+  if (designated == designatedFillerElements_.end()) {
+    const auto& [filler, type] = filler_;
+    return {cloneValueOfType(filler, type), type};
   }
+  auto element = std::move(designated->second);
+  designatedFillerElements_.erase(designated);
+  return element;
+}
+
+auto InitializerList::mutableElement(std::size_t index) -> Element& {
+  while (elements_.size() <= index)
+    elements_.push_back(takeNextFillerElement());
   return elements_[index];
 }
 
 auto InitializerList::distinctElement(std::size_t index) -> const Element& {
-  if (index >= elements_.size() && hasObjectIdentity(std::get<0>(filler_)))
-    return mutableElement(index);
-  return element(index);
+  if (index < elements_.size()) return elements_[index];
+  const auto& [filler, type] = filler_;
+  if (!hasObjectIdentity(filler)) return filler_;
+  auto [designated, isNew] = designatedFillerElements_.try_emplace(index);
+  if (isNew) designated->second = {cloneValueOfType(filler, type), type};
+  return designated->second;
 }
 
 void InitializerList::append(ConstValue value, const Type* type) {
+  designatedFillerElements_.erase(elements_.size());
   elements_.emplace_back(std::move(value), type);
   size_ = std::max(size_, elements_.size());
 }
@@ -534,7 +548,10 @@ void InitializerList::setSize(std::size_t size) {
   size_ = std::max(size, elements_.size());
 }
 
-void InitializerList::setFiller(Element filler) { filler_ = std::move(filler); }
+void InitializerList::setFiller(Element filler) {
+  designatedFillerElements_.clear();
+  filler_ = std::move(filler);
+}
 
 namespace {
 [[nodiscard]] auto isDirectMemberOf(const Symbol* symbol,
@@ -615,7 +632,7 @@ auto ConstObject::addMember(const Symbol* symbol, ConstValue value)
   } else if (auto owner = symbol_cast<ClassSymbol>(symbol->parent());
              owner && owner->isUnion()) {
     forgetMemberPositions();
-    std::erase_if(members_, [owner](const Member& member) {
+    members_.eraseIf([owner](const Member& member) {
       return member.symbol && member.symbol->parent() == owner;
     });
   }

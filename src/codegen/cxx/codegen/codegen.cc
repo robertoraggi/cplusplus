@@ -109,12 +109,11 @@ namespace {
   return nullptr;
 }
 
-[[nodiscard]] auto directMembersOf(
-    ClassSymbol* classSymbol, const std::deque<ConstObject::Member>& members)
-    -> std::deque<ConstObject::Member> {
-  std::deque<ConstObject::Member> direct;
-  std::vector<std::pair<FieldSymbol*, std::deque<ConstObject::Member>>>
-      anonymousObjects;
+[[nodiscard]] auto directMembersOf(ClassSymbol* classSymbol,
+                                   const ConstObject::Members& members)
+    -> ConstObject::Members {
+  ConstObject::Members direct;
+  std::vector<std::pair<FieldSymbol*, ConstObject::Members>> anonymousObjects;
   for (const auto& member : members) {
     auto field = symbol_cast<FieldSymbol>(const_cast<Symbol*>(member.symbol));
     auto object = field ? anonymousMemberObjectOf(classSymbol, field) : nullptr;
