@@ -513,18 +513,23 @@ void ASTRewriter::requireDefinitionsNeededBy(TranslationUnit* unit,
                                              FunctionSymbol* function,
                                              SourceLocation location,
                                              FunctionSymbol* caller) {
-  const auto alreadyRequired = function->isDefinitionRequired();
+  auto canonical = function->canonical();
+  auto definition = canonical->resolvedDefinition();
+  const auto alreadyRequired = function->isDefinitionRequired() &&
+                               canonical->isDefinitionRequired() &&
+                               definition->isDefinitionRequired();
   function->setDefinitionRequired(true);
-  unit->addPendingBodyCompletion(function, location, caller);
+  canonical->setDefinitionRequired(true);
+  definition->setDefinitionRequired(true);
+  unit->addPendingBodyCompletion(definition, location, caller);
   if (alreadyRequired) return;
-  completePendingExceptionSpecification(unit, function);
-  completeConstexprBodyOf(unit, function);
-  if (!function->hasPendingBody()) {
+  completePendingExceptionSpecification(unit, definition);
+  completeConstexprBodyOf(unit, definition);
+  if (!definition->hasPendingBody()) {
     auto rewriter = ASTRewriter{unit, unit->globalScope(), {}};
-    rewriter.binder_.synthesizeDefaultedMemberBody(function);
+    rewriter.binder_.synthesizeDefaultedMemberBody(definition);
   }
-  requireFunctionDefinition(unit, function->inheritedConstructor());
-  auto definition = function->resolvedDefinition();
+  requireFunctionDefinition(unit, definition->inheritedConstructor());
   if (definition->isDefaulted())
     if (auto declaration = definition->declaration())
       requireDefinitionsNamedBy(unit, declaration->functionBody);
@@ -535,7 +540,7 @@ void ASTRewriter::requireDefinitionsNeededBy(TranslationUnit* unit,
   if (auto deleting = definition->deletingDtorVariant())
     requireDefinitionsNamedBy(unit, deleting->declaration());
 
-  if (function->isConstructor())
+  if (definition->isConstructor())
     requireConstructorInitializers(unit, definition);
 }
 
