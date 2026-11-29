@@ -1214,37 +1214,6 @@ auto Parser::parse_completion(SourceLocation& loc) -> bool {
   return true;
 }
 
-namespace {
-
-auto isOpeningDelimiter(TokenKind kind) -> bool {
-  switch (kind) {
-    case TokenKind::T_LPAREN:
-    case TokenKind::T_LBRACKET:
-    case TokenKind::T_LBRACE:
-      return true;
-    default:
-      return false;
-  }
-}
-
-auto isClosingDelimiter(TokenKind kind) -> bool {
-  switch (kind) {
-    case TokenKind::T_RPAREN:
-    case TokenKind::T_RBRACKET:
-    case TokenKind::T_RBRACE:
-      return true;
-    default:
-      return false;
-  }
-}
-
-auto typeOfSymbol(Symbol* symbol) -> const Type* {
-  if (!symbol) return nullptr;
-  return symbol->type();
-}
-
-}  // namespace
-
 auto Parser::isCompletionRequested() const -> bool {
   if (!config().complete) return false;
   return unit_->preprocessor()->hasCodeCompletionRequest();
@@ -1275,15 +1244,20 @@ auto Parser::findCompletionToken(int startOffset, TokenKind closingDelimiter)
     atStartOfArgument = false;
     afterLeadingDot = false;
 
-    if (isOpeningDelimiter(kind)) {
-      ++depth;
-      continue;
-    }
-
-    if (isClosingDelimiter(kind)) {
-      if (depth == 0) return std::nullopt;
-      --depth;
-      continue;
+    switch (kind) {
+      case TokenKind::T_LPAREN:
+      case TokenKind::T_LBRACKET:
+      case TokenKind::T_LBRACE:
+        ++depth;
+        continue;
+      case TokenKind::T_RPAREN:
+      case TokenKind::T_RBRACKET:
+      case TokenKind::T_RBRACE:
+        if (depth == 0) return std::nullopt;
+        --depth;
+        continue;
+      default:
+        break;
     }
 
     if (depth != 0) continue;
@@ -1438,16 +1412,17 @@ auto Parser::memInitializerTargetType(
   auto name = get_name(control_, unqualifiedId);
   if (!name) return nullptr;
 
+  Symbol* member = nullptr;
   if (nestedNameSpecifier) {
     if (!nestedNameSpecifier->symbol) return nullptr;
-    return typeOfSymbol(qualifiedLookup(nestedNameSpecifier->symbol, name));
+    member = qualifiedLookup(nestedNameSpecifier->symbol, name);
+  } else {
+    auto enclosingClass = scope()->enclosingClass();
+    if (!enclosingClass) return nullptr;
+    member = qualifiedLookup(enclosingClass->resolvedDefinition(), name);
   }
 
-  auto enclosingClass = scope()->enclosingClass();
-  if (!enclosingClass) return nullptr;
-
-  return typeOfSymbol(
-      qualifiedLookup(enclosingClass->resolvedDefinition(), name));
+  return member ? member->type() : nullptr;
 }
 
 void Parser::checkBracedInitializerCompletion(const Type* targetType) {
