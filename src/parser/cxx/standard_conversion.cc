@@ -2085,6 +2085,7 @@ void StandardConversion::addConstructorCandidate(
   if (isExcludedInheritedConstructor(traits, constructor, classSymbol, 1))
     return;
   if (constructor->isTemplatePattern()) {
+    if (templateCandidateArityRejects(constructor, 1)) return;
     auto args = make_list_node<ExpressionAST>(arena_, expr);
     TemplateArgumentDeduction deduction(unit_);
     auto deducedArgs = deduction.deduce(constructor, args, nullptr);

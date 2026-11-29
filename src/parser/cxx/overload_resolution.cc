@@ -265,17 +265,29 @@ auto templateCandidateArityRejects(FunctionSymbol* pattern, int argCount)
     -> bool {
   auto type = type_cast<FunctionType>(pattern->type());
   if (!type) return false;
-  if (type->isVariadic()) return false;
-  if (functionTemplateHasPackParameter(pattern)) return false;
 
   auto params = type->parameterTypes();
   auto paramCount = static_cast<int>(params.size());
-  if (argCount > paramCount) return true;
+  const bool hasPack = functionTemplateHasPackParameter(pattern);
+
+  if (hasPack) {
+    int requiredNonPack = 0;
+    if (auto scope = pattern->functionParameters()) {
+      for (auto parameter : views::members(scope) | views::parameters) {
+        if (!parameter->isParameterPack() && !parameter->hasDefaultArgument())
+          ++requiredNonPack;
+      }
+    }
+    return argCount < requiredNonPack;
+  }
+
   if (argCount < paramCount &&
       argCount < required_parameter_count(pattern, paramCount)) {
     return true;
   }
-  return false;
+
+  if (type->isVariadic()) return false;
+  return argCount > paramCount;
 }
 
 OverloadResolution::OverloadResolution(TranslationUnit* unit)
