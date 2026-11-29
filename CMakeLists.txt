@@ -138,8 +138,8 @@ if(CXX_ENABLE_MIMALLOC AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "WA
 
     FetchContent_Declare(
         mimalloc
-        URL         https://github.com/microsoft/mimalloc/archive/v3.5.3.tar.gz
-        URL_HASH    SHA256=3b4a15153a59905995f7070296ed604bb5ccc00cabb8b93446931aff77224d47
+        URL         https://github.com/microsoft/mimalloc/archive/v3.6.1.tar.gz
+        URL_HASH    SHA256=2672e6a99d4579fb4bb32d9de0d63aa424ce600d31fbfaf06eb74d940d2e07a6
         EXCLUDE_FROM_ALL
     )
 
