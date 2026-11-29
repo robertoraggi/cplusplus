@@ -3264,76 +3264,45 @@ auto Parser::parse_cpp_type_cast_expression(ExpressionAST*& yyast,
                                             const ExprContext& ctx) -> bool {
   if (!isCxx()) return false;
 
-  auto lookat_function_call = [&] {
-    LookaheadParser lookahead{this};
+  if (lookat(TokenKind::T_IDENTIFIER)) {
+    const auto next = LA(1);
+    if (!next.isOneOf(TokenKind::T_LPAREN, TokenKind::T_LBRACE,
+                      TokenKind::T_COLON_COLON, TokenKind::T_LESS,
+                      TokenKind::T_AUTO, TokenKind::T_DECLTYPE,
+                      TokenKind::T_DOT_DOT_DOT))
+      return false;
 
-    SpecifierAST* typeSpecifier = nullptr;
-    DeclSpecs specs{unit_};
+    const auto startsPlaceholder =
+        next.isOneOf(TokenKind::T_AUTO, TokenKind::T_DECLTYPE);
+    if (!startsPlaceholder &&
+        rejects_plain_type_name(TypeNameContext::kGeneral))
+      return false;
+  }
 
-    if (!parse_simple_type_specifier(typeSpecifier, specs)) return false;
+  LookaheadParser lookahead{this};
+  SpecifierAST* typeSpecifier = nullptr;
+  DeclSpecs specs{unit_};
+  if (!parse_simple_type_specifier(typeSpecifier, specs)) return false;
 
-    if (!lookat(TokenKind::T_LPAREN)) return false;
-
-    if (auto namedTypeSpec = ast_cast<NamedTypeSpecifierAST>(typeSpecifier)) {
-      if (!config().checkTypes) {
-        if (!namedTypeSpec->symbol || !is_type(namedTypeSpec->symbol)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  };
-
-  auto lookat_braced_type_construction = [&] {
-    LookaheadParser lookahead{this};
-
-    SpecifierAST* typeSpecifier = nullptr;
-    DeclSpecs specs{unit_};
-
-    if (!parse_simple_type_specifier(typeSpecifier, specs)) return false;
-
+  if (lookat(TokenKind::T_LBRACE)) {
     checkBracedInitializerCompletion(completionTargetType(typeSpecifier));
-
     BracedInitListAST* bracedInitList = nullptr;
-
     if (!parse_braced_init_list(bracedInitList, ctx)) return false;
 
     lookahead.commit();
 
     auto ast = BracedTypeConstructionAST::create(pool_);
     yyast = ast;
-
     ast->typeSpecifier = typeSpecifier;
     ast->bracedInitList = bracedInitList;
-
     check(&yyast);
-
     return true;
-  };
-
-  if (lookat(TokenKind::T_IDENTIFIER)) {
-    const auto startsPlaceholder =
-        LA(1).is(TokenKind::T_AUTO) || LA(1).is(TokenKind::T_DECLTYPE);
-    if (!startsPlaceholder &&
-        rejects_plain_type_name(TypeNameContext::kGeneral))
-      return false;
-  } else {
-    LookaheadParser probe{this};
-    SpecifierAST* typeSpecifier = nullptr;
-    DeclSpecs specs{unit_};
-    if (!parse_simple_type_specifier(typeSpecifier, specs)) return false;
   }
 
-  if (!config().checkTypes && lookat_function_call()) return false;
-  if (lookat_braced_type_construction()) return true;
-
-  LookaheadParser lookahead{this};
-
-  SpecifierAST* typeSpecifier = nullptr;
-  DeclSpecs specs{unit_};
-
-  if (!parse_simple_type_specifier(typeSpecifier, specs)) return false;
+  if (!config().checkTypes) {
+    auto namedTypeSpec = ast_cast<NamedTypeSpecifierAST>(typeSpecifier);
+    if (namedTypeSpec && !is_type(namedTypeSpec->symbol)) return false;
+  }
 
   checkParenInitializerCompletion(completionTargetType(typeSpecifier));
 
