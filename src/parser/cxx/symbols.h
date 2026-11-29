@@ -1343,6 +1343,7 @@ class UnresolvedSymbol final : public Symbol {
 
 enum class ClassProperty : std::uint8_t {
   kHasDirectOrInheritedNonStaticDataMembers,
+  kHasDirectOrInheritedNonStaticDataMembersOrBitFields,
   kStandardLayout,
   kStandardLayoutForObjectSizes,
   kTrivialDefaultConstructor,
@@ -1511,6 +1512,8 @@ class ClassSymbol final : public ScopeSymbol,
       -> std::optional<bool>;
   void recordProperty(ClassProperty property, bool value);
   [[nodiscard]] auto hasDirectOrInheritedNonStaticDataMembers() -> bool;
+  [[nodiscard]] auto hasDirectOrInheritedNonStaticDataMembersOrBitFields()
+      -> bool;
 
   [[nodiscard]] auto isFriend() const -> bool;
   void setFriend(bool isFriend);
@@ -1659,8 +1662,8 @@ class ClassSymbol final : public ScopeSymbol,
   std::vector<DeductionGuideSymbol*> deductionGuides_;
   std::unique_ptr<ClassLayout> layout_;
   std::unique_ptr<VTableLayout> vtableLayout_;
-  std::uint16_t knownProperties_ = 0;
-  std::uint16_t knownPropertyValues_ = 0;
+  std::uint32_t knownProperties_ = 0;
+  std::uint32_t knownPropertyValues_ = 0;
   FunctionSymbol* selectedDestructor_ = nullptr;
   FieldSymbol* capturedThisField_ = nullptr;
   Symbol* closureInitializerOwner_ = nullptr;

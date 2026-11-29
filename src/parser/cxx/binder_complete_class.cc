@@ -3099,6 +3099,7 @@ struct [[nodiscard]] Binder::BuildRecordLayout {
   std::multimap<std::uint64_t, EmptySubobjectComponent> placedComponents;
   std::uint64_t maxPlacedComponentSpan = 0;
   std::uint64_t maxPlacedSubobjectOffset = 0;
+  std::uint64_t largestEmptySubobjectSize = 0;
   using EmptySubobjectWalk =
       std::vector<std::pair<const EmptySubobjectComponent*, std::uint64_t>>;
   EmptySubobjectWalk placedWalk;
@@ -3163,6 +3164,8 @@ struct [[nodiscard]] Binder::BuildRecordLayout {
       const EmptySubobjectComponent& component, std::uint64_t displacement)
       -> std::optional<std::uint64_t>;
 
+  [[nodiscard]] auto allocatedEnd(const EmptySubobjectComponent& component,
+                                  std::uint64_t address) const -> std::uint64_t;
   [[nodiscard]] auto hasEmptySubobjectAt(const EmptySubobjectComponent& placed,
                                          ClassSymbol* symbol,
                                          std::uint64_t address) -> bool;
@@ -3182,10 +3185,16 @@ struct [[nodiscard]] Binder::BuildRecordLayout {
       std::uint64_t alignment) -> std::uint64_t;
   void appendCandidate(std::vector<EmptySubobjectComponent>& candidates,
                        ClassSymbol* symbol, bool isCompleteObject,
-                       std::uint64_t offset, ClassSubobjectExtent extent = {});
+                       std::uint64_t offset,
+                       std::optional<std::uint64_t> allocatedSize,
+                       ClassSubobjectExtent extent = {});
   void recordClassSubobject(ClassSymbol* symbol, bool isCompleteObject,
                             std::uint64_t offset,
+                            std::optional<std::uint64_t> allocatedSize,
                             ClassSubobjectExtent extent = {});
+  [[nodiscard]] auto allocatedBaseSize(ClassSymbol* base) -> std::uint64_t;
+  [[nodiscard]] auto allocatedFieldSize(FieldSymbol* field) const
+      -> std::optional<std::uint64_t>;
   auto layoutFields() -> std::expected<bool, std::string>;
   auto layoutBitfield(FieldSymbol* field) -> std::expected<bool, std::string>;
   [[nodiscard]] auto regularFieldOffset(FieldSymbol* field,
@@ -3219,6 +3228,8 @@ auto Binder::BuildRecordLayout::operator()()
   if (auto status = validate(); !status) return status;
 
   completeFieldTypes();
+
+  largestEmptySubobjectSize = binder.largestEmptySubobjectSize(classSymbol);
 
   layout->setAbiEmpty(computeAbiEmpty());
   layoutVtable();
@@ -3385,6 +3396,17 @@ auto Binder::BuildRecordLayout::baseNonVirtualSize(ClassSymbol* base)
   return binder.traits.non_virtual_size(base->type());
 }
 
+auto Binder::BuildRecordLayout::allocatedBaseSize(ClassSymbol* base)
+    -> std::uint64_t {
+  return std::max<std::uint64_t>(baseNonVirtualSize(base), 1);
+}
+
+auto Binder::BuildRecordLayout::allocatedFieldSize(FieldSymbol* field) const
+    -> std::optional<std::uint64_t> {
+  if (field->isNoUniqueAddress()) return std::nullopt;
+  return memoryLayout->sizeOf(field->type());
+}
+
 auto Binder::fieldElementClass(FieldSymbol* field) -> ClassSymbol* {
   auto elementType = traits.remove_cv(traits.remove_all_extents(field->type()));
   auto classType = type_cast<ClassType>(elementType);
@@ -3414,6 +3436,27 @@ auto Binder::EmptySubobjects::componentsOf(bool isCompleteObject) const
     -> std::span<const EmptySubobjectComponent> {
   if (isCompleteObject) return components;
   return std::span(components).first(baseSubobjectComponentCount);
+}
+
+auto Binder::largestEmptySubobjectSize(ClassSymbol* classSymbol)
+    -> std::uint64_t {
+  std::uint64_t largest = 0;
+
+  for (auto base : classSymbol->baseClasses()) {
+    auto baseClass = resolved_base_class(base);
+    if (!baseClass || !baseClass->layout()) continue;
+    largest =
+        std::max(largest, emptySubobjects(baseClass).largestEmptySubobjectSize);
+  }
+
+  for (auto field : views::members(classSymbol) | views::non_static_fields) {
+    auto fieldClass = fieldElementClass(field);
+    if (!fieldClass || !fieldClass->layout()) continue;
+    largest = std::max(largest,
+                       emptySubobjects(fieldClass).largestEmptySubobjectSize);
+  }
+
+  return largest;
 }
 
 auto Binder::EmptySubobjects::lastOffset(bool isCompleteObject) const
@@ -3466,6 +3509,9 @@ auto Binder::emptySubobjects(ClassSymbol* classSymbol)
 
   if (layout) {
     entry.isEmptyClass = layout->isAbiEmpty();
+    entry.largestEmptySubobjectSize =
+        entry.isEmptyClass ? layout->size()
+                           : largestEmptySubobjectSize(classSymbol);
 
     for (auto base : classSymbol->baseClasses()) {
       if (base->isVirtual()) continue;
@@ -3533,11 +3579,22 @@ auto Binder::BuildRecordLayout::elementDisplacement(
   return displacement - index * component.extent.stride;
 }
 
+auto Binder::BuildRecordLayout::allocatedEnd(
+    const EmptySubobjectComponent& component, std::uint64_t address) const
+    -> std::uint64_t {
+  if (!component.allocatedSize)
+    return std::numeric_limits<std::uint64_t>::max();
+  return std::max(address + *component.allocatedSize,
+                  largestEmptySubobjectSize);
+}
+
 auto Binder::BuildRecordLayout::hasEmptySubobjectAt(
     const EmptySubobjectComponent& placed, ClassSymbol* symbol,
     std::uint64_t address) -> bool {
   const auto displacement = elementDisplacement(placed, address);
   if (!displacement) return false;
+
+  if (address >= allocatedEnd(placed, placed.offset)) return false;
 
   placedWalk.clear();
   placedWalk.emplace_back(&placed, *displacement);
@@ -3575,6 +3632,8 @@ auto Binder::BuildRecordLayout::conflictsAt(
     const EmptySubobjectComponent& candidate, std::uint64_t offset) -> bool {
   if (placedComponents.empty()) return false;
 
+  const auto end = allocatedEnd(candidate, offset + candidate.offset);
+
   candidateWalk.clear();
   candidateWalk.emplace_back(&candidate, offset);
 
@@ -3589,6 +3648,7 @@ auto Binder::BuildRecordLayout::conflictsAt(
       const auto address = enclosingAddress + component->offset +
                            index * component->extent.stride;
       if (address > maxPlacedSubobjectOffset) break;
+      if (address >= end) break;
       if (subobjects->isEmptyClass && placedAt(component->symbol, address))
         return true;
       for (const auto& part : parts) candidateWalk.emplace_back(&part, address);
@@ -3618,18 +3678,22 @@ auto Binder::BuildRecordLayout::classSubobjectOffset(
 
 void Binder::BuildRecordLayout::appendCandidate(
     std::vector<EmptySubobjectComponent>& candidates, ClassSymbol* symbol,
-    bool isCompleteObject, std::uint64_t offset, ClassSubobjectExtent extent) {
-  if (auto component = binder.emptySubobjectComponent(symbol, isCompleteObject,
-                                                      offset, extent))
-    candidates.push_back(*component);
+    bool isCompleteObject, std::uint64_t offset,
+    std::optional<std::uint64_t> allocatedSize, ClassSubobjectExtent extent) {
+  auto component =
+      binder.emptySubobjectComponent(symbol, isCompleteObject, offset, extent);
+  if (!component) return;
+  component->allocatedSize = allocatedSize;
+  candidates.push_back(*component);
 }
 
 void Binder::BuildRecordLayout::recordClassSubobject(
     ClassSymbol* symbol, bool isCompleteObject, std::uint64_t offset,
-    ClassSubobjectExtent extent) {
-  const auto component =
+    std::optional<std::uint64_t> allocatedSize, ClassSubobjectExtent extent) {
+  auto component =
       binder.emptySubobjectComponent(symbol, isCompleteObject, offset, extent);
   if (!component) return;
+  component->allocatedSize = allocatedSize;
 
   maxPlacedSubobjectOffset =
       std::max(maxPlacedSubobjectOffset, component->lastEmptySubobjectOffset);
@@ -3666,9 +3730,10 @@ auto Binder::BuildRecordLayout::allocateBaseSubobject(ClassSymbol* base,
   const auto ownedPrimaries = indirectPrimariesAllocatedWith({base, isVirtual});
 
   std::vector<EmptySubobjectComponent> candidates;
-  appendCandidate(candidates, base, false, 0);
+  appendCandidate(candidates, base, false, 0, allocatedBaseSize(base));
   for (const auto& [primary, offset] : ownedPrimaries)
-    appendCandidate(candidates, primary, false, offset);
+    appendCandidate(candidates, primary, false, offset,
+                    allocatedBaseSize(primary));
 
   const auto baseOffset =
       classSubobjectOffset(candidates, isEmpty, std::max(baseAlignment, 1));
@@ -3696,7 +3761,7 @@ auto Binder::BuildRecordLayout::allocateBaseSubobject(ClassSymbol* base,
     emittedEnd = std::max(emittedEnd, baseOffset + baseSizeInBytes);
   }
 
-  recordClassSubobject(base, false, baseOffset);
+  recordClassSubobject(base, false, baseOffset, allocatedBaseSize(base));
   for (const auto& [primary, offset] : ownedPrimaries)
     recordIndirectPrimaryPlacement(primary,
                                    {baseOffset + offset, baseInfo.index});
@@ -3758,7 +3823,7 @@ void Binder::BuildRecordLayout::recordIndirectPrimaryPlacement(
     ClassSymbol* primary, ClassLayout::MemberInfo info) {
   if (indirectPrimaryPlacement(primary)) return;
   indirectPrimaryPlacements.emplace_back(primary, info);
-  recordClassSubobject(primary, false, info.offset);
+  recordClassSubobject(primary, false, info.offset, allocatedBaseSize(primary));
 }
 
 auto Binder::BuildRecordLayout::indirectPrimaryPlacement(
@@ -4099,6 +4164,7 @@ auto Binder::BuildRecordLayout::layoutRegularField(FieldSymbol* field)
 
   if (auto elementClass = binder.fieldElementClass(field)) {
     recordClassSubobject(elementClass, true, fieldOffset,
+                         allocatedFieldSize(field),
                          binder.fieldArrayExtent(field));
   }
 
@@ -4117,7 +4183,7 @@ auto Binder::BuildRecordLayout::regularFieldOffset(FieldSymbol* field,
   if (auto elementClass = binder.fieldElementClass(field)) {
     std::vector<EmptySubobjectComponent> candidates;
     appendCandidate(candidates, elementClass, true, 0,
-                    binder.fieldArrayExtent(field));
+                    allocatedFieldSize(field), binder.fieldArrayExtent(field));
     return classSubobjectOffset(candidates, isEmptyDataMember,
                                 std::max(fieldAlign, 1));
   }

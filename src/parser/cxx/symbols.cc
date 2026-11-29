@@ -2492,14 +2492,14 @@ void ClassSymbol::setComplete(bool isComplete) { isComplete_ = isComplete; }
 
 auto ClassSymbol::knownProperty(ClassProperty property) const
     -> std::optional<bool> {
-  const auto bit = std::uint16_t(1u << std::to_underlying(property));
+  const auto bit = std::uint32_t(1u << std::to_underlying(property));
   if (!(knownProperties_ & bit)) return std::nullopt;
   return (knownPropertyValues_ & bit) != 0;
 }
 
 void ClassSymbol::recordProperty(ClassProperty property, bool value) {
   if (!isComplete() || !layout_) return;
-  const auto bit = std::uint16_t(1u << std::to_underlying(property));
+  const auto bit = std::uint32_t(1u << std::to_underlying(property));
   knownProperties_ |= bit;
   if (value) knownPropertyValues_ |= bit;
 }
@@ -2509,16 +2509,44 @@ auto ClassSymbol::hasDirectOrInheritedNonStaticDataMembers() -> bool {
       ClassProperty::kHasDirectOrInheritedNonStaticDataMembers;
   if (auto known = knownProperty(property)) return *known;
 
-  auto hasNonStaticDataMembers = [](BaseClassSymbol* base) {
+  auto inheritsNonStaticDataMembers = [](BaseClassSymbol* base) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClass) return false;
     return baseClass->resolvedDefinition()
         ->hasDirectOrInheritedNonStaticDataMembers();
   };
 
+  auto isUnnamedBitField = [](FieldSymbol* field) {
+    return field->isBitField() && !field->name();
+  };
+
+  const auto value =
+      !std::ranges::all_of(members() | views::non_static_fields,
+                           isUnnamedBitField) ||
+      std::ranges::any_of(baseClasses_, inheritsNonStaticDataMembers);
+
+  recordProperty(property, value);
+
+  return value;
+}
+
+auto ClassSymbol::hasDirectOrInheritedNonStaticDataMembersOrBitFields()
+    -> bool {
+  const auto property =
+      ClassProperty::kHasDirectOrInheritedNonStaticDataMembersOrBitFields;
+  if (auto known = knownProperty(property)) return *known;
+
+  auto inheritsNonStaticDataMembersOrBitFields = [](BaseClassSymbol* base) {
+    auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
+    if (!baseClass) return false;
+    return baseClass->resolvedDefinition()
+        ->hasDirectOrInheritedNonStaticDataMembersOrBitFields();
+  };
+
   const auto value =
       !std::ranges::empty(members() | views::non_static_fields) ||
-      std::ranges::any_of(baseClasses_, hasNonStaticDataMembers);
+      std::ranges::any_of(baseClasses_,
+                          inheritsNonStaticDataMembersOrBitFields);
 
   recordProperty(property, value);
 
