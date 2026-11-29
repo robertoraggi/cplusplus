@@ -709,26 +709,29 @@ auto ASTInterpreter::evaluateBuiltinFloatComparison(CallExpressionAST* ast)
   auto rightValue = evaluate(rightExpression);
   if (!leftValue || !rightValue) return std::nullopt;
 
-  auto left = toFloat(*leftValue);
-  auto right = toFloat(*rightValue);
+  auto left = toLongDouble(*leftValue);
+  auto right = toLongDouble(*rightValue);
   if (!left || !right) return std::nullopt;
 
   const auto unordered = std::isnan(*left) || std::isnan(*right);
+  auto result = [&](bool value) {
+    return toArithmeticType(ConstValue{value}, ast->type);
+  };
 
   switch (resolveBuiltinFunctionKind(
       ast_cast<IdExpressionAST>(ast->baseExpression))) {
     case BuiltinFunctionKind::T___BUILTIN_ISGREATER:
-      return ConstValue{!unordered && *left > *right};
+      return result(!unordered && *left > *right);
     case BuiltinFunctionKind::T___BUILTIN_ISGREATEREQUAL:
-      return ConstValue{!unordered && *left >= *right};
+      return result(!unordered && *left >= *right);
     case BuiltinFunctionKind::T___BUILTIN_ISLESS:
-      return ConstValue{!unordered && *left < *right};
+      return result(!unordered && *left < *right);
     case BuiltinFunctionKind::T___BUILTIN_ISLESSEQUAL:
-      return ConstValue{!unordered && *left <= *right};
+      return result(!unordered && *left <= *right);
     case BuiltinFunctionKind::T___BUILTIN_ISLESSGREATER:
-      return ConstValue{!unordered && *left != *right};
+      return result(!unordered && *left != *right);
     case BuiltinFunctionKind::T___BUILTIN_ISUNORDERED:
-      return ConstValue{unordered};
+      return result(unordered);
     default:
       return std::nullopt;
   }

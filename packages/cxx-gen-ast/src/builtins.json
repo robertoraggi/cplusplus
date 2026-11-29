@@ -4551,7 +4551,7 @@
   },
   {
     "name": "__builtin_isgreater",
-    "prototype": "constexpr bool __builtin_isgreater(...)",
+    "prototype": "constexpr int __builtin_isgreater(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",
@@ -4560,7 +4560,7 @@
   },
   {
     "name": "__builtin_isgreaterequal",
-    "prototype": "constexpr bool __builtin_isgreaterequal(...)",
+    "prototype": "constexpr int __builtin_isgreaterequal(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",
@@ -4569,7 +4569,7 @@
   },
   {
     "name": "__builtin_isless",
-    "prototype": "constexpr bool __builtin_isless(...)",
+    "prototype": "constexpr int __builtin_isless(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",
@@ -4578,7 +4578,7 @@
   },
   {
     "name": "__builtin_islessequal",
-    "prototype": "constexpr bool __builtin_islessequal(...)",
+    "prototype": "constexpr int __builtin_islessequal(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",
@@ -4587,7 +4587,7 @@
   },
   {
     "name": "__builtin_islessgreater",
-    "prototype": "constexpr bool __builtin_islessgreater(...)",
+    "prototype": "constexpr int __builtin_islessgreater(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",
@@ -4596,7 +4596,7 @@
   },
   {
     "name": "__builtin_isunordered",
-    "prototype": "constexpr bool __builtin_isunordered(...)",
+    "prototype": "constexpr int __builtin_isunordered(...)",
     "constexpr": true,
     "noexcept": true,
     "eval": "evaluateBuiltinFloatComparison",

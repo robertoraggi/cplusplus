@@ -66,6 +66,36 @@ namespace cxx {
 
 namespace {
 
+[[nodiscard]] auto isTruthValueOperator(TokenKind op) -> bool {
+  switch (op) {
+    case TokenKind::T_LESS:
+    case TokenKind::T_GREATER:
+    case TokenKind::T_LESS_EQUAL:
+    case TokenKind::T_GREATER_EQUAL:
+    case TokenKind::T_EQUAL_EQUAL:
+    case TokenKind::T_EXCLAIM_EQUAL:
+    case TokenKind::T_AMP_AMP:
+    case TokenKind::T_BAR_BAR:
+      return true;
+    default:
+      return false;
+  }
+}
+
+[[nodiscard]] auto yieldsTruthValue(ExpressionAST* expr) -> bool {
+  if (!expr || !type_cast<BoolType>(expr->type)) return false;
+  if (auto binary = ast_cast<BinaryExpressionAST>(expr))
+    return !binary->symbol && isTruthValueOperator(binary->op);
+  auto unary = ast_cast<UnaryExpressionAST>(expr);
+  return unary && !unary->symbol && unary->op == TokenKind::T_EXCLAIM;
+}
+
+void promoteTruthValue(TranslationUnit* unit, ExpressionAST*& expr) {
+  if (unit->language() != LanguageKind::kC) return;
+  if (!yieldsTruthValue(expr)) return;
+  StandardConversion{unit, true}.promoteOperand(expr);
+}
+
 [[nodiscard]] auto changesAddressSpace(const TypeTraits& traits,
                                        const Type* source, const Type* target,
                                        ValueCategory targetCategory) -> bool {
@@ -2912,7 +2942,7 @@ auto TypeChecker::Visitor::checkBuiltinFloatComparison(CallExpressionAST* ast)
   std::vector<ExpressionAST*> arguments;
   for (auto node : ListView{ast->expressionList}) arguments.push_back(node);
 
-  ast->type = control()->getBoolType();
+  ast->type = control()->getIntType();
   ast->valueCategory = ValueCategory::kPrValue;
 
   if (arguments.size() != 2) {
@@ -7963,6 +7993,13 @@ auto TypeChecker::Visitor::implicit_conversion(
 
 auto TypeChecker::Visitor::contextual_conversion_to_bool(ExpressionAST*& expr)
     -> bool {
+  if (auto promotion = ast_cast<ImplicitCastExpressionAST>(expr);
+      promotion &&
+      promotion->castKind == ImplicitCastKind::kIntegralPromotion &&
+      yieldsTruthValue(promotion->expression)) {
+    expr = promotion->expression;
+    return true;
+  }
   return implicit_conversion(expr, control()->getBoolType(),
                              InitializationKind::kDirectInitialization);
 }
@@ -8213,6 +8250,7 @@ auto TypeChecker::introducesVolatileExpression(ExpressionAST* ast) const
 void TypeChecker::check(ExpressionAST** ast) {
   if (!ast || !*ast) return;
   visit(Visitor{*this}, *ast);
+  promoteTruthValue(unit_, *ast);
   if (introducesVolatileExpression(*ast))
     unit_->error((*ast)->firstSourceLocation(),
                  "volatile-qualified expressions are not supported by the "
