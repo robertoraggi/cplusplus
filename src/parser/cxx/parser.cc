@@ -6464,6 +6464,7 @@ auto Parser::parse_decl_specifier_seq(List<SpecifierAST*>*& yyast,
                                       DeclSpecs& specs, TypeNameContext context)
     -> bool {
   specs.no_typespecs = false;
+  specs.isDeclSpecifierSeq = true;
 
   if (!parse_decl_specifiers(yyast, specs, context)) return false;
 
@@ -7663,7 +7664,7 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
   }
 
   const auto isDeclaration =
-      lookat(TokenKind::T_SEMICOLON) &&
+      specs.isDeclSpecifierSeq && lookat(TokenKind::T_SEMICOLON) &&
       (specs.templateHead ||
        !ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId));
 
