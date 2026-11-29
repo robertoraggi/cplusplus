@@ -828,6 +828,9 @@ class Parser final {
       -> bool;
 
   auto lookat_cxx_attribute_specifier() -> bool;
+  [[nodiscard]] auto attributeSpecifierSeqEnd(int offset = 0) const -> int;
+  [[nodiscard]] auto balancedTokensEnd(int offset) const -> int;
+  [[nodiscard]] auto lookat_deduction_guide_head() const -> bool;
   [[nodiscard]] auto parse_cxx_attribute_specifier(
       AttributeSpecifierAST*& yyast) -> bool;
   [[nodiscard]] auto parse_asm_specifier(AttributeSpecifierAST*& yyast) -> bool;
