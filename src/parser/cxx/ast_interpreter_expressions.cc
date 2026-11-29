@@ -427,7 +427,10 @@ struct ASTInterpreter::ExpressionVisitor {
   auto slash_op(const Type* type, const ExpressionResult& left,
                 const ExpressionResult& right) -> ExpressionResult {
     if (unit()->typeTraits().is_floating_point(type)) {
-      if (toDouble(*right) == 0.0) return std::nullopt;
+      const auto divisionByZeroIsUndefined =
+          unit()->language() == LanguageKind::kCXX;
+      if (divisionByZeroIsUndefined && toLongDouble(*right) == 0.0L)
+        return std::nullopt;
       return floatingArithmetic(
           type, left, right, [](auto a, auto b) { return a / b; },
           &FloatingPointFormat::quotient);
@@ -5264,7 +5267,9 @@ auto ASTInterpreter::ExpressionVisitor::operator()(TypeTraitExpressionAST* ast)
 
       case BuiltinTypeTraitKind::T___BUILTIN_TYPES_COMPATIBLE_P: {
         if (!secondType) break;
-        return unit()->typeTraits().is_compatible(firstType, secondType);
+        const auto& traits = unit()->typeTraits();
+        return traits.is_compatible(traits.remove_cv(firstType),
+                                    traits.remove_cv(secondType));
       }
 
       case BuiltinTypeTraitKind::T___IS_SAME:

@@ -787,7 +787,9 @@ auto AggregateInitializerBuilder::appertains(ExpressionAST* clause,
           stringLiteralInitialization(traits_, isCxx(), elementType, clause);
       stringInit && stringInit->compatible)
     return true;
-  if (traits_.is_compatible(clause->type, elementType)) return true;
+  if (traits_.is_compatible(traits_.remove_cv(clause->type),
+                            traits_.remove_cv(elementType)))
+    return true;
 
   return bool(conversions_.computeConversionSequence(clause, elementType));
 }

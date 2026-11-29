@@ -951,6 +951,21 @@ class Binder {
       ClassSymbol* declared, TemplateDeclarationAST* templateHead,
       SourceLocation location) -> ClassSymbol*;
 
+  [[nodiscard]] auto enumeratorValues(EnumSpecifierAST* ast) const
+      -> std::optional<std::vector<ConstInt>>;
+  [[nodiscard]] auto completeUnderlyingType(EnumSpecifierAST* ast)
+      -> const Type*;
+  [[nodiscard]] auto enumerationMemberType(EnumSpecifierAST* ast,
+                                           const Type* promotion) const
+      -> const Type*;
+  [[nodiscard]] auto representableEnumeratorValue(
+      EnumeratorAST* ast, const Type* type, std::optional<ConstValue> value)
+      -> std::optional<ConstValue>;
+  [[nodiscard]] auto isRepresentableAsInt(
+      const std::optional<ConstValue>& value) const -> bool;
+  [[nodiscard]] auto incrementedEnumeratorType(
+      const Type* previousType, const std::optional<ConstValue>& value) const
+      -> const Type*;
   [[nodiscard]] auto enumeratorType(
       EnumeratorAST* ast, const Type* previousType,
       const std::optional<ConstValue>& value) const -> const Type*;
@@ -1038,6 +1053,9 @@ class Binder {
                                  bool isValidDeclaration = true,
                                  ScopeSymbol* qualifyingScope = nullptr)
       -> ScopeSymbol*;
+
+  [[nodiscard]] auto conflictsWithEnumerationName(Symbol* candidate) const
+      -> bool;
 
   [[nodiscard]] auto checkQualifiedEnumerationPlacement(
       ScopeSymbol* qualifyingScope, const Name* name, SourceLocation location)

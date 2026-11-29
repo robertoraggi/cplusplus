@@ -755,6 +755,11 @@ struct MarkEnumerationDefined {
 };
 }  // namespace
 
+auto Binder::conflictsWithEnumerationName(Symbol* candidate) const -> bool {
+  if (symbol_cast<ClassSymbol>(candidate)) return true;
+  return isCxx() && symbol_cast<TypeAliasSymbol>(candidate);
+}
+
 auto Binder::declareEnum(const Name* name, SourceLocation location,
                          const Type* underlyingType, bool scoped,
                          bool fixedUnderlyingType, bool isDefinition,
@@ -794,9 +799,7 @@ auto Binder::declareEnum(const Name* name, SourceLocation location,
   for (auto candidate : candidates) {
     auto existing = visit(EnumerationHeadOf{}, candidate);
     if (!existing) {
-      if (!symbol_cast<ClassSymbol>(candidate) &&
-          !symbol_cast<TypeAliasSymbol>(candidate))
-        continue;
+      if (!conflictsWithEnumerationName(candidate)) continue;
       error(location, std::format("conflicting declaration of '{}'",
                                   to_diag_string(name)));
       return newEnumeration(name, location, head, false);
@@ -1022,10 +1025,10 @@ void Binder::bind(OpaqueEnumDeclarationAST* ast,
   if (ast->nestedNameSpecifier)
     error(location,
           "opaque enumeration declaration cannot have a qualified name");
-  ast->symbol =
-      declareEnum(get_name(control(), ast->unqualifiedId), location,
-                  underlyingType, ast->classLoc && isCxx(), true, false,
-                  !missingUnscopedBase && !ast->nestedNameSpecifier);
+  ast->symbol = declareEnum(get_name(control(), ast->unqualifiedId), location,
+                            underlyingType, ast->classLoc && isCxx(),
+                            ast->typeSpecifierList != nullptr, false,
+                            !missingUnscopedBase && !ast->nestedNameSpecifier);
   applyDeclarationAttributes(ast->symbol, ast->attributeList);
 }
 
@@ -1175,7 +1178,12 @@ void Binder::bindElaboratedEnum(ElaboratedTypeSpecifierAST* ast,
     candidate = qualifiedTypeOnlyLookup(ast->nestedNameSpecifier->symbol, name);
 
   if (!candidate) {
-    if (!name || !isCxx()) return;
+    if (!name) return;
+    if (!isCxx()) {
+      ast->symbol = declareEnum(name, ast->unqualifiedId->firstSourceLocation(),
+                                control()->getIntType(), false, false, false);
+      return;
+    }
     if (ast->nestedNameSpecifier && !findsNoQualifiedType(ast)) return;
     reportUndeclaredElaboratedType(ast, name);
     return;
@@ -1641,37 +1649,51 @@ void Binder::bind(DecltypeSpecifierAST* ast) {
           "'decltype' operand names an overload set");
 }
 
-void Binder::complete(EnumSpecifierAST* ast) {
-  if (ast->symbol) visit(MarkEnumerationDefined{}, ast->symbol);
+auto Binder::enumeratorValues(EnumSpecifierAST* ast) const
+    -> std::optional<std::vector<ConstInt>> {
+  std::vector<ConstInt> values;
   for (auto enumerator : ListView{ast->enumeratorList}) {
-    if (enumerator->symbol) enumerator->symbol->setType(ast->symbol->type());
-  }
-  auto enumeration = symbol_cast<EnumSymbol>(ast->symbol);
-  if (!enumeration || enumeration->hasFixedUnderlyingType()) return;
-  auto hasNegative = false;
-  for (auto member : enumeration->members()) {
-    auto enumerator = symbol_cast<EnumeratorSymbol>(member);
-    if (!enumerator) continue;
-    const auto& value = enumerator->value();
+    if (!enumerator->symbol) continue;
+    const auto& value = enumerator->symbol->value();
     auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
-    if (!integer) return;
-    if (integer->isNegative()) hasNegative = true;
+    if (!integer) return std::nullopt;
+    values.push_back(*integer);
   }
-  auto promotion =
-      traits
-          .promoted_enumeration_types(type_cast<EnumType>(enumeration->type()))
-          .first;
+  return values;
+}
+
+auto Binder::completeUnderlyingType(EnumSpecifierAST* ast) -> const Type* {
+  auto enumeration = symbol_cast<EnumSymbol>(ast->symbol);
+  if (!enumeration || enumeration->hasFixedUnderlyingType()) return nullptr;
+  auto values = enumeratorValues(ast);
+  if (!values) return nullptr;
+  auto promotion = traits.integral_promotion_candidate_representing(*values);
   if (!promotion) {
-    if (isCxx()) {
-      error(ast->enumLoc,
+    warning(ast->enumLoc,
             "no integral type can represent all enumerator values");
-    }
-    return;
+    promotion = control()->getLongLongIntType();
   }
-  enumeration->setPromotionType(promotion);
-  if (!isCxx()) return;
-  enumeration->setUnderlyingType(hasNegative ? promotion
-                                             : traits.make_unsigned(promotion));
+  const auto hasNegative = std::ranges::any_of(*values, &ConstInt::isNegative);
+  auto underlyingType =
+      hasNegative ? promotion : traits.make_unsigned(promotion);
+  enumeration->setUnderlyingType(underlyingType);
+  enumeration->setPromotionType(isCxx() ? promotion : underlyingType);
+  return promotion;
+}
+
+auto Binder::enumerationMemberType(EnumSpecifierAST* ast,
+                                   const Type* promotion) const -> const Type* {
+  if (isC() && promotion == control()->getIntType()) return promotion;
+  return ast->symbol->type();
+}
+
+void Binder::complete(EnumSpecifierAST* ast) {
+  if (!ast->symbol) return;
+  visit(MarkEnumerationDefined{}, ast->symbol);
+  auto memberType = enumerationMemberType(ast, completeUnderlyingType(ast));
+  for (auto enumerator : ListView{ast->enumeratorList}) {
+    if (enumerator->symbol) enumerator->symbol->setType(memberType);
+  }
 }
 
 auto Binder::nextEnumeratorValue(const std::optional<ConstValue>& previous)
@@ -1687,30 +1709,62 @@ auto Binder::nextEnumeratorValue(const std::optional<ConstValue>& previous)
   return *next;
 }
 
+auto Binder::isRepresentableAsInt(const std::optional<ConstValue>& value) const
+    -> bool {
+  auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
+  if (!integer) return false;
+  return traits.converted_integral_constant(control()->getIntType(), *integer)
+      .has_value();
+}
+
+auto Binder::incrementedEnumeratorType(
+    const Type* previousType, const std::optional<ConstValue>& value) const
+    -> const Type* {
+  if (!previousType) return control()->getIntType();
+  auto type = isC() ? traits.promoted_integer_type(previousType) : previousType;
+  auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
+  if (!integer || traits.converted_integral_constant(type, *integer))
+    return type;
+  for (auto candidate : traits.integral_promotion_candidates()) {
+    if (traits.is_unsigned(type) != traits.is_unsigned(candidate)) continue;
+    if (traits.converted_integral_constant(candidate, *integer))
+      return candidate;
+  }
+  return type;
+}
+
+auto Binder::representableEnumeratorValue(EnumeratorAST* ast, const Type* type,
+                                          std::optional<ConstValue> value)
+    -> std::optional<ConstValue> {
+  auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
+  if (!integer || !traits.is_integral_or_enum(type)) return value;
+  if (traits.converted_integral_constant(type, *integer)) return value;
+  if (auto head = visit(EnumerationHeadOf{}, scope());
+      head && head->hasFixedUnderlyingType) {
+    auto location = ast->expression ? ast->expression->firstSourceLocation()
+                                    : ast->identifierLoc;
+    error(location, std::format("enumerator value is not representable in the "
+                                "underlying type '{}'",
+                                to_diag_string(traits.underlying_type(type))));
+    return value;
+  }
+  warning(ast->identifierLoc,
+          "no integer type can represent the incremented enumerator value");
+  return traits.integral_constant(type, integer->toWideValue());
+}
+
 auto Binder::enumeratorType(EnumeratorAST* ast, const Type* previousType,
                             const std::optional<ConstValue>& value) const
     -> const Type* {
-  if (isC()) return scope()->type();
   if (auto scopedEnum = symbol_cast<ScopedEnumSymbol>(scope()))
     return scopedEnum->underlyingType();
   if (auto unscopedEnum = symbol_cast<EnumSymbol>(scope());
       unscopedEnum && unscopedEnum->hasFixedUnderlyingType())
-    return unscopedEnum->underlyingType();
-  if (!ast->expression) {
-    auto type = previousType ? previousType : control()->getIntType();
-    auto integer = value ? std::get_if<ConstInt>(&*value) : nullptr;
-    if (!integer || traits.converted_integral_constant(type, *integer))
-      return type;
-    const Type* fallback = nullptr;
-    for (auto candidate : traits.integral_promotion_candidates()) {
-      if (!traits.converted_integral_constant(candidate, *integer)) continue;
-      if (traits.is_unsigned(type) == traits.is_unsigned(candidate))
-        return candidate;
-      if (!fallback) fallback = candidate;
-    }
-    return fallback ? fallback : type;
-  }
+    return isC() ? unscopedEnum->type() : unscopedEnum->underlyingType();
+  if (!ast->expression) return incrementedEnumeratorType(previousType, value);
   auto type = traits.remove_cv(ast->expression->type);
+  if (isC())
+    return isRepresentableAsInt(value) ? control()->getIntType() : type;
   if (auto enumType = type_cast<EnumType>(type))
     return enumType->underlyingType();
   return type;
@@ -1719,6 +1773,7 @@ auto Binder::enumeratorType(EnumeratorAST* ast, const Type* previousType,
 void Binder::bind(EnumeratorAST* ast, const Type* previousType,
                   std::optional<ConstValue> value) {
   auto type = enumeratorType(ast, previousType, value);
+  value = representableEnumeratorValue(ast, type, std::move(value));
   if (isCxx()) {
     auto symbol = control()->newEnumeratorSymbol(scope(), ast->identifierLoc);
     ast->symbol = symbol;
