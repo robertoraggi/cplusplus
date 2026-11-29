@@ -259,18 +259,11 @@ auto lookupNamespaceHelper(ScopeSymbol* scope, const Identifier* id,
   return resolve_namespace_alias(uniqueLookupDeclaration(found));
 }
 
-auto lookupTypeHelper(ScopeSymbol* scope, const Identifier* id,
-                      VisitedScopes& visited, bool tagsAreTypes = true,
-                      bool discardHiddenClassNames = false,
-                      bool followUsingDirectives = true,
-                      bool* ambiguous = nullptr,
-                      NameUse use = NameUse::kOrdinary) -> Symbol* {
-  if (auto cls = symbol_cast<ClassSymbol>(scope)) {
-    scope = cls->resolvedDefinition();
-  }
-
-  if (!visited.insert(scope)) return nullptr;
-
+[[nodiscard]] auto lookupTypeInScopeMembers(ScopeSymbol* scope,
+                                            const Identifier* id,
+                                            bool tagsAreTypes,
+                                            bool discardHiddenClassNames)
+    -> Symbol* {
   Symbol* fallback = nullptr;
   bool foundOtherDeclaration = false;
   for (auto candidate : scope->find(id)) {
@@ -296,9 +289,26 @@ auto lookupTypeHelper(ScopeSymbol* scope, const Identifier* id,
 
   if (discardHiddenClassNames && foundOtherDeclaration &&
       is_class_or_enum_declaration(fallback))
-    fallback = nullptr;
+    return nullptr;
 
-  if (fallback) return fallback;
+  return fallback;
+}
+
+auto lookupTypeHelper(ScopeSymbol* scope, const Identifier* id,
+                      VisitedScopes& visited, bool tagsAreTypes = true,
+                      bool discardHiddenClassNames = false,
+                      bool followUsingDirectives = true,
+                      bool* ambiguous = nullptr,
+                      NameUse use = NameUse::kOrdinary) -> Symbol* {
+  if (auto cls = symbol_cast<ClassSymbol>(scope)) {
+    scope = cls->resolvedDefinition();
+  }
+
+  if (!visited.insert(scope)) return nullptr;
+
+  if (auto found = lookupTypeInScopeMembers(scope, id, tagsAreTypes,
+                                            discardHiddenClassNames))
+    return found;
 
   auto accept = [tagsAreTypes](Symbol* symbol) {
     if (!is_type(symbol) && !symbol->isNamespaceName()) return false;
@@ -475,6 +485,34 @@ auto mergeDeclarations(Control* control, ScopeSymbol* scope, const Name* name,
   return merged;
 }
 
+struct LookupMatches {
+  Symbol* first = nullptr;
+  std::pmr::vector<Symbol*> rest;
+
+  explicit LookupMatches(std::pmr::memory_resource* memory) : rest{memory} {}
+
+  void add(Symbol* symbol) {
+    if (!first) {
+      first = symbol;
+      return;
+    }
+    if (rest.empty()) rest.push_back(first);
+    rest.push_back(symbol);
+  }
+};
+
+[[nodiscard]] auto lookupTypeInScope(ScopeSymbol* scope, const Identifier* id,
+                                     bool tagsAreTypes,
+                                     bool discardHiddenClassNames,
+                                     bool& ambiguous) -> Symbol* {
+  if (!scope->isClass())
+    return lookupTypeInScopeMembers(scope, id, tagsAreTypes,
+                                    discardHiddenClassNames);
+  VisitedScopes visited;
+  return lookupTypeHelper(scope, id, visited, tagsAreTypes,
+                          discardHiddenClassNames, false, &ambiguous);
+}
+
 }  // namespace
 
 auto unqualifiedLookupType(Control* control, Scope* lexicalScope,
@@ -482,26 +520,43 @@ auto unqualifiedLookupType(Control* control, Scope* lexicalScope,
                            bool discardHiddenClassNames, bool* ambiguous)
     -> Symbol* {
   if (ambiguous) *ambiguous = false;
-  NominatedNamespaces nominated{control->scratchMemory()};
+  std::optional<NominatedNamespaces> nominated;
   for (auto sc = lexicalScope; sc; sc = sc->parent) {
-    if (!sc->symbol) continue;
-    collectActiveNominatedNamespaces(sc->symbol, nominated);
-    std::pmr::vector<Symbol*> found{control->scratchMemory()};
+    auto scope = sc->symbol;
+    if (!scope) continue;
+    if (!scope->usingDirectives().empty()) {
+      if (!nominated) nominated.emplace(control->scratchMemory());
+      collectActiveNominatedNamespaces(scope, *nominated);
+    }
+    const bool hasNominated = nominated && !nominated->empty();
+    if (!hasNominated && !scope->isClass()) {
+      if (auto symbol = lookupTypeInScopeMembers(scope, id, tagsAreTypes,
+                                                 discardHiddenClassNames))
+        return symbol;
+      continue;
+    }
+    LookupMatches matches{control->scratchMemory()};
     bool ambiguousInScope = false;
-    auto search = [&](ScopeSymbol* scope) {
-      VisitedScopes visited;
-      if (auto symbol = lookupTypeHelper(scope, id, visited, tagsAreTypes,
-                                         discardHiddenClassNames, false,
-                                         &ambiguousInScope))
-        found.push_back(symbol);
-    };
-    search(sc->symbol);
-    for (auto ns : nominated)
-      if (isContainedBy(ns, sc->symbol)) search(ns);
-    if (!ambiguousInScope && found.empty()) continue;
-    auto result = uniqueLookupDeclaration(found);
-    if (ambiguous) *ambiguous = !result;
-    return result;
+    if (auto symbol = lookupTypeInScope(
+            scope, id, tagsAreTypes, discardHiddenClassNames, ambiguousInScope))
+      matches.add(symbol);
+    if (hasNominated) {
+      for (auto ns : *nominated) {
+        if (!isContainedBy(ns, scope)) continue;
+        if (auto symbol =
+                lookupTypeInScope(ns, id, tagsAreTypes, discardHiddenClassNames,
+                                  ambiguousInScope))
+          matches.add(symbol);
+      }
+    }
+    if (!ambiguousInScope && !matches.first) continue;
+    if (matches.rest.empty()) {
+      if (ambiguous) *ambiguous = ambiguousInScope;
+      return ambiguousInScope ? nullptr : matches.first;
+    }
+    auto result = uniqueLookupDeclaration(matches.rest);
+    if (ambiguous) *ambiguous = ambiguousInScope || !result;
+    return ambiguousInScope ? nullptr : result;
   }
   return nullptr;
 }
@@ -585,26 +640,24 @@ template <typename Predicate>
                                        NominatedNamespaces& nominated,
                                        VisitedScopes& visited, bool* ambiguous)
     -> Symbol* {
-  collectActiveNominatedNamespaces(scope, nominated);
+  if (!scope->usingDirectives().empty())
+    collectActiveNominatedNamespaces(scope, nominated);
 
-  std::pmr::vector<Symbol*> found{control->scratchMemory()};
+  LookupMatches matches{control->scratchMemory()};
 
-  if (auto symbol = detail::searchScope(scope, name, visited, accept,
-                                        /*followUsingDirectives=*/false)) {
-    found.push_back(symbol);
-  }
+  if (auto symbol = detail::searchScope(scope, name, visited, accept, false))
+    matches.add(symbol);
 
   for (auto ns : nominated) {
     if (!isContainedBy(ns, scope)) continue;
-    if (auto symbol = detail::searchScope(ns, name, visited, accept,
-                                          /*followUsingDirectives=*/false)) {
-      found.push_back(symbol);
-    }
+    if (auto symbol = detail::searchScope(ns, name, visited, accept, false))
+      matches.add(symbol);
   }
 
-  if (found.empty()) return nullptr;
+  if (!matches.first) return nullptr;
+  if (matches.rest.empty()) return matches.first;
 
-  return mergeDeclarations(control, scope, name, found, ambiguous);
+  return mergeDeclarations(control, scope, name, matches.rest, ambiguous);
 }
 
 }  // namespace
@@ -618,31 +671,48 @@ auto unqualifiedLookupIncludingInlineNamespaces(
     return !skipClassNames || !symbol_cast<ClassSymbol>(symbol);
   };
 
-  NominatedNamespaces nominated{control->scratchMemory()};
-  VisitedScopes visited;
+  std::optional<NominatedNamespaces> nominated;
+  std::optional<VisitedScopes> visited;
 
   for (auto sc = lexicalScope; sc; sc = sc->parent) {
     auto scope = sc->symbol;
     if (!scope) continue;
 
-    auto cls = symbol_cast<ClassSymbol>(scope);
+    if (auto cls = symbol_cast<ClassSymbol>(scope)) {
+      auto result = lookupClassMember(cls, name, accept);
+      if (result.ambiguous && use == NameUse::kTemplateName &&
+          result.injectedClassTemplate)
+        return result.injectedClassTemplate;
+      if (result.ambiguous) {
+        if (ambiguous) *ambiguous = true;
+        return ambiguous ? result.symbol : nullptr;
+      }
+      if (result.symbol) return result.symbol;
+      continue;
+    }
 
-    if (!cls) {
-      if (auto symbol = searchNonClassScope(control, scope, name, accept,
-                                            nominated, visited, ambiguous))
+    if (!scope->usingDirectives().empty()) {
+      if (!nominated) nominated.emplace(control->scratchMemory());
+      collectActiveNominatedNamespaces(scope, *nominated);
+    }
+
+    if (!nominated || nominated->empty()) {
+      if (!scope->hasAnonymousObjectMembers()) {
+        if (auto symbol = detail::searchScopeMembers(scope, name, accept))
+          return symbol;
+        continue;
+      }
+      if (!visited) visited.emplace();
+      if (auto symbol =
+              detail::searchScope(scope, name, *visited, accept, false))
         return symbol;
       continue;
     }
 
-    auto result = lookupClassMember(cls, name, accept);
-    if (result.ambiguous && use == NameUse::kTemplateName &&
-        result.injectedClassTemplate)
-      return result.injectedClassTemplate;
-    if (result.ambiguous) {
-      if (ambiguous) *ambiguous = true;
-      return ambiguous ? result.symbol : nullptr;
-    }
-    if (result.symbol) return result.symbol;
+    if (!visited) visited.emplace();
+    if (auto symbol = searchNonClassScope(control, scope, name, accept,
+                                          *nominated, *visited, ambiguous))
+      return symbol;
   }
 
   return nullptr;

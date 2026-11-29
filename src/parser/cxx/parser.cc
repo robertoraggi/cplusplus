@@ -170,6 +170,8 @@ struct [[nodiscard]] Parser::BacktrackPoint {
 };
 
 void Parser::forgetParsesBeforeCursor() {
+  if (parameter_declaration_clauses_.empty() && template_arguments_.empty())
+    return;
   const auto location = currentLocation();
   parameter_declaration_clauses_.eraseBefore(location);
   template_arguments_.eraseBefore(location);
@@ -620,7 +622,8 @@ void Parser::record_failed_parse(SourceLocation start,
   deepestFailedParse_.unresolvedTypeName = nullptr;
 }
 
-auto Parser::rejects_plain_type_name(TypeNameContext context) -> bool {
+auto Parser::rejects_plain_type_name(TypeNameContext context,
+                                     Symbol** resolvedType) -> bool {
   if (!config().checkTypes) return false;
   if (!lookat(TokenKind::T_IDENTIFIER)) return false;
   if (LA(1).is(TokenKind::T_COLON_COLON) || LA(1).is(TokenKind::T_LESS))
@@ -639,7 +642,10 @@ auto Parser::rejects_plain_type_name(TypeNameContext context) -> bool {
                                                          lexicalScope_, name)
             : unqualifiedLookupType(control_, lexicalScope_, name, isCxx(),
                                     context == TypeNameContext::kGeneral);
-    if (is_type(symbol)) return false;
+    if (is_type(symbol)) {
+      if (resolvedType) *resolvedType = symbol;
+      return false;
+    }
     rejectedTypeNameScope_ = lexicalScope_;
     rejectedTypeNameCursor_ = cursor_;
     rejectedTypeNameContext_ = context;
@@ -6881,7 +6887,27 @@ auto Parser::parse_named_type_specifier(SpecifierAST*& yyast, DeclSpecs& specs,
   if (!lookat(TokenKind::T_IDENTIFIER) && !lookat_nested_name_specifier_start())
     return false;
 
-  if (rejects_plain_type_name(context)) return false;
+  Symbol* plainType = nullptr;
+  if (rejects_plain_type_name(context, &plainType)) return false;
+
+  if (plainType) {
+    NameIdAST* nameId = nullptr;
+    if (!parse_name_id(nameId)) return false;
+
+    auto symbol =
+        binder_.resolve(nullptr, nameId, config().checkTypes, plainType);
+    if (!symbol) symbol = plainType;
+
+    auto ast = NamedTypeSpecifierAST::create(pool_);
+    yyast = ast;
+    ast->unqualifiedId = nameId;
+    ast->symbol = symbol;
+
+    deferAccessCheck(nullptr, symbol, nameId->firstSourceLocation());
+    checkInjectedClassName(symbol, nameId->firstSourceLocation());
+    specs.accept(ast);
+    return true;
+  }
 
   LookaheadParser lookahead{this};
 
@@ -8430,8 +8456,12 @@ auto Parser::parse_parameter_declaration_clause(
     return parsed;
   }
 
-  CapturingDiagnosticsScope diagnostics{unit_};
-  diagnostics.forwardToPreviousClient();
+  const bool memoize = backtrackPoints_ > 0;
+  std::optional<CapturingDiagnosticsScope> diagnostics;
+  if (memoize) {
+    diagnostics.emplace(unit_);
+    diagnostics->forwardToPreviousClient();
+  }
 
   auto _ = CombinedScopeGuard{this};
 
@@ -8454,8 +8484,10 @@ auto Parser::parse_parameter_declaration_clause(
 
   const auto parsed = yyast != nullptr;
 
-  parameter_declaration_clauses_.set(start, currentLocation(), yyast, parsed,
-                                     diagnostics.takeDiagnostics());
+  if (memoize) {
+    parameter_declaration_clauses_.set(start, currentLocation(), yyast, parsed,
+                                       diagnostics->takeDiagnostics());
+  }
 
   return parsed;
 }
@@ -12412,8 +12444,12 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
     return parsed;
   }
 
-  CapturingDiagnosticsScope diagnostics{unit_};
-  diagnostics.forwardToPreviousClient();
+  const bool memoize = backtrackPoints_ > 0;
+  std::optional<CapturingDiagnosticsScope> diagnostics;
+  if (memoize) {
+    diagnostics.emplace(unit_);
+    diagnostics->forwardToPreviousClient();
+  }
 
   auto check = [&]() -> bool {
     return LA().isOneOf(TokenKind::T_COMMA, TokenKind::T_GREATER,
@@ -12542,8 +12578,10 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
 
   if (parsed) {
     recordInjectedClassNameArgument(yyast, name);
-    template_arguments_.set(start, currentLocation(), yyast, true,
-                            diagnostics.takeDiagnostics());
+    if (memoize) {
+      template_arguments_.set(start, currentLocation(), yyast, true,
+                              diagnostics->takeDiagnostics());
+    }
 
     return true;
   }

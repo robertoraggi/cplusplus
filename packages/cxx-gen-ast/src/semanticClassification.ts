@@ -151,6 +151,10 @@ export const bindings: Record<string, ClassBindings> = {
       cls: 'R',
       why: 'a derived lookup index, rebuilt from members_',
     },
+    hasAnonymousObjectMembers_: {
+      cls: 'R',
+      why: 'derived from members_ as addMember restores them',
+    },
     usingDirectives_: {
       cls: 'P',
       read: '$->usingDirectives()',

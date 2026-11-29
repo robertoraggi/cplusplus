@@ -98,6 +98,10 @@ struct KernelInvocationId {
 using KernelParameterBinding =
     std::variant<KernelBufferBinding, KernelInvocationId>;
 
+[[nodiscard]] auto specifierAttributes(TranslationUnit* unit,
+                                       AttributeSpecifierAST* specifier)
+    -> const AttributeMap*;
+
 [[nodiscard]] auto collectAttributes(TranslationUnit* unit,
                                      List<AttributeSpecifierAST*>* attributes)
     -> AttributeMap;

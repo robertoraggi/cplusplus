@@ -2922,50 +2922,70 @@ void Binder::applyDeclarationAttributes(
     Symbol* symbol, List<AttributeSpecifierAST*>* attributes,
     DeclaratorAST* declarator, List<AttributeSpecifierAST*>* typeAttributes) {
   if (!symbol) return;
-  rejectDisallowedAlignment(symbol, attributes, typeAttributes);
-  rejectDisallowedAlignment(symbol, declaratorIdAttributes(declarator),
-                            nullptr);
-  if (symbol->isVariable() || symbol->isField() || symbol->isParameter()) {
-    if (control()->memoryLayout()->deviceProfile() ==
-            DeviceProfile::kVulkan11F32 &&
-        traits.is_volatile(symbol->type()))
-      error(
-          symbol->location(),
+
+  const bool isVulkan =
+      control()->memoryLayout()->deviceProfile() == DeviceProfile::kVulkan11F32;
+  if (isVulkan &&
+      (symbol->isVariable() || symbol->isField() || symbol->isParameter()) &&
+      traits.is_volatile(symbol->type())) {
+    error(symbol->location(),
           "volatile-qualified objects are not supported by the device profile");
   }
-  auto entityAttributes =
-      collectAttributes(unit_, declaratorIdAttributes(declarator));
-  auto gnuAttributes =
-      collectGnuAttributes(unit_, terminatingAttributes(declarator));
-  auto collected = collectAttributes(unit_, attributes);
-  collected = mergeAttributes(std::move(collected), &entityAttributes);
-  collected = mergeAttributes(std::move(collected), &gnuAttributes);
-  applyAttributeMap(symbol, std::move(collected));
 
-  const std::array known{
-      knownAttributes(unit_, attributes),
-      knownAttributes(unit_, declaratorIdAttributes(declarator)),
-      knownAttributes(unit_, terminatingAttributes(declarator))};
-
-  if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
-    for (const auto& list : known) {
-      applyConstructorAttribute(function, list);
-      applyDestructorAttribute(function, list);
-    }
+  auto entityAttrList = declaratorIdAttributes(declarator);
+  auto termAttrList = terminatingAttributes(declarator);
+  if (!attributes && !entityAttrList && !termAttrList && !typeAttributes) {
+    if (isVulkan && symbol->isFunction()) applyDeviceAttributes(symbol, {});
+    return;
   }
 
-  for (const auto& list : known) applyAlignedAttribute(symbol, list);
+  if (attributes || typeAttributes)
+    rejectDisallowedAlignment(symbol, attributes, typeAttributes);
+  if (entityAttrList)
+    rejectDisallowedAlignment(symbol, entityAttrList, nullptr);
+
+  if (attributes && !attributes->next && !entityAttrList && !termAttrList) {
+    if (auto single = specifierAttributes(unit_, attributes->value);
+        single && !single->empty()) {
+      auto canonical = symbol->canonical() ? symbol->canonical() : symbol;
+      if (!canonical->attributes() || canonical->attributes() == single)
+        applyAttributes(symbol, single);
+      else
+        applyAttributeMap(symbol, *single);
+    }
+  } else if (attributes || entityAttrList || termAttrList) {
+    auto collected = collectAttributes(unit_, attributes);
+    if (entityAttrList) {
+      auto entityAttributes = collectAttributes(unit_, entityAttrList);
+      collected = mergeAttributes(std::move(collected), &entityAttributes);
+    }
+    if (termAttrList) {
+      auto gnuAttributes = collectGnuAttributes(unit_, termAttrList);
+      collected = mergeAttributes(std::move(collected), &gnuAttributes);
+    }
+    applyAttributeMap(symbol, std::move(collected));
+  }
 
   std::vector<AttributeRef> deviceAttributes;
-  for (const auto& list : known) {
-    for (const auto& attribute : list) {
-      if (attributeInfo(attribute.kind()).availability !=
+  auto function = symbol_cast<FunctionSymbol>(symbol);
+  for (auto list : {attributes, entityAttrList, termAttrList}) {
+    if (!list) continue;
+    auto attrs = knownAttributes(unit_, list);
+    if (attrs.empty()) continue;
+    if (function) {
+      applyConstructorAttribute(function, attrs);
+      applyDestructorAttribute(function, attrs);
+    }
+    applyAlignedAttribute(symbol, attrs);
+    for (const auto& attribute : attrs) {
+      if (attributeInfo(attribute.kind()).availability ==
           AttributeAvailability::kDeviceProfile)
-        continue;
-      deviceAttributes.push_back(attribute);
+        deviceAttributes.push_back(attribute);
     }
   }
-  applyDeviceAttributes(symbol, deviceAttributes);
+
+  if (!deviceAttributes.empty() || (isVulkan && function))
+    applyDeviceAttributes(symbol, deviceAttributes);
 }
 
 void Binder::inheritDeclarationAttributes(Symbol* symbol, Symbol* pattern) {
@@ -3070,29 +3090,65 @@ void Binder::applyAttributes(Symbol* symbol, const AttributeMap* merged) {
   symbol->setAttributes(merged);
   canonical->setAttributes(merged);
 
-  if (auto tags = findAttribute(merged, AttributeKind::kAbiTag);
-      tags && canonical->abiTags().empty()) {
-    symbol->setAbiTags(control()->getAbiTags(abiTagsOf(symbol, *tags)));
+  if (!merged) return;
+
+  const Attribute* abiTagAttr = nullptr;
+  bool isNodiscard = false;
+  bool isUsed = false;
+  bool isExcluded = false;
+  bool isTrivialAbi = false;
+  bool isNoReturn = false;
+  bool isNoThrow = false;
+
+  for (const auto& attribute : *merged) {
+    if (!attribute.kind) continue;
+    switch (*attribute.kind) {
+      case AttributeKind::kAbiTag:
+        if (!abiTagAttr) abiTagAttr = &attribute;
+        break;
+      case AttributeKind::kNodiscard:
+      case AttributeKind::kWarnUnusedResult:
+        isNodiscard = true;
+        break;
+      case AttributeKind::kUsed:
+        isUsed = true;
+        break;
+      case AttributeKind::kExcludeFromExplicitInstantiation:
+        isExcluded = true;
+        break;
+      case AttributeKind::kTrivialAbi:
+        isTrivialAbi = true;
+        break;
+      case AttributeKind::kNoreturn:
+        isNoReturn = true;
+        break;
+      case AttributeKind::kNothrow:
+        isNoThrow = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (abiTagAttr && canonical->abiTags().empty()) {
+    symbol->setAbiTags(control()->getAbiTags(abiTagsOf(symbol, *abiTagAttr)));
     canonical->setAbiTags(symbol->abiTagList());
   }
 
-  const auto isNodiscard =
-      findAttribute(merged, AttributeKind::kNodiscard) ||
-      findAttribute(merged, AttributeKind::kWarnUnusedResult);
   symbol->setNodiscard(isNodiscard);
   canonical->setNodiscard(isNodiscard);
 
-  if (findAttribute(merged, AttributeKind::kUsed)) {
+  if (isUsed) {
     symbol->setUsed(true);
     canonical->setUsed(true);
   }
 
-  if (findAttribute(merged, AttributeKind::kExcludeFromExplicitInstantiation)) {
+  if (isExcluded) {
     symbol->setExcludedFromExplicitInstantiation(true);
     canonical->setExcludedFromExplicitInstantiation(true);
   }
 
-  if (findAttribute(merged, AttributeKind::kTrivialAbi)) {
+  if (isTrivialAbi) {
     symbol->setTrivialAbi(true);
     canonical->setTrivialAbi(true);
   }
@@ -3100,12 +3156,12 @@ void Binder::applyAttributes(Symbol* symbol, const AttributeMap* merged) {
   auto function = symbol_cast<FunctionSymbol>(symbol);
   if (!function) return;
 
-  if (findAttribute(merged, AttributeKind::kNoreturn)) {
+  if (isNoReturn) {
     function->setNoReturn(true);
     function->canonical()->setNoReturn(true);
   }
 
-  if (findAttribute(merged, AttributeKind::kNothrow)) {
+  if (isNoThrow) {
     function->setExceptionSpecifier(true);
     setFunctionNoexcept(control(), function, true);
 

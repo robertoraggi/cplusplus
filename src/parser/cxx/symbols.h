@@ -949,6 +949,10 @@ class ScopeSymbol : public Symbol {
 
   [[nodiscard]] auto empty() const -> bool { return members_.empty(); }
 
+  [[nodiscard]] auto hasAnonymousObjectMembers() const -> bool {
+    return hasAnonymousObjectMembers_;
+  }
+
   [[nodiscard]] auto members() const -> ScopeMembers;
 
   [[nodiscard]] auto usingDirectives() const {
@@ -999,6 +1003,7 @@ class ScopeSymbol : public Symbol {
   std::vector<Symbol*> members_;
   std::vector<Symbol*> buckets_;
   std::vector<ScopeSymbol*> usingDirectives_;
+  bool hasAnonymousObjectMembers_ = false;
 };
 
 class NamespaceSymbol final : public ScopeSymbol {

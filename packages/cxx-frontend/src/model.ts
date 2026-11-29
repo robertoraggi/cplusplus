@@ -1169,7 +1169,7 @@ const ConversionFunctionIdSlotBase = LiteralOperatorIdSlotBase + 1;
 const TemplateIdSlotBase = ConversionFunctionIdSlotBase + 1;
 const SymbolSlotBase = 0;
 const ScopeSymbolSlotBase = SymbolSlotBase + 58;
-const NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 4;
+const NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 5;
 const ConceptSymbolSlotBase = NamespaceSymbolSlotBase + 4;
 const DeductionGuideSymbolSlotBase = ConceptSymbolSlotBase + 11;
 const BaseClassSymbolSlotBase = DeductionGuideSymbolSlotBase + 12;
@@ -9493,21 +9493,24 @@ export abstract class ScopeSymbol extends Symbol {
   get empty(): boolean {
     return cxx.readSymbol(this.handle, ScopeSymbolSlotBase + 0) !== 0;
   }
+  get hasAnonymousObjectMembers(): boolean {
+    return cxx.readSymbol(this.handle, ScopeSymbolSlotBase + 1) !== 0;
+  }
   get members(): Iterable<Symbol | undefined> {
     return symbolItems(
       this.modelOwner,
       this.handle,
-      ScopeSymbolSlotBase + 1,
+      ScopeSymbolSlotBase + 2,
       (item: any) => symbolOf(item, this.modelOwner),
     );
   }
   get usingDirectives(): ReadonlyArray<ScopeSymbol | undefined> {
     return (
-      cxx.readSymbolVal(this.handle, ScopeSymbolSlotBase + 2) as any[]
+      cxx.readSymbolVal(this.handle, ScopeSymbolSlotBase + 3) as any[]
     ).map((element: any) => symbolOf(element, this.modelOwner));
   }
   get isTransparent(): boolean {
-    return cxx.readSymbol(this.handle, ScopeSymbolSlotBase + 3) !== 0;
+    return cxx.readSymbol(this.handle, ScopeSymbolSlotBase + 4) !== 0;
   }
 }
 /** @category Symbols */

@@ -436,6 +436,7 @@ auto ASTRewriter::evaluateConstraintExpression(
 
   if (!constraint) return std::nullopt;
   if (rewriter.substitutionFailed()) return false;
+  if (isDependent(unit, constraint)) return std::nullopt;
 
   auto interp = ASTInterpreter{unit};
   auto value = interp.evaluate(constraint);
@@ -460,30 +461,28 @@ auto ASTRewriter::evaluateConcept(
   if (!subst) return std::nullopt;
 
   auto templateArguments = std::move(*subst).templateArguments();
-  const bool cacheable = std::ranges::none_of(
-      templateArguments, [&](const TemplateArgument& argument) {
-        return isDependentTemplateArgument(unit, argument);
-      });
+  if (std::ranges::any_of(templateArguments,
+                          [&](const TemplateArgument& argument) {
+                            return isDependentTemplateArgument(unit, argument);
+                          }))
+    return std::nullopt;
+
   std::vector<ExpressionAST*> constraints{definition->expression};
 
-  if (cacheable) {
-    auto cached = unit->cachedConstraintSatisfaction(conceptSymbol, constraints,
-                                                     templateArguments);
-    if (cached.has_value()) {
-      if (auto trace = unit->timeTrace()) trace->count(TimeTrace::kCacheHits);
-      return cached;
-    }
+  auto cached = unit->cachedConstraintSatisfaction(conceptSymbol, constraints,
+                                                   templateArguments);
+  if (cached.has_value()) {
+    if (auto trace = unit->timeTrace()) trace->count(TimeTrace::kCacheHits);
+    return cached;
   }
 
   TimeTrace::Scope trace{unit->timeTrace(), "Evaluate concept", conceptSymbol};
   auto result = evaluateConstraintExpression(
       unit, conceptSymbol->parent(), definition->expression, templateArguments,
       templateDecl->depth);
-  if (cacheable) {
-    if (result.has_value())
-      unit->cacheConstraintSatisfaction(conceptSymbol, std::move(constraints),
-                                        std::move(templateArguments), *result);
-  }
+  if (result.has_value())
+    unit->cacheConstraintSatisfaction(conceptSymbol, std::move(constraints),
+                                      std::move(templateArguments), *result);
   return result;
 }
 
