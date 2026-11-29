@@ -8045,16 +8045,25 @@ void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
   ast->leftExpression = stripImplicitCasts(ast->leftExpression);
   ast->adjustExpression = stripImplicitCasts(ast->adjustExpression);
 
-  if (!ast->targetExpression->type || !ast->rightExpression->type) return;
+  auto braced = ast_cast<BracedInitListAST>(ast->rightExpression);
+  if (!ast->targetExpression->type || (!ast->rightExpression->type && !braced))
+    return;
 
   if (is_dependent_type(ast->targetExpression->type) ||
-      is_dependent_type(ast->rightExpression->type)) {
+      is_dependent_type(ast->rightExpression->type) ||
+      isDependent(check.unit_, ast->rightExpression)) {
     ast->type = dependent_type();
     ast->valueCategory = ValueCategory::kPrValue;
     return;
   }
 
   if (resolve_compound_assignment_overload(ast)) return;
+
+  if (braced) {
+    error(braced->firstSourceLocation(),
+          "invalid use of braced-init-list in compound assignment");
+    return;
+  }
 
   if (traits.is_class_or_union(ast->targetExpression->type))
     (void)stdconv_.convertClassOperand(
