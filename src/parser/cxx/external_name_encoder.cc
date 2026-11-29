@@ -490,11 +490,6 @@ template <typename Float>
   return {};
 }
 
-[[nodiscard]] auto needsInternalLinkageMarker(Symbol* symbol) -> bool {
-  if (is_in_unnamed_namespace(symbol)) return false;
-  return has_internal_linkage(symbol);
-}
-
 }  // namespace
 
 struct ExternalNameEncoder::EncodeType {
@@ -1194,7 +1189,7 @@ struct ExternalNameEncoder::EncodeUnqualifiedName {
   void operator()(const Identifier* id) {
     if (encodeConstructor()) return;
 
-    if (needsInternalLinkageMarker(symbol)) out("L");
+    if (encoder.needsInternalLinkageMarker(symbol)) out("L");
 
     out(std::format("{}{}", id->name().length(), id->name()));
     encodeAbiTagsAndTemplateArguments(symbol);
@@ -1447,8 +1442,14 @@ auto ExternalNameEncoder::encodeTypeInfoName(const Type* type) -> std::string {
   return std::format("_ZTS{}", encode(type));
 }
 
+auto ExternalNameEncoder::needsInternalLinkageMarker(Symbol* symbol) const
+    -> bool {
+  if (is_in_unnamed_namespace(symbol)) return false;
+  return unit_->typeTraits().has_internal_linkage(symbol);
+}
+
 auto ExternalNameEncoder::isUnmangledData(Symbol* symbol) -> bool {
-  if (has_c_language_linkage(symbol)) return true;
+  if (unit_->typeTraits().has_c_language_linkage(symbol)) return true;
   if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
     auto declaration =
         ast_cast<StructuredBindingDeclarationAST>(variable->declaration());

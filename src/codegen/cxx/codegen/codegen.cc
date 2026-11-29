@@ -187,12 +187,51 @@ auto Codegen::hasVagueEmission(Symbol* symbol) const -> bool {
   return is_inline_or_templated_variable(symbol);
 }
 
+auto Codegen::isDeclaredWithTranslationUnitLocalType(Symbol* symbol) const
+    -> bool {
+  if (auto enclosingClass = symbol_cast<ClassSymbol>(symbol->parent());
+      enclosingClass &&
+      traits.is_translation_unit_local(enclosingClass->type()))
+    return true;
+
+  struct DeclaredTypeVisitor {
+    const TypeTraits& traits;
+
+    [[nodiscard]] auto operator()(FunctionSymbol* function) const -> bool {
+      if (traits.has_c_language_linkage(function)) return false;
+      auto functionType = type_cast<FunctionType>(function->type());
+      if (!functionType) return false;
+      if (function->placeholderDeduction() != PlaceholderDeduction::kDeduced &&
+          traits.is_translation_unit_local(functionType->returnType()))
+        return true;
+      return std::ranges::any_of(
+          functionType->parameterTypes(), [this](const Type* parameterType) {
+            return traits.is_translation_unit_local(parameterType);
+          });
+    }
+
+    [[nodiscard]] auto operator()(VariableSymbol* variable) const -> bool {
+      if (traits.has_c_language_linkage(variable)) return false;
+      if (is_block_variable(variable)) return false;
+      return traits.is_translation_unit_local(variable->type());
+    }
+
+    [[nodiscard]] auto operator()(FieldSymbol* field) const -> bool {
+      if (!field->isStatic()) return false;
+      return traits.is_translation_unit_local(field->type());
+    }
+
+    [[nodiscard]] auto operator()(Symbol*) const -> bool { return false; }
+  };
+
+  return visit(DeclaredTypeVisitor{traits}, symbol);
+}
+
 auto Codegen::hasInternalLinkage(Symbol* symbol) const -> bool {
   if (!symbol) return false;
   if (isMaterializedTemporary(symbol)) return true;
-  if (has_internal_linkage(symbol, unit_->language())) return true;
-  if (is_specialized_on_internal_type(symbol)) return true;
-  if (is_declared_with_internal_type(symbol)) return true;
+  if (traits.is_translation_unit_local(symbol)) return true;
+  if (isDeclaredWithTranslationUnitLocalType(symbol)) return true;
 
   auto enclosingFunction = symbol->enclosingFunction();
   if (!enclosingFunction) return false;

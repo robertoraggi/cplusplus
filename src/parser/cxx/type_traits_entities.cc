@@ -33,6 +33,8 @@
 #include <cxx/views/symbols.h>
 
 #include <algorithm>
+#include <concepts>
+#include <unordered_set>
 
 namespace cxx {
 namespace {
@@ -766,8 +768,32 @@ struct EntityLinkage {
 
   using Linkage = TypeTraits::NameLinkage;
 
+  [[nodiscard]] auto hasNamespaceMemberInternalLinkage(Symbol* symbol) const
+      -> bool {
+    auto parent = symbol->parent();
+    if (!parent || !parent->isNamespace()) return false;
+
+    if (auto function = symbol_cast<FunctionSymbol>(symbol))
+      return function->isStatic();
+
+    auto variable = symbol_cast<VariableSymbol>(symbol);
+    if (!variable) return false;
+
+    if (variable->isStatic()) return true;
+    if (language == LanguageKind::kC) return false;
+    if (variable->isInline() || is_declared_extern(variable)) return false;
+    if (variable->templateParameters() || variable->isSpecialization())
+      return false;
+
+    const auto cv = cv_qualifiers(variable->type());
+    return has_const(cv) && !has_volatile(cv);
+  }
+
   [[nodiscard]] auto ofNamespaceMember(Symbol* symbol) const -> Linkage {
-    if (cxx::has_internal_linkage(symbol, language)) return Linkage::kInternal;
+    if (is_in_unnamed_namespace(symbol) &&
+        !traits.has_c_language_linkage(symbol))
+      return Linkage::kInternal;
+    if (hasNamespaceMemberInternalLinkage(symbol)) return Linkage::kInternal;
     return Linkage::kExternal;
   }
 
@@ -830,6 +856,240 @@ struct EntityLinkage {
   }
 };
 
+class TranslationUnitLocal {
+ public:
+  explicit TranslationUnitLocal(const TypeTraits& traits) : traits_(traits) {}
+
+  [[nodiscard]] auto checkSymbol(Symbol* symbol) -> bool {
+    if (!symbol) return false;
+    return visit(*this, symbol);
+  }
+
+  [[nodiscard]] auto checkType(const Type* type) -> bool {
+    if (!type) return false;
+    return visit(*this, type);
+  }
+
+  [[nodiscard]] auto checkValue(const ConstValue& value) -> bool {
+    pending_.push_back(&value);
+    while (!pending_.empty()) {
+      auto current = pending_.back();
+      pending_.pop_back();
+      if (std::visit(*this, *current)) return true;
+    }
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(ClassSymbol* symbol) -> bool {
+    if (is_in_unnamed_namespace(symbol)) return true;
+    if (symbol->isClosureType() && !closure_mangling_context(symbol))
+      return true;
+    if (isUnnamedNamespaceScopeType(symbol)) return true;
+    if (isLocalTypeWithInternalLinkage(symbol)) return true;
+    return hasTranslationUnitLocalTemplateArgument(symbol);
+  }
+
+  [[nodiscard]] auto operator()(EnumSymbol* symbol) -> bool {
+    return checkEnum(symbol);
+  }
+
+  [[nodiscard]] auto operator()(ScopedEnumSymbol* symbol) -> bool {
+    return checkEnum(symbol);
+  }
+
+  [[nodiscard]] auto operator()(VariableSymbol* symbol) -> bool {
+    if (symbol->isTemplateParameterObject()) {
+      if (checkType(symbol->type())) return true;
+      return symbol->constValue() && checkValue(*symbol->constValue());
+    }
+    return checkScopedSymbol(symbol);
+  }
+
+  [[nodiscard]] auto operator()(Symbol* symbol) -> bool {
+    return checkScopedSymbol(symbol);
+  }
+
+  [[nodiscard]] auto operator()(const ClassType* type) -> bool {
+    return (*this)(type->symbol());
+  }
+
+  [[nodiscard]] auto operator()(const EnumType* type) -> bool {
+    return checkEnum(type->symbol());
+  }
+
+  [[nodiscard]] auto operator()(const ScopedEnumType* type) -> bool {
+    return checkEnum(type->symbol());
+  }
+
+  [[nodiscard]] auto operator()(const QualType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const PointerType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const LvalueReferenceType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const RvalueReferenceType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const BoundedArrayType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const UnboundedArrayType* type) -> bool {
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const FunctionType* type) -> bool {
+    if (checkType(type->returnType())) return true;
+    return std::ranges::any_of(
+        type->parameterTypes(),
+        [this](const Type* parameterType) { return checkType(parameterType); });
+  }
+
+  [[nodiscard]] auto operator()(const MemberObjectPointerType* type) -> bool {
+    if (checkType(type->classType())) return true;
+    return checkType(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const MemberFunctionPointerType* type) -> bool {
+    if (checkType(type->classType())) return true;
+    return checkType(type->functionType());
+  }
+
+  [[nodiscard]] auto operator()(const Type*) -> bool { return false; }
+
+  [[nodiscard]] auto operator()(const std::shared_ptr<ConstAddress>& address)
+      -> bool {
+    if (!address) return false;
+    auto symbol = address->root() ? address->root() : address->symbol();
+    if (!symbol) return false;
+    if (checkSymbol(symbol)) return true;
+    if (auto enclosingClass = symbol_cast<ClassSymbol>(symbol->parent());
+        enclosingClass && (*this)(enclosingClass))
+      return true;
+    return checkType(symbol->type());
+  }
+
+  [[nodiscard]] auto operator()(const std::shared_ptr<ConstObject>& object)
+      -> bool {
+    if (!object || !visited_.insert(object.get()).second) return false;
+    if (checkType(object->type())) return true;
+    for (const auto& member : object->members())
+      pending_.push_back(&member.value);
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const std::shared_ptr<InitializerList>& list)
+      -> bool {
+    if (!list || !visited_.insert(list.get()).second) return false;
+    for (const auto& [value, type] : list->initializedElements())
+      pending_.push_back(&value);
+    if (list->hasFiller()) pending_.push_back(&std::get<0>(list->filler()));
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const std::shared_ptr<Meta>& reflection)
+      -> bool {
+    if (!reflection || !visited_.insert(reflection.get()).second) return false;
+    if (auto type = std::get_if<const Type*>(&reflection->value))
+      return checkType(*type);
+    if (auto symbol = std::get_if<const Symbol*>(&reflection->value))
+      return *symbol && checkSymbol(const_cast<Symbol*>(*symbol));
+    if (auto value = std::get_if<Meta::ConstExpr>(&reflection->value))
+      pending_.push_back(&value->value);
+    if (auto object =
+            std::get_if<std::shared_ptr<ConstAddress>>(&reflection->value))
+      return (*this)(*object);
+    return false;
+  }
+
+  template <typename T>
+    requires(!std::convertible_to<T, const Symbol*> &&
+             !std::convertible_to<T, const Type*>)
+  [[nodiscard]] auto operator()(const T&) -> bool {
+    return false;
+  }
+
+ private:
+  [[nodiscard]] auto checkScopedSymbol(Symbol* symbol) -> bool {
+    if (is_in_unnamed_namespace(symbol) &&
+        !traits_.has_c_language_linkage(symbol))
+      return true;
+    if (EntityLinkage{traits_, traits_.unit()->language()}
+            .hasNamespaceMemberInternalLinkage(symbol))
+      return true;
+    return hasTranslationUnitLocalTemplateArgument(symbol);
+  }
+
+  [[nodiscard]] auto checkEnum(Symbol* symbol) -> bool {
+    if (is_in_unnamed_namespace(symbol)) return true;
+    if (isUnnamedNamespaceScopeType(symbol)) return true;
+    if (isLocalTypeWithInternalLinkage(symbol)) return true;
+    return hasTranslationUnitLocalTemplateArgument(symbol);
+  }
+
+  [[nodiscard]] auto isLocalTypeWithInternalLinkage(Symbol* symbol) -> bool {
+    auto function = symbol->enclosingFunction();
+    if (!function) return false;
+    if (checkScopedSymbol(function)) return true;
+    return !is_inline_or_templated(function);
+  }
+
+  [[nodiscard]] static auto isUnnamedNamespaceScopeType(Symbol* symbol)
+      -> bool {
+    if (symbol->name()) return false;
+    if (auto classSymbol = symbol_cast<ClassSymbol>(symbol);
+        classSymbol && classSymbol->isClosureType())
+      return false;
+    auto parent = symbol->parent();
+    return parent && parent->isNamespace();
+  }
+
+  [[nodiscard]] auto checkTemplateArgument(const TemplateArgument& argument)
+      -> bool {
+    if (auto type = std::get_if<const Type*>(&argument))
+      return checkType(*type);
+    if (auto value = std::get_if<ConstValue>(&argument))
+      return checkValue(*value);
+    auto symbol = std::get_if<Symbol*>(&argument);
+    if (!symbol || !*symbol) return false;
+    if (auto pack = symbol_cast<ParameterPackSymbol>(*symbol)) {
+      return std::ranges::any_of(pack->elements(), [this](Symbol* element) {
+        return checkTemplateArgument(TemplateArgument{element});
+      });
+    }
+    if (auto variable = symbol_cast<VariableSymbol>(*symbol)) {
+      if (checkType(variable->type())) return true;
+      return variable->constValue() && checkValue(*variable->constValue());
+    }
+    if (!symbol_cast<TypeAliasSymbol>(*symbol)) return false;
+    return checkType((*symbol)->type());
+  }
+
+  [[nodiscard]] auto hasTranslationUnitLocalTemplateArgument(Symbol* symbol)
+      -> bool {
+    for (auto scope = symbol; scope; scope = scope->parent()) {
+      auto arguments = template_arguments_of(scope);
+      if (std::ranges::any_of(arguments,
+                              [this](const TemplateArgument& argument) {
+                                return checkTemplateArgument(argument);
+                              }))
+        return true;
+    }
+    return false;
+  }
+
+  const TypeTraits& traits_;
+  std::vector<const ConstValue*> pending_;
+  std::unordered_set<const void*> visited_;
+};
+
 struct HasIdentifier {
   const TypeTraits& traits;
 
@@ -890,8 +1150,30 @@ auto TypeTraits::has_linkage(Symbol* symbol) const -> bool {
 }
 
 auto TypeTraits::has_c_language_linkage(Symbol* symbol) const -> bool {
-  if (!concreteFunction(symbol) && !plainVariable(symbol)) return false;
-  return cxx::has_c_language_linkage(symbol);
+  if (auto function = concreteFunction(symbol))
+    return function->canonical()->hasCLinkage();
+  if (auto variable = plainVariable(symbol))
+    return variable->canonical()->hasCLinkage();
+  return false;
+}
+
+auto TypeTraits::has_language_linkage(Symbol* symbol) const -> bool {
+  if (!symbol || !namespace_scope_of(symbol)) return false;
+  return !EntityLinkage{*this, unit_->language()}
+              .hasNamespaceMemberInternalLinkage(symbol);
+}
+
+auto TypeTraits::is_translation_unit_local(Symbol* symbol) const -> bool {
+  return TranslationUnitLocal{*this}.checkSymbol(symbol);
+}
+
+auto TypeTraits::is_translation_unit_local(const Type* type) const -> bool {
+  return TranslationUnitLocal{*this}.checkType(type);
+}
+
+auto TypeTraits::is_translation_unit_local(const ConstValue& value) const
+    -> bool {
+  return TranslationUnitLocal{*this}.checkValue(value);
 }
 
 auto TypeTraits::has_identifier(Symbol* symbol) const -> bool {
