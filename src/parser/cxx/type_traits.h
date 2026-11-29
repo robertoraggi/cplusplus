@@ -186,6 +186,9 @@ class TypeTraits {
   [[nodiscard]] auto make_signed(const Type* type) const -> const Type*;
   [[nodiscard]] auto make_unsigned(const Type* type) const -> const Type*;
 
+  [[nodiscard]] auto differ_only_in_signedness(const Type* a,
+                                               const Type* b) const -> bool;
+
   [[nodiscard]] auto character_type(LanguageKind language,
                                     StringLiteralEncoding encoding) const
       -> const Type*;

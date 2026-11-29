@@ -2368,6 +2368,17 @@ auto TypeTraits::make_signed(const Type* type) const -> const Type* {
   return apply_sign(type, /*isUnsigned=*/false);
 }
 
+auto TypeTraits::differ_only_in_signedness(const Type* a, const Type* b) const
+    -> bool {
+  a = remove_cv(a);
+  b = remove_cv(b);
+  if (is_same(a, b)) return false;
+  for (auto type : {a, b}) {
+    if (!is_integral(type) || is_bool(type) || is_enum(type)) return false;
+  }
+  return is_same(make_unsigned(a), make_unsigned(b));
+}
+
 auto TypeTraits::character_type(LanguageKind language,
                                 StringLiteralEncoding encoding) const
     -> const Type* {
