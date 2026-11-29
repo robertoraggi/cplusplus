@@ -14,9 +14,14 @@ struct Simulation {
 
   struct State {
     Direction current;
+
+    constexpr Direction direction() const { return current; }
   };
 
   template <Direction State::* Member>
+  static constexpr int read(State state);
+
+  template <Direction (State::*Member)() const>
   static constexpr int read(State state);
 
   template <template <Direction> class Carrier>
@@ -44,6 +49,13 @@ constexpr int Simulation<T>::read(State state) {
 }
 
 template <class T>
+template <typename Simulation<T>::Direction (Simulation<T>::State::*Member)()
+              const>
+constexpr int Simulation<T>::read(State state) {
+  return int((state.*Member)());
+}
+
+template <class T>
 template <template <typename Simulation<T>::Direction> class Carrier>
 constexpr int Simulation<T>::load() {
   return Carrier<Direction::reverse>::value;
@@ -57,6 +69,8 @@ static_assert(Simulation<Model>::sum<Direction::forward, Direction::reverse>() =
               3);
 using State = Simulation<Model>::State;
 static_assert(Simulation<Model>::read<&State::current>({Direction::forward}) == 1);
+static_assert(Simulation<Model>::read<&State::direction>({Direction::reverse}) ==
+              2);
 
 template <Direction Value>
 struct Carrier {
