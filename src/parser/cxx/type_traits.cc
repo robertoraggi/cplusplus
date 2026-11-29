@@ -3794,13 +3794,9 @@ auto TypeTraits::reference_binds_to_temporary(const Type* to, const Type* from,
   if (!to || !from) return false;
   if (!is_reference(to)) return false;
 
-  auto valueCategory = ValueCategory::kPrValue;
-  if (is_lvalue_reference(from)) valueCategory = ValueCategory::kLValue;
-  if (is_rvalue_reference(from)) valueCategory = ValueCategory::kXValue;
-  if (is_function(from)) valueCategory = ValueCategory::kLValue;
-
-  auto source = ThisExpressionAST::create(unit_->arena(), valueCategory,
-                                          remove_reference(from));
+  auto source = declval(from);
+  if (!is_reference(from) && !is_function(from))
+    source->valueCategory = ValueCategory::kPrValue;
 
   auto initializationKind = InitializationKind::kCopyInitialization;
   if (directInitialization)
@@ -3836,6 +3832,13 @@ auto TypeTraits::declval(const Type* type) const -> ExpressionAST* {
   if (is_lvalue_reference(type) || is_function(referenced))
     valueCategory = ValueCategory::kLValue;
   return ThisExpressionAST::create(unit_->arena(), valueCategory, referenced);
+}
+
+auto TypeTraits::value_category_of(const Type* type) const -> ValueCategory {
+  if (is_lvalue_reference(type)) return ValueCategory::kLValue;
+  if (!is_rvalue_reference(type)) return ValueCategory::kPrValue;
+  if (is_function(remove_reference(type))) return ValueCategory::kLValue;
+  return ValueCategory::kXValue;
 }
 
 auto TypeTraits::has_new_extended_alignment(const Type* type) const -> bool {

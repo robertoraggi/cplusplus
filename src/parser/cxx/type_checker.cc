@@ -3939,21 +3939,10 @@ void TypeChecker::Visitor::setResultTypeAndValueCategory(ExpressionAST* ast,
                                                          const Type* type) {
   auto functionType = type_cast<FunctionType>(type);
   if (!functionType) return;
-  ast->type = functionType->returnType();
-
-  if (traits.is_lvalue_reference(ast->type)) {
-    ast->type = traits.remove_reference(ast->type);
-    ast->valueCategory = ValueCategory::kLValue;
-  } else if (traits.is_rvalue_reference(ast->type)) {
-    ast->type = traits.remove_reference(ast->type);
-    ast->valueCategory = type_cast<FunctionType>(ast->type)
-                             ? ValueCategory::kLValue
-                             : ValueCategory::kXValue;
-  } else {
-    ast->valueCategory = ValueCategory::kPrValue;
-    if (!traits.is_class_or_union(ast->type) && !traits.is_array(ast->type))
-      ast->type = traits.remove_cv(ast->type);
-  }
+  classify_reference_type(ast, functionType->returnType());
+  if (ast->valueCategory != ValueCategory::kPrValue) return;
+  if (traits.is_class_or_union(ast->type) || traits.is_array(ast->type)) return;
+  ast->type = traits.remove_cv(ast->type);
 }
 
 auto TypeChecker::Visitor::deduceConstructedPlaceholderType(
@@ -4444,18 +4433,8 @@ auto TypeChecker::Visitor::check_pointer_arithmetic_operand(
 
 void TypeChecker::Visitor::classify_reference_type(ExpressionAST* ast,
                                                    const Type* fullType) {
-  if (auto refType = type_cast<LvalueReferenceType>(fullType)) {
-    ast->type = refType->elementType();
-    ast->valueCategory = ValueCategory::kLValue;
-  } else if (auto rrefType = type_cast<RvalueReferenceType>(fullType)) {
-    ast->type = rrefType->elementType();
-    ast->valueCategory = type_cast<FunctionType>(ast->type)
-                             ? ValueCategory::kLValue
-                             : ValueCategory::kXValue;
-  } else {
-    ast->type = fullType;
-    ast->valueCategory = ValueCategory::kPrValue;
-  }
+  ast->type = traits.remove_reference(fullType);
+  ast->valueCategory = traits.value_category_of(fullType);
 }
 
 void TypeChecker::Visitor::operator()(CppCastExpressionAST* ast) {

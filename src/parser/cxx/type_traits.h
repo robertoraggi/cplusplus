@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <cxx/ast_fwd.h>
 #include <cxx/const_int.h>
 #include <cxx/cxx_fwd.h>
 #include <cxx/names_fwd.h>
@@ -366,6 +367,7 @@ class TypeTraits {
                                                        const Type* from) const
       -> bool;
   [[nodiscard]] auto declval(const Type* type) const -> ExpressionAST*;
+  [[nodiscard]] auto value_category_of(const Type* type) const -> ValueCategory;
   [[nodiscard]] auto has_new_extended_alignment(const Type* type) const -> bool;
   [[nodiscard]] auto conditional_operator_type(const Type* first,
                                                const Type* second) const
