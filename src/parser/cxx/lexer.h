@@ -115,6 +115,10 @@ class Lexer {
  private:
   void consume();
   void consume(int n);
+  void stripLineSplicesFromCurrentToken(
+      std::string_view::const_iterator rawBegin,
+      std::string_view::const_iterator rawEnd);
+  void stripLineSplicesFromCurrentToken();
   void skipLineComment();
   void skipBlockComment();
 
