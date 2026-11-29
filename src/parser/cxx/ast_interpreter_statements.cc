@@ -451,10 +451,10 @@ auto ASTInterpreter::initializeAutomaticVariable(Symbol* symbol,
       initializer ? initializer->firstSourceLocation() : SourceLocation{}};
 
   if (var && traits.is_reference(var->type())) {
+    auto bound = referenceInitializer(initializer);
+    if (!bound) return false;
     if (frames_.empty()) frames_.push_back({});
-    if (!bindReferenceTo(frames_.back(), var,
-                         Initializer{initializer}.clause()))
-      return false;
+    if (!bindReferenceTo(frames_.back(), var, bound)) return false;
     registerAutomaticObject(var);
     return true;
   }
