@@ -526,7 +526,12 @@ class TypeTraits {
   [[nodiscard]] auto has_module_linkage(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_external_linkage(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_c_language_linkage(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto has_language_linkage(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_linkage(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_translation_unit_local(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_translation_unit_local(const Type* type) const -> bool;
+  [[nodiscard]] auto is_translation_unit_local(const ConstValue& value) const
+      -> bool;
   [[nodiscard]] auto has_identifier(Symbol* symbol) const -> bool;
   [[nodiscard]] auto identifier_of(Symbol* symbol) const -> std::string;
   [[nodiscard]] auto parent_of(Symbol* symbol) const -> Symbol*;

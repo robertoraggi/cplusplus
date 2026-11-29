@@ -523,6 +523,8 @@ class Codegen {
   [[nodiscard]] auto pointerSizedIntType() -> ir::TypeRef;
 
   [[nodiscard]] auto hasInternalLinkage(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto isDeclaredWithTranslationUnitLocalType(
+      Symbol* symbol) const -> bool;
   [[nodiscard]] auto hasVagueFunctionEmission(FunctionSymbol* function) const
       -> bool;
   [[nodiscard]] auto hasVagueEmission(Symbol* symbol) const -> bool;

@@ -75,6 +75,7 @@ class ExternalNameEncoder {
   [[nodiscard]] auto encodeSpecialName(std::string_view prefix, Symbol* symbol)
       -> std::string;
   [[nodiscard]] auto encodeFunction(FunctionSymbol* function) -> std::string;
+  [[nodiscard]] auto needsInternalLinkageMarker(Symbol* symbol) const -> bool;
   [[nodiscard]] auto isUnmangledData(Symbol* symbol) -> bool;
 
   [[nodiscard]] auto encodeData(Symbol* symbol) -> std::string;

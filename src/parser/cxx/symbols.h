@@ -246,25 +246,11 @@ void rebuild_specialization_index(Symbol* symbol);
 [[nodiscard]] auto is_declared_specialization(TranslationUnit* unit,
                                               Symbol* variable) -> bool;
 
-[[nodiscard]] auto type_has_internal_linkage(const Type* type) -> bool;
-
-[[nodiscard]] auto is_specialized_on_internal_type(Symbol* symbol) -> bool;
-
-[[nodiscard]] auto is_declared_with_internal_type(Symbol* symbol) -> bool;
-
-[[nodiscard]] auto has_c_language_linkage(Symbol* symbol) -> bool;
-
 [[nodiscard]] auto is_unnamed_namespace(Symbol* symbol) -> bool;
 
 [[nodiscard]] auto is_in_unnamed_namespace(Symbol* symbol) -> bool;
 
 [[nodiscard]] auto is_declared_extern(VariableSymbol* variable) -> bool;
-
-[[nodiscard]] auto has_internal_linkage(
-    Symbol* symbol, LanguageKind language = LanguageKind::kCXX) -> bool;
-
-[[nodiscard]] auto has_language_linkage(
-    Symbol* symbol, LanguageKind language = LanguageKind::kCXX) -> bool;
 
 [[nodiscard]] auto is_non_static_member(Symbol* symbol) -> bool;
 

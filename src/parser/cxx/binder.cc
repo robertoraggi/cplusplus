@@ -619,7 +619,7 @@ auto Binder::changeLinkageSpecification(std::optional<LanguageKind> linkage)
 auto Binder::declaredLanguageLinkage(Symbol* declared) const
     -> std::optional<LanguageKind> {
   if (!linkageSpecification_) return std::nullopt;
-  if (!has_language_linkage(declared, unit_->language())) return std::nullopt;
+  if (!unit_->typeTraits().has_language_linkage(declared)) return std::nullopt;
   return linkageSpecification_;
 }
 
@@ -627,7 +627,7 @@ void Binder::checkLanguageLinkageRedeclaration(
     Symbol* redeclaration, Symbol* canonical, LanguageKind entityLinkage,
     std::optional<LanguageKind> declaredLinkage) {
   if (!declaredLinkage || *declaredLinkage == entityLinkage) return;
-  if (!has_language_linkage(canonical, unit_->language())) return;
+  if (!unit_->typeTraits().has_language_linkage(canonical)) return;
   error(redeclaration->location(),
         std::format("declarations of '{}' give it different language linkages",
                     to_diag_string(redeclaration->name())));
@@ -5226,7 +5226,7 @@ auto Binder::languageLinkageEntityOf(Symbol* declared) -> Symbol* {
   auto entity = unit_->cLanguageLinkageEntity(name);
   if (entity == declared) entity = nullptr;
 
-  if (has_c_language_linkage(declared)) {
+  if (unit_->typeTraits().has_c_language_linkage(declared)) {
     if (entity) return entity;
     if (declared->parent() == globalScope) return nullptr;
     for (auto variable : globalScope->find(name) | views::variables) {
@@ -5242,7 +5242,7 @@ auto Binder::languageLinkageEntityOf(Symbol* declared) -> Symbol* {
 }
 
 void Binder::recordCLanguageLinkageEntity(Symbol* entity) {
-  if (isC() || !has_c_language_linkage(entity)) return;
+  if (isC() || !unit_->typeTraits().has_c_language_linkage(entity)) return;
   if (unit_->cLanguageLinkageEntity(entity->name())) return;
   unit_->addCLanguageLinkageEntity(entity);
   if (!speculationDepth_) return;
