@@ -47,6 +47,7 @@
 #include <cxx/type_checker.h>
 #include <cxx/type_traits.h>
 #include <cxx/types.h>
+#include <cxx/util.h>
 #include <cxx/views/symbols.h>
 
 #include <algorithm>
@@ -2526,11 +2527,14 @@ struct ThisUseFinder : ASTVisitor {
 }
 
 struct OdrUsedLocalFinder : ASTVisitor {
-  OdrUsedLocalFinder(TranslationUnit* unit, bool defersDependentUses,
-                     bool entersNestedLambdaBodies)
+  OdrUsedLocalFinder(TranslationUnit* unit, FunctionSymbol* callOperator,
+                     bool defersDependentUses, bool entersNestedLambdaBodies)
       : unit_(unit),
+        point_(callOperator ? callOperator : unit->globalScope()),
         defersDependentUses_(defersDependentUses),
-        entersNestedLambdaBodies_(entersNestedLambdaBodies) {}
+        entersNestedLambdaBodies_(entersNestedLambdaBodies),
+        nonOdrUses_(unit->control()->scratchMemory()),
+        addresses_(unit->control()->scratchMemory()) {}
 
   std::vector<IdExpressionAST*> uses;
   std::vector<IdExpressionAST*> deferredUses;
@@ -2546,16 +2550,44 @@ struct OdrUsedLocalFinder : ASTVisitor {
   }
 
   void visit(IdExpressionAST* ast) override {
+    ASTVisitor::visit(ast);
     if (ast->nestedNameSpecifier) return;
     if (!ast->symbol) return;
-    if (std::ranges::contains(nonOdrUses_, ast)) return;
+    auto traits = unit_->typeTraits();
+    if (nonOdrUses_.contains(ast)) return;
+    if (traits.is_reference(ast->symbol->type()) &&
+        traits.is_usable_in_constant_expressions(ast->symbol, point_))
+      return;
     if (isOdrUseDeferred(ast->symbol)) return deferredUses.push_back(ast);
     uses.push_back(ast);
   }
 
   void visit(ImplicitCastExpressionAST* ast) override {
-    if (ast->castKind == ImplicitCastKind::kLValueToRValueConversion)
-      markNonOdrUses(ast->expression);
+    if (ast->castKind == ImplicitCastKind::kLValueToRValueConversion &&
+        ast->expression && ast->expression->type) {
+      auto traits = unit_->typeTraits();
+      auto type = ast->expression->type;
+      if (!traits.is_volatile(type) && !traits.is_class_or_union(type))
+        markNonOdrUses(ast->expression, true);
+    }
+    ASTVisitor::visit(ast);
+  }
+
+  void visit(ExpressionTemplateArgumentAST* ast) override {
+    if (ast->expression && is_glvalue(ast->expression) &&
+        unit_->typeTraits().is_scalar(ast->expression->type))
+      markNonOdrUses(ast->expression, false);
+    ASTVisitor::visit(ast);
+  }
+
+  void visit(MemberExpressionAST* ast) override {
+    auto traits = unit_->typeTraits();
+    if (auto field = dotField(ast);
+        field && traits.is_reference(field->type())) {
+      auto base = ast->baseExpression;
+      if (base && !traits.is_volatile(base->type))
+        markNonOdrUses(ast->baseExpression, true);
+    }
     ASTVisitor::visit(ast);
   }
 
@@ -2563,7 +2595,12 @@ struct OdrUsedLocalFinder : ASTVisitor {
     if (entersNestedLambdaBodies_) {
       std::vector<AST*> enclosingExpressions;
       enclosingExpressions.swap(dependentExpressions_);
+      auto closure = ast->symbol ? ast->symbol->closureType() : nullptr;
+      auto callOperator = closure ? closure->functionCallOperator() : nullptr;
+      auto enclosingPoint = std::exchange(
+          point_, callOperator ? callOperator : unit_->globalScope());
       ASTVisitor::visit(ast);
+      point_ = enclosingPoint;
       dependentExpressions_.swap(enclosingExpressions);
       return;
     }
@@ -2578,19 +2615,71 @@ struct OdrUsedLocalFinder : ASTVisitor {
   void visit(RequiresExpressionAST*) override {}
 
  private:
-  void markNonOdrUses(ExpressionAST* expression) {
-    if (auto nested = ast_cast<NestedExpressionAST>(expression))
-      return markNonOdrUses(nested->expression);
-    if (auto conditional = ast_cast<ConditionalExpressionAST>(expression)) {
-      markNonOdrUses(conditional->iftrueExpression);
-      return markNonOdrUses(conditional->iffalseExpression);
+  [[nodiscard]] static auto dotField(MemberExpressionAST* member)
+      -> FieldSymbol* {
+    if (member->accessOp != TokenKind::T_DOT) return nullptr;
+    auto field = symbol_cast<FieldSymbol>(member->symbol);
+    return field && !field->isStatic() ? field : nullptr;
+  }
+
+  void useConstantStorage(ExpressionAST*& expression, Symbol* symbol) {
+    auto variable = symbol_cast<VariableSymbol>(symbol);
+    if (!variable || !variable->constValue()) return;
+    if (has_static_storage_duration(variable)) return;
+    if (unit_->typeTraits().is_reference(variable->type())) return;
+
+    auto callOperator = symbol_cast<FunctionSymbol>(point_);
+    if (!callOperator) return;
+    auto closure = symbol_cast<ClassSymbol>(callOperator->parent());
+    if (!closure || isDeclaredInsideClosure(variable, closure, nullptr)) return;
+
+    auto entry =
+        std::ranges::find(addresses_, variable, &ConstantAddress::first);
+    if (entry == addresses_.end()) {
+      auto storage = unit_->control()->newStaticConstant(
+          variable->type(), *variable->constValue(), variable->location(),
+          "constant");
+      auto address = unit_->arena()->make<ConstValue>(
+          std::make_shared<ConstAddress>(storage));
+      addresses_.emplace_back(variable, address);
+      entry = std::prev(addresses_.end());
     }
+    expression = ConstExpressionAST::create(
+        unit_->arena(), expression, entry->second, false,
+        ConstantEvaluationKind::kNone, nullptr, expression->valueCategory,
+        expression->type);
+  }
+
+  void markNonOdrUses(ExpressionAST*& expression, bool needsStorage) {
+    if (auto constant = ast_cast<ConstExpressionAST>(expression))
+      return markNonOdrUses(constant->expression, false);
+    if (auto nested = ast_cast<NestedExpressionAST>(expression))
+      return markNonOdrUses(nested->expression, needsStorage);
+    if (auto conditional = ast_cast<ConditionalExpressionAST>(expression);
+        conditional && is_glvalue(conditional)) {
+      markNonOdrUses(conditional->iftrueExpression, needsStorage);
+      return markNonOdrUses(conditional->iffalseExpression, needsStorage);
+    }
+    if (auto member = ast_cast<MemberExpressionAST>(expression);
+        member && dotField(member))
+      return markNonOdrUses(member->baseExpression, needsStorage);
+    if (auto subscript = ast_cast<SubscriptExpressionAST>(expression);
+        subscript && !subscript->symbol && subscript->baseExpression &&
+        unit_->typeTraits().is_array(subscript->baseExpression->type))
+      return markNonOdrUses(subscript->baseExpression, needsStorage);
     auto binary = ast_cast<BinaryExpressionAST>(expression);
-    if (binary && binary->op == TokenKind::T_COMMA)
-      return markNonOdrUses(binary->rightExpression);
+    if (binary && !binary->symbol) {
+      if (binary->op == TokenKind::T_COMMA)
+        return markNonOdrUses(binary->rightExpression, needsStorage);
+      if (binary->op == TokenKind::T_DOT_STAR)
+        return markNonOdrUses(binary->leftExpression, needsStorage);
+    }
     auto id = ast_cast<IdExpressionAST>(expression);
-    if (id && unit_->typeTraits().is_usable_in_constant_expressions(id->symbol))
-      nonOdrUses_.push_back(id);
+    if (!id) return;
+    if (!unit_->typeTraits().is_usable_in_non_odr_read(id->symbol, point_))
+      return;
+    nonOdrUses_.insert(id);
+    if (needsStorage) useConstantStorage(expression, id->symbol);
   }
 
   [[nodiscard]] auto isTypeDependentExpression(AST* ast) -> bool {
@@ -2602,14 +2691,20 @@ struct OdrUsedLocalFinder : ASTVisitor {
 
   [[nodiscard]] auto isOdrUseDeferred(Symbol* symbol) -> bool {
     if (dependentExpressions_.empty()) return false;
-    return unit_->typeTraits().is_usable_in_constant_expressions(symbol);
+    return unit_->typeTraits().is_usable_in_constant_expressions(symbol,
+                                                                 point_);
   }
 
   TranslationUnit* unit_;
+  ScopeSymbol* point_;
   bool defersDependentUses_;
   bool entersNestedLambdaBodies_;
   std::vector<AST*> dependentExpressions_;
-  std::vector<IdExpressionAST*> nonOdrUses_;
+  InsertionOrderedSet<IdExpressionAST*,
+                      std::pmr::polymorphic_allocator<IdExpressionAST*>>
+      nonOdrUses_;
+  using ConstantAddress = std::pair<VariableSymbol*, const ConstValue*>;
+  std::pmr::vector<ConstantAddress> addresses_;
 };
 
 [[nodiscard]] auto defersOdrUseOfConstants(LambdaSymbol* lambda) -> bool {
@@ -3099,7 +3194,8 @@ void Binder::addImplicitCaptures(LambdaExpressionAST* ast,
   auto loc = ast->lbracketLoc;
   const auto hasCaptureDefault = ast->captureDefault != TokenKind::T_EOF_SYMBOL;
 
-  OdrUsedLocalFinder finder{unit_, defersOdrUseOfConstants(ast->symbol), true};
+  OdrUsedLocalFinder finder{unit_, classSymbol->functionCallOperator(),
+                            defersOdrUseOfConstants(ast->symbol), true};
   finder.accept(ast->statement);
 
   std::vector<const Identifier*> explicitlyCaptured;
@@ -3113,6 +3209,14 @@ void Binder::addImplicitCaptures(LambdaExpressionAST* ast,
 
   for (auto use : finder.uses) {
     auto outerSymbol = use->symbol;
+
+    if (auto name = name_cast<Identifier>(outerSymbol->name())) {
+      if (auto field = capturedFieldNamed(classSymbol, name);
+          field && field->capturedEntity() == outerSymbol) {
+        use->symbol = field;
+        continue;
+      }
+    }
 
     auto known = std::ranges::find(captured, outerSymbol,
                                    &std::pair<Symbol*, FieldSymbol*>::first);
@@ -3128,7 +3232,7 @@ void Binder::addImplicitCaptures(LambdaExpressionAST* ast,
     if (!hasCaptureDefault) {
       if (std::ranges::contains(reportedUncapturable, outerSymbol)) continue;
       reportedUncapturable.push_back(outerSymbol);
-      error(use->firstSourceLocation(),
+      error(get_name_location(use),
             std::format("variable '{}' cannot be implicitly captured in a "
                         "lambda with no capture-default specified",
                         identifier->name()));
@@ -3164,7 +3268,7 @@ void Binder::resolveDeferredCaptures(FunctionSymbol* callOperator,
   auto closure = symbol_cast<ClassSymbol>(callOperator->parent());
   if (!closure || !closure->isClosureType()) return;
 
-  OdrUsedLocalFinder finder{unit_, false, false};
+  OdrUsedLocalFinder finder{unit_, callOperator, false, false};
   finder.accept(body);
 
   std::vector<Symbol*> reportedUncapturable;
@@ -3185,7 +3289,7 @@ void Binder::resolveDeferredCaptures(FunctionSymbol* callOperator,
 
     if (std::ranges::contains(reportedUncapturable, outerSymbol)) continue;
     reportedUncapturable.push_back(outerSymbol);
-    error(use->firstSourceLocation(),
+    error(get_name_location(use),
           std::format("variable '{}' cannot be implicitly captured in a "
                       "lambda with no capture-default specified",
                       identifier->name()));
@@ -3488,6 +3592,18 @@ auto Binder::copyCaptureAccessType(Symbol* symbol, ScopeSymbol* scope,
   auto objectType = traits.remove_reference(objectParameter->type());
   if (isDependent(unit_, objectType)) return control()->getDependentType();
   return traits.add_cv(memberType, cv_qualifiers(objectType));
+}
+
+auto Binder::constantCaptureSource(FieldSymbol* field) const -> Symbol* {
+  auto entity = field->capturedEntity();
+  if (!entity) return nullptr;
+  auto closure = symbol_cast<ClassSymbol>(field->parent());
+  auto callOperator = closure ? closure->functionCallOperator() : nullptr;
+  if (!callOperator) return nullptr;
+
+  if (traits.is_usable_in_constant_expressions(entity, callOperator))
+    return entity;
+  return nullptr;
 }
 
 auto Binder::CopyCapture::followsParameterDeclarationClause(
@@ -5546,6 +5662,10 @@ void Binder::bind(IdExpressionAST* ast, bool mayUseArgumentDependentLookup,
   }
 
   if (mayUseArgumentDependentLookup) declareBuiltinFunctionCallee(ast);
+
+  if (auto field = symbol_cast<FieldSymbol>(ast->symbol)) {
+    if (auto entity = constantCaptureSource(field)) ast->symbol = entity;
+  }
 
   if (!ast->symbol && !ast->nestedNameSpecifier &&
       mayUseArgumentDependentLookup) {

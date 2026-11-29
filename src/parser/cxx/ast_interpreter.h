@@ -565,11 +565,6 @@ class ASTInterpreter {
       VariableSymbol* var) -> bool;
   [[nodiscard]] auto isUsableInConstantExpressions(VariableSymbol* definition)
       -> bool;
-  [[nodiscard]] auto staticTemporary(const Type* type, ConstValue value,
-                                     SourceLocation location,
-                                     std::string_view name)
-      -> std::shared_ptr<ConstAddress>;
-
   [[nodiscard]] auto absentFieldPath(const std::shared_ptr<ConstObject>& object,
                                      Symbol* field)
       -> std::optional<std::vector<Symbol*>>;

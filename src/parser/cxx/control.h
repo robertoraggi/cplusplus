@@ -291,6 +291,10 @@ class Control {
   [[nodiscard]] auto getConstantArgumentSymbol(const Type* type,
                                                const ConstValue& value)
       -> VariableSymbol*;
+  [[nodiscard]] auto newStaticConstant(const Type* type, ConstValue value,
+                                       SourceLocation location,
+                                       std::string_view name)
+      -> VariableSymbol*;
   [[nodiscard]] auto getTemplateParameterObject(const Type* type,
                                                 const ConstValue& value)
       -> VariableSymbol*;

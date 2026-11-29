@@ -30,6 +30,7 @@
 #include <cxx/dependent_types.h>
 #include <cxx/memory_layout.h>
 #include <cxx/names.h>
+#include <cxx/standard_conversion.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
 #include <cxx/type_checker.h>
@@ -465,6 +466,8 @@ struct GetDeclaratorType {
 
 void checkArrayBound(TranslationUnit* unit, ArrayDeclaratorChunkAST* ast) {
   if (!ast || !ast->expression) return;
+
+  StandardConversion{unit}.prepareConstantValueOperand(ast->expression);
 
   const auto bound = evaluateArrayBound(unit, ast);
   const auto location = ast->expression->firstSourceLocation();

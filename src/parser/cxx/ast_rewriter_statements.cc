@@ -298,10 +298,10 @@ auto ASTRewriter::StatementVisitor::operator()(CaseStatementAST* ast)
   auto copy = CaseStatementAST::create(arena());
 
   copy->caseLoc = ast->caseLoc;
-  copy->expression = rewrite.constantExpression(ast->expression);
+  copy->expression = rewrite.constantValueExpression(ast->expression);
   rewrite.requireConstantExpression(copy->expression, "case label");
   copy->ellipsisLoc = ast->ellipsisLoc;
-  copy->upperExpression = rewrite.constantExpression(ast->upperExpression);
+  copy->upperExpression = rewrite.constantValueExpression(ast->upperExpression);
   copy->colonLoc = ast->colonLoc;
 
   copy->caseValue = ast->caseValue;

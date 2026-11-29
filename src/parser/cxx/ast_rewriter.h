@@ -470,6 +470,8 @@ class [[nodiscard]] ASTRewriter {
   auto contextuallyConvertedBool(ExpressionAST* ast) -> ExpressionAST*;
   auto contextuallyConvertedConstantBool(ExpressionAST* ast) -> ExpressionAST*;
   auto constantExpression(ExpressionAST* ast) -> ExpressionAST*;
+  [[nodiscard]] auto constantValueExpression(ExpressionAST* ast)
+      -> ExpressionAST*;
   void requireConstantExpression(ExpressionAST* ast,
                                  std::string_view construct);
   auto unevaluatedExpression(ExpressionAST* ast) -> ExpressionAST*;

@@ -37,6 +37,7 @@
 #include <cxx/parser.h>
 #include <cxx/parser_lookup.h>
 #include <cxx/preprocessor.h>
+#include <cxx/standard_conversion.h>
 #include <cxx/substitution.h>
 #include <cxx/symbols.h>
 #include <cxx/template_equivalence.h>
@@ -4562,6 +4563,7 @@ auto Parser::parse_constant_expression(ExpressionAST*& yyast,
     -> bool {
   TranslationUnit::ImmediateFunctionContextScope immediate{unit_, true};
   if (!parse_conditional_expression(yyast, ExprContext{})) return false;
+  StandardConversion{unit_}.prepareConstantValueOperand(yyast);
   value = evaluate_constant_expression(yyast);
   return true;
 }

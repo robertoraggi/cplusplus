@@ -1373,6 +1373,18 @@ auto Control::getConstantArgumentSymbol(const Type* type,
   return symbol;
 }
 
+auto Control::newStaticConstant(const Type* type, ConstValue value,
+                                SourceLocation location, std::string_view name)
+    -> VariableSymbol* {
+  auto object = newVariableSymbol(nullptr, location);
+  object->setName(newAnonymousId(name));
+  object->setType(type);
+  object->setConstexpr(true);
+  object->setStatic(true);
+  object->setConstValue(std::move(value));
+  return object;
+}
+
 auto Control::getTemplateParameterObject(const Type* type,
                                          const ConstValue& value)
     -> VariableSymbol* {

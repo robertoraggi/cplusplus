@@ -488,13 +488,29 @@ void StandardConversion::atomicToNonAtomic(ExpressionAST*& expr) {
 
 auto StandardConversion::readsConstantVariable(ImplicitCastExpressionAST* read,
                                                Symbol* variable) -> bool {
-  if (!variable || !variable->type()) return false;
-  if (!traits.is_usable_in_constant_expressions(variable)) return false;
   if (traits.is_class_or_union(read->type) || traits.is_volatile(read->type))
     return false;
-  auto object = traits.remove_reference(variable->type());
-  if (traits.is_volatile(object)) return false;
-  return !traits.has_mutable_subobject(traits.remove_cv(object));
+  return traits.is_usable_in_non_odr_read(variable);
+}
+
+void StandardConversion::foldConstantReference(ExpressionAST*& expression) {
+  auto id = ast_cast<IdExpressionAST>(expression);
+  if (!id) return;
+  auto variable = symbol_cast<VariableSymbol>(id->symbol);
+  if (!variable || !traits.is_reference(variable->type())) return;
+  if (!variable->constValue() || has_static_storage_duration(variable)) return;
+
+  auto scope = accessingScope();
+  auto function = scope ? scope->enclosingFunctionOrSelf() : nullptr;
+  if (!function || function == variable->enclosingFunction()) return;
+  auto closure = symbol_cast<ClassSymbol>(function->parent());
+  if (!closure || !closure->isClosureType()) return;
+  if (!traits.is_usable_in_constant_expressions(variable, function)) return;
+
+  auto address = arena_->make<ConstValue>(*variable->constValue());
+  expression = ConstExpressionAST::create(
+      arena_, expression, address, false, ConstantEvaluationKind::kNone,
+      nullptr, expression->valueCategory, expression->type);
 }
 
 void StandardConversion::foldConstantRead(ExpressionAST*& expression) {
@@ -691,6 +707,12 @@ void StandardConversion::prepareOperand(ExpressionAST*& expr) {
     atomicToNonAtomic(expr);
   }
   adjustCv(expr);
+}
+
+void StandardConversion::prepareConstantValueOperand(ExpressionAST*& expr) {
+  if (unit_->language() != LanguageKind::kCXX) return;
+  if (!expr || !expr->type || isDependent(unit_, expr->type)) return;
+  prepareOperand(expr);
 }
 
 void StandardConversion::promoteOperand(ExpressionAST*& expr) {

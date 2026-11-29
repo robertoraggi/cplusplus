@@ -413,7 +413,7 @@ auto ASTRewriter::enumerator(EnumeratorAST* ast, const Type*& previousType,
   copy->attributeList = attributeSpecifierList(ast->attributeList);
 
   copy->equalLoc = ast->equalLoc;
-  copy->expression = constantExpression(ast->expression);
+  copy->expression = constantValueExpression(ast->expression);
   copy->identifier = ast->identifier;
 
   std::optional<ConstValue> value;
@@ -1536,7 +1536,7 @@ auto ASTRewriter::AttributeSpecifierVisitor::operator()(
 
   copy->alignasLoc = ast->alignasLoc;
   copy->lparenLoc = ast->lparenLoc;
-  copy->expression = rewrite.constantExpression(ast->expression);
+  copy->expression = rewrite.constantValueExpression(ast->expression);
   copy->ellipsisLoc = ast->ellipsisLoc;
   copy->rparenLoc = ast->rparenLoc;
   copy->isPack = ast->isPack;

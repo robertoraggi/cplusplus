@@ -4621,4 +4621,13 @@ auto TypeTraits::is_usable_in_constant_expressions(Symbol* symbol,
   auto field = symbol_cast<FieldSymbol>(symbol);
   return is_constexpr_representable(*field->constValue(), field->type(), point);
 }
+
+auto TypeTraits::is_usable_in_non_odr_read(Symbol* symbol, ScopeSymbol* point)
+    -> bool {
+  if (!symbol || !symbol->type()) return false;
+  if (!is_usable_in_constant_expressions(symbol, point)) return false;
+  auto object = remove_reference(symbol->type());
+  if (is_volatile(object)) return false;
+  return !has_mutable_subobject(object);
+}
 }  // namespace cxx

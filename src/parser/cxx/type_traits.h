@@ -565,6 +565,9 @@ class TypeTraits {
   [[nodiscard]] auto is_potentially_constant(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_usable_in_constant_expressions(
       Symbol* symbol, ScopeSymbol* point = nullptr) const -> bool;
+  [[nodiscard]] auto is_usable_in_non_odr_read(Symbol* symbol,
+                                               ScopeSymbol* point = nullptr)
+      -> bool;
   [[nodiscard]] auto is_constexpr_representable(const ConstValue& value,
                                                 const Type* type,
                                                 ScopeSymbol* point) const
