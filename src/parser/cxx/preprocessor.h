@@ -70,6 +70,9 @@ class Preprocessor final : public SourceResolver {
   [[nodiscard]] auto cplusplusVersion() const -> long;
   void setCplusplusVersion(long version);
 
+  [[nodiscard]] auto stdcVersion() const -> long;
+  void setStdcVersion(long version);
+
   [[nodiscard]] auto targetArch() const -> TripleArch;
   void setTargetArch(TripleArch arch);
 

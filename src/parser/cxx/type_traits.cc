@@ -2383,6 +2383,7 @@ auto TypeTraits::character_type(LanguageKind language,
       return make_unsigned(type);
     }
     case StringLiteralEncoding::kUtf8:
+      if (unit_ && !unit_->hasChar8Type()) return control()->getCharType();
       if (isC) return control()->getUnsignedCharType();
       return control()->getChar8Type();
     case StringLiteralEncoding::kUtf16:

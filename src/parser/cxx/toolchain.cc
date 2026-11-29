@@ -182,9 +182,12 @@ void Toolchain::setLanguage(LanguageKind language) {
 
 void Toolchain::setLanguageStandard(const LanguageStandard* languageStandard) {
   languageStandard_ = languageStandard;
-  if (preprocessor_ && languageStandard &&
-      languageStandard->language == LanguageKind::kCXX) {
+  if (!preprocessor_ || !languageStandard) return;
+  if (languageStandard->language == LanguageKind::kCXX) {
     preprocessor_->setCplusplusVersion(
+        standardValue(languageStandard->versionMacroValue));
+  } else if (languageStandard->language == LanguageKind::kC) {
+    preprocessor_->setStdcVersion(
         standardValue(languageStandard->versionMacroValue));
   }
 }

@@ -407,6 +407,7 @@ class TranslationUnit {
 
   [[nodiscard]] auto hasRewrittenComparisonCandidates() const -> bool;
   [[nodiscard]] auto rejectsEnumerationArithmeticConversions() const -> bool;
+  [[nodiscard]] auto hasChar8Type() const -> bool;
 
   void parse(ParserConfiguration config = {});
 

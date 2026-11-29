@@ -13951,23 +13951,8 @@ void Parser::resolve_user_defined_literal(ExpressionAST* ast,
   auto stringLiteral = ast_cast<UserDefinedStringLiteralExpressionAST>(ast);
   if (!stringLiteral) return;
 
-  const Type* characterType = control_->getCharType();
-  switch (stringLiteral->encoding) {
-    case TokenKind::T_WIDE_STRING_LITERAL:
-      characterType = control_->getWideCharType();
-      break;
-    case TokenKind::T_UTF8_STRING_LITERAL:
-      characterType = control_->getChar8Type();
-      break;
-    case TokenKind::T_UTF16_STRING_LITERAL:
-      characterType = control_->getChar16Type();
-      break;
-    case TokenKind::T_UTF32_STRING_LITERAL:
-      characterType = control_->getChar32Type();
-      break;
-    default:
-      break;
-  }
+  const Type* characterType =
+      traits.character_type(lang_, stringLiteral->literal->encoding());
 
   if (auto stringTemplate = findStringTemplate()) {
     auto templateId = LiteralOperatorTemplateIdAST::create(pool_);
