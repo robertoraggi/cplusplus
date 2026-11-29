@@ -273,6 +273,11 @@ struct StringLiteralInitialization {
 [[nodiscard]] auto singleInitializerClause(BracedInitListAST* bracedInitList)
     -> ExpressionAST*;
 
+[[nodiscard]] auto listReferenceBindingElement(TypeTraits& traits,
+                                               const Type* referencedType,
+                                               BracedInitListAST* list)
+    -> ExpressionAST*;
+
 struct ArrayElementRange {
   std::size_t begin = 0;
   std::optional<std::size_t> end;

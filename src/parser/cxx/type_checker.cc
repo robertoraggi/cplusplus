@@ -2253,6 +2253,9 @@ auto TypeChecker::Visitor::ResolveCallOverload::applySelection(
        it = it->next, ++argumentIndex) {
     const auto& conversion = best.conversions[argumentIndex];
     if (conversion.form == ConversionSequenceForm::kEllipsis) continue;
+    if (conversion.form == ConversionSequenceForm::kAmbiguous &&
+        ast_cast<BracedInitListAST>(it->value))
+      continue;
     visitor.diagnoseNarrowingListElement(conversion, it->value);
     check.diagnoseAmbiguousConversion(conversion, it->value);
     check.applyImplicitConversion(conversion, it->value);
@@ -10707,6 +10710,10 @@ void TypeChecker::initializeBracedArgument(ExpressionAST*& argument,
 
   SeparateObjectInitialization parameter{*this};
   auto traits = unit_->typeTraits();
+  auto referencedType = traits.remove_reference(parameterType);
+  if (referencedType != parameterType &&
+      listReferenceBindingElement(traits, referencedType, bracedInitList))
+    return;
 
   if (traits.initializer_list_element_type(parameterType)) {
     check_braced_init_list(traits.remove_cvref(parameterType), bracedInitList,
@@ -10714,9 +10721,11 @@ void TypeChecker::initializeBracedArgument(ExpressionAST*& argument,
     return;
   }
 
-  check_list_initialization(
-      traits.remove_cv(traits.remove_reference(parameterType)), argument,
-      InitializationKind::kCopyListInitialization);
+  check_list_initialization(traits.remove_cv(parameterType), argument,
+                            InitializationKind::kCopyListInitialization);
+  if (referencedType != parameterType && traits.is_array(referencedType) &&
+      traits.is_array(argument->type))
+    (void)StandardConversion{unit_}.temporaryMaterialization(argument);
 }
 
 void TypeChecker::convertSplicerOperand(ExpressionAST*& expression) {

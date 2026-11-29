@@ -3864,6 +3864,14 @@ auto Codegen::ExpressionVisitor::operator()(ImplicitCastExpressionAST* ast)
         extension->extendObject(temporary, type, loc);
         return {temporary};
       }
+      if (gen.traits.is_array(ast->type)) {
+        auto loc = ast->firstSourceLocation();
+        auto temporary = gen.newTemp(ast->type, loc);
+        if (!gen.emitPrvalueInto(temporary, ast->type, ast->expression, loc))
+          break;
+        gen.addTemporaryCleanup(temporary, ast->type);
+        return {temporary};
+      }
       auto inner = gen.expression(ast->expression);
       if (!inner.value) break;
       if ((gen.emitter_.typeKind(gen.emitter_.typeOf(inner.value)) ==
@@ -5181,6 +5189,13 @@ void Codegen::emitAggregateInit(ir::ValueRef address, const Type* type,
                                 BracedInitListAST* ast,
                                 ir::ValueRef elementCount, Symbol* subobject) {
   auto loc = ast->firstSourceLocation();
+  auto clause = singleInitializerClause(ast);
+  if (auto stringInit = stringLiteralInitialization(
+          traits, unit_->language() == LanguageKind::kCXX, type, clause);
+      stringInit && stringInit->compatible) {
+    arrayInit(address, traits.remove_cv(type), clause);
+    return;
+  }
   if (auto element = listInitializedElement(traits, ast)) {
     if (traits.is_class_or_union(type))
       (void)emitPrvalueInto(address, type, element, loc, subobject);
