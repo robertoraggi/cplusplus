@@ -132,6 +132,8 @@ struct [[nodiscard]] Binder::DeclareFunction {
       -> std::optional<NamedTemplateSpecialization>;
   void instantiateExplicitly(const NamedTemplateSpecialization& specialization);
   void instantiateMemberExplicitly();
+  void registerExplicitSpecialization(
+      const NamedTemplateSpecialization& specialization);
 
   [[nodiscard]] auto isExplicitSpecializationHead() const -> bool;
   [[nodiscard]] auto specializedPrimaryTemplates() const
@@ -270,15 +272,19 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
   checkDestructorParameters();
 
   if (functionSymbol->isConstructor()) {
-    if (binder.inExplicitInstantiation()) {
-      if (auto specialization = namedTemplateSpecialization()) {
-        instantiateExplicitly(*specialization);
-        return functionSymbol;
-      }
+    auto namedSpecialization = namedTemplateSpecialization();
+    if (namedSpecialization && binder.inExplicitInstantiation()) {
+      instantiateExplicitly(*namedSpecialization);
+      return functionSymbol;
+    }
+    if (namedSpecialization && !decl.specs.isFriend) {
+      registerExplicitSpecialization(*namedSpecialization);
+      checkDefaultArgumentOrder();
+      return functionSymbol;
     }
     checkConstructor();
     if (binder.inExplicitInstantiation()) instantiateMemberExplicitly();
-    recordFriendship(std::nullopt);
+    recordFriendship(std::move(namedSpecialization));
     return functionSymbol;
   }
 
@@ -305,23 +311,7 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
   } else if (binder.inExplicitInstantiation()) {
     instantiateMemberExplicitly();
   } else if (namedSpecialization && !decl.specs.isFriend) {
-    auto primary = namedSpecialization->primary;
-    auto existing = symbol_cast<FunctionSymbol>(primary->findSpecialization(
-        binder.unit_, namedSpecialization->arguments));
-    if (existing) {
-      binder.addRedeclaration(existing->canonical(), functionSymbol);
-      functionSymbol->restoreSpecializationInfo(
-          primary, existing->templateSpecializationIndex());
-      mergeRedeclaration();
-    } else {
-      primary->addSpecialization(binder.unit_, namedSpecialization->arguments,
-                                 functionSymbol);
-    }
-    if (namedSpecialization->primary->isStatic())
-      functionSymbol->setStatic(true);
-    ASTRewriter::inheritTemplateDefaultArguments(
-        binder.unit_, namedSpecialization->primary,
-        namedSpecialization->arguments, functionDeclarator);
+    registerExplicitSpecialization(*namedSpecialization);
   }
 
   if (originalScope->isBlock() && targetScope != originalScope) {
@@ -430,6 +420,25 @@ void Binder::DeclareFunction::instantiateMemberExplicitly() {
   }
   ASTRewriter::requireExplicitInstantiationMember(binder.unit_, member,
                                                   decl.location());
+}
+
+void Binder::DeclareFunction::registerExplicitSpecialization(
+    const NamedTemplateSpecialization& specialization) {
+  auto primary = specialization.primary;
+  auto existing = symbol_cast<FunctionSymbol>(
+      primary->findSpecialization(binder.unit_, specialization.arguments));
+  if (existing) {
+    binder.addRedeclaration(existing->canonical(), functionSymbol);
+    functionSymbol->restoreSpecializationInfo(
+        primary, existing->templateSpecializationIndex());
+    mergeRedeclaration();
+  } else {
+    primary->addSpecialization(binder.unit_, specialization.arguments,
+                               functionSymbol);
+  }
+  if (primary->isStatic()) functionSymbol->setStatic(true);
+  ASTRewriter::inheritTemplateDefaultArguments(
+      binder.unit_, primary, specialization.arguments, functionDeclarator);
 }
 
 auto Binder::DeclareFunction::isExplicitSpecializationHead() const -> bool {
