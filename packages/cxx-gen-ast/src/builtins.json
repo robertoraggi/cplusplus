@@ -4972,6 +4972,14 @@
     "codegen": "codegenBuiltinVectorReduce"
   },
   {
+    "name": "__builtin_shufflevector",
+    "prototype": "constexpr int __builtin_shufflevector(...)",
+    "noexcept": true,
+    "eval": "evaluateBuiltinShuffleVector",
+    "typeCheck": "checkBuiltinShuffleVector",
+    "codegen": "codegenBuiltinShuffleVector"
+  },
+  {
     "name": "__builtin_frame_address",
     "prototype": "void* __builtin_frame_address(unsigned int)",
     "constexpr": false,

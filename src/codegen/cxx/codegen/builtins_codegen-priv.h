@@ -410,6 +410,9 @@ auto cxx::Codegen::ExpressionVisitor::codegenBuiltinDispatch(
     case BuiltinFunctionKind::T___BUILTIN_REDUCE_XOR:
       return codegenBuiltinVectorReduce(ast);
 
+    case BuiltinFunctionKind::T___BUILTIN_SHUFFLEVECTOR:
+      return codegenBuiltinShuffleVector(ast);
+
     case BuiltinFunctionKind::T___SYNC_FETCH_AND_ADD:
       return codegenBuiltinAtomic(ast);
 

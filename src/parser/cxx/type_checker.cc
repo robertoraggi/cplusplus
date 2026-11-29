@@ -861,6 +861,10 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto foldIntegerConstant(ExpressionAST*& expression)
       -> std::optional<std::intmax_t>;
   [[nodiscard]] auto checkBuiltinVectorReduce(CallExpressionAST* ast) -> bool;
+  [[nodiscard]] auto checkBuiltinShuffleVector(CallExpressionAST* ast) -> bool;
+  [[nodiscard]] auto shuffleVectorResultType(const VectorType* source,
+                                             std::size_t elementCount)
+      -> const Type*;
   void check_member_pointer_access(BinaryExpressionAST* ast);
   [[nodiscard]] auto checkBuiltinAtomic(CallExpressionAST* ast) -> bool;
   void resolveBuiltinLibcall(CallExpressionAST* ast);
@@ -5456,6 +5460,91 @@ auto TypeChecker::Visitor::checkBuiltinVectorReduce(CallExpressionAST* ast)
 
   ast->type = traits.remove_cv(vector->elementType());
   ast->valueCategory = ValueCategory::kPrValue;
+  return true;
+}
+
+auto TypeChecker::Visitor::shuffleVectorResultType(const VectorType* source,
+                                                   std::size_t elementCount)
+    -> const Type* {
+  if (elementCount == source->elementCount()) return source;
+  auto kind = source->vectorKind() == VectorKind::kExt ? VectorKind::kExt
+                                                       : VectorKind::kGnu;
+  return control()->getVectorType(traits.remove_cv(source->elementType()),
+                                  elementCount, kind);
+}
+
+auto TypeChecker::Visitor::checkBuiltinShuffleVector(CallExpressionAST* ast)
+    -> bool {
+  constexpr std::string_view name = "__builtin_shufflevector";
+  ast->valueCategory = ValueCategory::kPrValue;
+
+  std::vector<ExpressionAST**> arguments;
+  for (auto node = ast->expressionList; node; node = node->next)
+    arguments.push_back(&node->value);
+
+  if (arguments.size() < 2) {
+    error(ast->firstSourceLocation(),
+          std::format("'{}' requires at least two arguments", name));
+    return true;
+  }
+
+  for (auto argument : arguments) {
+    if (!*argument || !(*argument)->type) return true;
+    if (isDependent(check.unit_, *argument)) {
+      ast->type = dependent_type();
+      return true;
+    }
+  }
+
+  auto& first = *arguments[0];
+  auto& second = *arguments[1];
+  stdconv_.prepareOperand(first);
+  stdconv_.prepareOperand(second);
+
+  auto source = unqualified_cast<VectorType>(first->type);
+  if (!source || !unqualified_cast<VectorType>(second->type)) {
+    error(first->firstSourceLocation(),
+          std::format("the first two arguments to '{}' must be vectors", name));
+    return true;
+  }
+
+  if (!traits.is_same(traits.remove_cv(first->type),
+                      traits.remove_cv(second->type))) {
+    error(first->firstSourceLocation(),
+          std::format("the first two arguments to '{}' must have the same "
+                      "type",
+                      name));
+    return true;
+  }
+
+  if (arguments.size() == 2) {
+    if (!traits.is_integral(source->elementType())) {
+      error(second->firstSourceLocation(),
+            std::format("the mask of '{}' must be a vector of integers", name));
+      return true;
+    }
+    ast->type = traits.remove_cv(first->type);
+    return true;
+  }
+
+  const auto lanes = static_cast<std::intmax_t>(2 * source->elementCount());
+  for (auto argument : arguments | std::views::drop(2)) {
+    auto& index = *argument;
+    auto loc = index->firstSourceLocation();
+    auto value = foldIntegerConstant(index);
+    if (!value) {
+      error(loc, std::format("an index of '{}' must be an integral constant "
+                             "expression",
+                             name));
+      return true;
+    }
+    if (*value >= -1 && *value < lanes) continue;
+    error(loc, std::format("index {} of '{}' is outside the range [-1, {}]",
+                           *value, name, lanes - 1));
+    return true;
+  }
+
+  ast->type = shuffleVectorResultType(source, arguments.size() - 2);
   return true;
 }
 

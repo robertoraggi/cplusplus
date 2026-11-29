@@ -10855,9 +10855,9 @@ void SemanticDecoder::readSymbolFunctionSymbol(
   static_assert(static_cast<std::uint32_t>(
                     ::cxx::BuiltinFunctionKind::T___SYNC_XOR_AND_FETCH) +
                     1 ==
-                518);
+                519);
   ::cxx::BuiltinFunctionKind value70 =
-      static_cast<::cxx::BuiltinFunctionKind>(readEnum(in, 518));
+      static_cast<::cxx::BuiltinFunctionKind>(readEnum(in, 519));
   self->setBuiltinKind(std::move(value70));
   // ::cxx::FunctionSymbol::isDefined_
   unsigned int value71 = static_cast<unsigned int>(in.varU32());

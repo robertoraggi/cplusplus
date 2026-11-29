@@ -920,6 +920,13 @@ class ASTInterpreter {
   [[nodiscard]] auto evaluateBuiltinFunction(CallExpressionAST* ast)
       -> std::optional<ConstValue>;
 
+  [[nodiscard]] auto evaluateBuiltinShuffleVector(CallExpressionAST* ast)
+      -> std::optional<ConstValue>;
+
+  [[nodiscard]] auto vectorLaneValues(const ConstValue& value,
+                                      const VectorType* vector)
+      -> std::optional<std::vector<ConstValue>>;
+
   [[nodiscard]] auto evaluateBuiltinComplex(CallExpressionAST* ast)
       -> std::optional<ConstValue>;
 

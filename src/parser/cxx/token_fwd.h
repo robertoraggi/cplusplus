@@ -731,6 +731,7 @@ class Token;
   V(__BUILTIN_SCALBN, "__builtin_scalbn")                                     \
   V(__BUILTIN_SCALBNF, "__builtin_scalbnf")                                   \
   V(__BUILTIN_SCALBNL, "__builtin_scalbnl")                                   \
+  V(__BUILTIN_SHUFFLEVECTOR, "__builtin_shufflevector")                       \
   V(__BUILTIN_SIGNBIT, "__builtin_signbit")                                   \
   V(__BUILTIN_SIN, "__builtin_sin")                                           \
   V(__BUILTIN_SINCOS, "__builtin_sincos")                                     \

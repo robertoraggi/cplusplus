@@ -833,6 +833,59 @@ auto ASTInterpreter::evaluateBuiltinFunction(CallExpressionAST* ast)
   return ConstValue{lit};
 }
 
+auto ASTInterpreter::vectorLaneValues(const ConstValue& value,
+                                      const VectorType* vector)
+    -> std::optional<std::vector<ConstValue>> {
+  auto list = std::get_if<std::shared_ptr<InitializerList>>(&value);
+  if (!list || !*list || (*list)->size() > vector->elementCount())
+    return std::nullopt;
+  std::vector<ConstValue> lanes;
+  for (std::size_t index = 0; index < (*list)->size(); ++index)
+    lanes.push_back(std::get<0>((*list)->element(index)));
+  while (lanes.size() < vector->elementCount()) {
+    auto zero = zeroInitialize(vector->elementType());
+    if (!zero) return std::nullopt;
+    lanes.push_back(std::move(*zero));
+  }
+  return lanes;
+}
+
+auto ASTInterpreter::evaluateBuiltinShuffleVector(CallExpressionAST* ast)
+    -> std::optional<ConstValue> {
+  auto result = unqualified_cast<VectorType>(ast->type);
+  if (!result) return std::nullopt;
+  std::vector<ExpressionAST*> arguments;
+  for (auto argument : ListView{ast->expressionList})
+    arguments.push_back(argument);
+  if (arguments.size() < 3) return std::nullopt;
+  auto source = unqualified_cast<VectorType>(arguments[0]->type);
+  if (!source) return std::nullopt;
+
+  auto lanesOf =
+      [&](ExpressionAST* argument) -> std::optional<std::vector<ConstValue>> {
+    auto value = expression(argument);
+    if (!value) return std::nullopt;
+    return vectorLaneValues(*value, source);
+  };
+
+  auto first = lanesOf(arguments[0]);
+  auto second = lanesOf(arguments[1]);
+  if (!first || !second) return std::nullopt;
+
+  const auto count = source->elementCount();
+  auto list = std::make_shared<InitializerList>();
+  for (auto argument : arguments | std::views::drop(2)) {
+    auto value = expression(argument);
+    auto index = value ? toInt(*value) : std::nullopt;
+    if (!index || *index < 0) return std::nullopt;
+    auto position = static_cast<std::size_t>(*index);
+    const auto& lanes = position < count ? *first : *second;
+    if (position >= 2 * count) return std::nullopt;
+    list->append(lanes[position % count], result->elementType());
+  }
+  return ConstValue{std::move(list)};
+}
+
 auto ASTInterpreter::evaluateBuiltinComplex(CallExpressionAST* ast)
     -> std::optional<ConstValue> {
   auto complexType = unqualified_cast<ComplexType>(ast->type);

@@ -393,6 +393,10 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   auto codegenBuiltinAssume(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinAssumeAligned(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinVectorReduce(CallExpressionAST* ast) -> ExpressionResult;
+  auto codegenBuiltinShuffleVector(CallExpressionAST* ast) -> ExpressionResult;
+  auto emitDynamicShuffle(SourceLocation loc, const VectorType* vectorType,
+                          ir::ValueRef vector, ir::ValueRef mask)
+      -> ir::ValueRef;
   auto codegenBuiltinIsNan(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinIsInf(CallExpressionAST* ast) -> ExpressionResult;
   auto codegenBuiltinIsFinite(CallExpressionAST* ast) -> ExpressionResult;
@@ -2077,6 +2081,61 @@ auto Codegen::ExpressionVisitor::codegenBuiltinVectorReduce(
       std::vector<ir::ValueRef>{operand.value});
 
   return {reduction};
+}
+
+auto Codegen::ExpressionVisitor::emitDynamicShuffle(
+    SourceLocation loc, const VectorType* vectorType, ir::ValueRef vector,
+    ir::ValueRef mask) -> ir::ValueRef {
+  auto& emitter = gen.emitter_;
+  auto irVectorType = gen.convertType(vectorType);
+  auto elementType = gen.convertType(vectorType->elementType());
+  const auto count = vectorType->elementCount();
+  auto lanes = static_cast<std::int64_t>(std::bit_ceil(count) - 1);
+  auto limit = emitter.vectorSplat(
+      loc, irVectorType, emitter.constantInt(loc, elementType, lanes));
+  auto indices = emitter.binaryOp(loc, ir::BinaryOp::AndInt, mask, limit);
+  auto indexType = emitter.integerType(64);
+  ir::ValueRef result = emitter.undef(loc, irVectorType);
+  for (std::size_t lane = 0; lane < count; ++lane) {
+    auto position =
+        emitter.constantInt(loc, indexType, static_cast<std::int64_t>(lane));
+    auto index =
+        emitter.vectorExtract(loc, elementType, indices, position, false);
+    auto element =
+        emitter.vectorExtract(loc, elementType, vector, index, false);
+    result = emitter.vectorInsert(loc, result, element, position, false);
+  }
+  return result;
+}
+
+auto Codegen::ExpressionVisitor::codegenBuiltinShuffleVector(
+    CallExpressionAST* ast) -> ExpressionResult {
+  std::vector<ExpressionAST*> arguments;
+  for (auto argument : ListView{ast->expressionList})
+    arguments.push_back(argument);
+  if (arguments.size() < 2) return {};
+
+  auto loc = ast->firstSourceLocation();
+  auto first = gen.expression(arguments[0]);
+  auto second = gen.expression(arguments[1]);
+  if (!first.value || !second.value) return {};
+
+  auto vectorType = unqualified_cast<VectorType>(arguments[0]->type);
+  if (!vectorType) return {};
+
+  if (arguments.size() == 2)
+    return {emitDynamicShuffle(loc, vectorType, first.value, second.value)};
+
+  std::vector<std::int64_t> mask;
+  for (auto argument : arguments | std::views::drop(2)) {
+    auto constant = ast_cast<ConstExpressionAST>(argument);
+    auto value = constant && constant->constValue
+                     ? std::get_if<ConstInt>(&*constant->constValue)
+                     : nullptr;
+    if (!value) return {gen.emitTodoExpr(loc, "shufflevector index")};
+    mask.push_back(static_cast<std::int64_t>(value->toIntMax()));
+  }
+  return {gen.emitter_.vectorShuffle(loc, first.value, second.value, mask)};
 }
 
 auto Codegen::ExpressionVisitor::operator()(BuiltinOffsetofExpressionAST* ast)
