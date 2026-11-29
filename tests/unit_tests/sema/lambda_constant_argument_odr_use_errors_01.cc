@@ -26,3 +26,19 @@ void requiresCapture() {
   (void)reference;
   (void)member;
 }
+
+struct Key {
+  int value;
+  constexpr Key(const int& source) : value(source) {}
+};
+
+template <Key key>
+struct KeyValue {};
+
+void templateArgumentRequiresCapture() {
+  constexpr int value = 2;
+  [] {
+    // expected-error@+1 {{variable 'value' cannot be implicitly captured in a lambda with no capture-default specified}}
+    KeyValue<value> key;
+  }();
+}

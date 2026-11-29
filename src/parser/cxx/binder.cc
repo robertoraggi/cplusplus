@@ -2550,7 +2550,8 @@ struct OdrUsedLocalFinder : ASTVisitor {
   }
 
   void visit(IdExpressionAST* ast) override {
-    ASTVisitor::visit(ast);
+    accept(ast->nestedNameSpecifier);
+    visitTemplateUse(ast->unqualifiedId, ast->symbol);
     if (ast->nestedNameSpecifier) return;
     if (!ast->symbol) return;
     auto traits = unit_->typeTraits();
@@ -2573,11 +2574,18 @@ struct OdrUsedLocalFinder : ASTVisitor {
     ASTVisitor::visit(ast);
   }
 
-  void visit(ExpressionTemplateArgumentAST* ast) override {
-    if (ast->expression && is_glvalue(ast->expression) &&
-        unit_->typeTraits().is_scalar(ast->expression->type))
-      markNonOdrUses(ast->expression, false);
-    ASTVisitor::visit(ast);
+  void visit(NamedTypeSpecifierAST* ast) override {
+    accept(ast->nestedNameSpecifier);
+    visitTemplateUse(ast->unqualifiedId, ast->symbol);
+  }
+
+  void visit(SimpleTemplateIdAST* ast) override {
+    visitTemplateArguments(ast->templateArgumentList, ast->symbol);
+  }
+
+  void visit(TemplateNestedNameSpecifierAST* ast) override {
+    accept(ast->nestedNameSpecifier);
+    if (ast->templateId) visitTemplateUse(ast->templateId, ast->symbol);
   }
 
   void visit(MemberExpressionAST* ast) override {
@@ -2588,7 +2596,9 @@ struct OdrUsedLocalFinder : ASTVisitor {
       if (base && !traits.is_volatile(base->type))
         markNonOdrUses(ast->baseExpression, true);
     }
-    ASTVisitor::visit(ast);
+    accept(ast->baseExpression);
+    accept(ast->nestedNameSpecifier);
+    visitTemplateUse(ast->unqualifiedId, ast->symbol);
   }
 
   void visit(LambdaExpressionAST* ast) override {
@@ -2615,6 +2625,90 @@ struct OdrUsedLocalFinder : ASTVisitor {
   void visit(RequiresExpressionAST*) override {}
 
  private:
+  void visitTemplateUse(UnqualifiedIdAST* id, Symbol* symbol) {
+    if (!symbol) {
+      if (auto simple = ast_cast<SimpleTemplateIdAST>(id))
+        symbol = simple->symbol;
+    }
+    if (auto arguments = get_template_arguments(id))
+      return visitTemplateArguments(arguments, symbol);
+    accept(id);
+  }
+
+  [[nodiscard]] static auto normalizedArgumentType(
+      const TemplateArgument& argument, std::size_t packIndex) -> const Type* {
+    auto symbol = std::get_if<Symbol*>(&argument);
+    if (!symbol || !*symbol) return nullptr;
+    if (auto pack = symbol_cast<ParameterPackSymbol>(*symbol)) {
+      auto elements = pack->elements();
+      if (packIndex >= elements.size()) return nullptr;
+      auto element = elements[packIndex];
+      return element ? element->type() : nullptr;
+    }
+    return (*symbol)->type();
+  }
+
+  void visitTemplateArguments(List<TemplateArgumentAST*>* arguments,
+                              Symbol* symbol) {
+    auto primary = primary_template_of(symbol);
+    auto declaration = template_declaration_of(primary ? primary : symbol);
+    auto parameter = declaration ? declaration->templateParameterList : nullptr;
+    auto normalized = template_arguments_of(symbol);
+    std::size_t parameterIndex = 0;
+    std::size_t packIndex = 0;
+    for (auto argument : ListView{arguments}) {
+      auto nonType =
+          parameter ? ast_cast<NonTypeTemplateParameterAST>(parameter->value)
+                    : nullptr;
+      auto type = nonType && nonType->declaration ? nonType->declaration->type
+                                                  : nullptr;
+      if (parameterIndex < normalized.size()) {
+        if (auto concrete =
+                normalizedArgumentType(normalized[parameterIndex], packIndex))
+          type = concrete;
+      }
+      visitTemplateArgument(argument, type);
+
+      if (parameter && is_template_parameter_pack(parameter->value->symbol)) {
+        ++packIndex;
+        continue;
+      }
+      if (parameter) parameter = parameter->next;
+      ++parameterIndex;
+    }
+  }
+
+  void visitTemplateArgument(TemplateArgumentAST* argument, const Type* type) {
+    auto value = ast_cast<ExpressionTemplateArgumentAST>(argument);
+    if (!value) return accept(argument);
+    if (readsTemplateArgument(value->expression, type))
+      markNonOdrUses(value->expression, false);
+    if (defersDependentUses_ && (!type || isDependent(unit_, type))) {
+      dependentExpressions_.push_back(argument);
+      ASTVisitor::visit(value);
+      dependentExpressions_.pop_back();
+      return;
+    }
+    accept(argument);
+  }
+
+  [[nodiscard]] auto readsTemplateArgument(ExpressionAST* expression,
+                                           const Type* target) -> bool {
+    if (!expression || !is_glvalue(expression)) return false;
+    auto traits = unit_->typeTraits();
+    if (!traits.is_scalar(expression->type)) return false;
+    if (!target || traits.is_reference(target)) return false;
+    if (type_cast<AutoType>(target)) return true;
+    if (isDependent(unit_, target)) return false;
+    if (!traits.is_class_or_union(target)) return true;
+
+    auto sequence =
+        StandardConversion{unit_}.computeConversionSequence(expression, target);
+    return std::ranges::any_of(sequence.udc.firstSteps, [](const auto& step) {
+      return step.kind == ImplicitCastKind::kLValueToRValueConversion;
+    });
+  }
+
   [[nodiscard]] static auto dotField(MemberExpressionAST* member)
       -> FieldSymbol* {
     if (member->accessOp != TokenKind::T_DOT) return nullptr;
