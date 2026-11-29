@@ -3175,7 +3175,13 @@ auto Codegen::ExpressionVisitor::operator()(DeleteExpressionAST* ast)
   const bool isArrayDelete = static_cast<bool>(ast->lbracketLoc);
   auto destructionType =
       isArrayDelete ? gen.traits.remove_all_extents(pointeeType) : pointeeType;
-  auto destructor = gen.objectDestructor(destructionType);
+
+  std::optional<DeallocationSignature> signature;
+  if (ast->symbol) signature = deallocationSignatureOf(gen.unit_, ast->symbol);
+
+  FunctionSymbol* destructor = nullptr;
+  if (!signature || !signature->isDestroying)
+    destructor = gen.objectDestructor(destructionType);
 
   auto deallocationPtr = ptrValue;
   ir::ValueRef deallocationSize;
@@ -3257,9 +3263,11 @@ auto Codegen::ExpressionVisitor::operator()(DeleteExpressionAST* ast)
     if (ast->symbol) {
       deallocationArguments.push_back({deallocationPtr});
 
-      auto signature = deallocationSignatureOf(gen.unit_, ast->symbol);
       const auto& parameterTypes =
           type_cast<FunctionType>(ast->symbol->type())->parameterTypes();
+
+      if (signature->isDestroying)
+        deallocationArguments.push_back({gen.newTemp(parameterTypes[1], loc)});
 
       auto appendArgument = [&](std::uint64_t value) {
         auto type =
