@@ -30,6 +30,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace cxx {
@@ -65,10 +66,7 @@ enum class ConvertedConstantFailure {
   kDisallowedConversion,
 };
 
-struct OverloadSetResolution {
-  FunctionSymbol* function = nullptr;
-  bool isOverloaded = false;
-};
+enum class OverloadSetUse { kSelection, kDeduction };
 
 [[nodiscard]] auto isConvertedConstantSequence(ExpressionAST* converted,
                                                const TypeTraits& traits)
@@ -82,9 +80,9 @@ class StandardConversion {
 
   explicit StandardConversion(TranslationUnit* unit, bool isC = false);
 
-  [[nodiscard]] auto resolveOverloadSet(ExpressionAST* expr,
-                                        const Type* targetType = nullptr)
-      -> OverloadSetResolution;
+  [[nodiscard]] auto resolveOverloadSet(
+      ExpressionAST* expr, const Type* targetType = nullptr,
+      OverloadSetUse use = OverloadSetUse::kSelection) -> FunctionSymbol*;
 
   [[nodiscard]] auto computeConversionSequence(
       ExpressionAST* expr, const Type* targetType,
@@ -121,7 +119,7 @@ class StandardConversion {
   void atomicToNonAtomic(ExpressionAST*& expr);
   void prepareOperand(ExpressionAST*& expr);
   void prepareConstantValueOperand(ExpressionAST*& expr);
-  void bindDesignatedFunction(ExpressionAST* expr);
+  [[nodiscard]] auto bindDesignatedFunction(ExpressionAST* expr) -> bool;
   void promoteOperand(ExpressionAST*& expr);
   [[nodiscard]] auto arithmeticPromotion(ExpressionAST*& expr) -> bool;
   void decayOperand(ExpressionAST*& expr);
@@ -238,6 +236,8 @@ class StandardConversion {
       -> bool;
 
  private:
+  void error(SourceLocation loc, std::string message);
+
   [[nodiscard]] auto objectClassType(const Type* type) const -> const Type*;
 
   [[nodiscard]] auto addressSpaceGenericBinding(FunctionSymbol* function,

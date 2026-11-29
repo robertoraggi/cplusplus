@@ -403,10 +403,8 @@ auto TemplateArgumentDeduction::deduceFromCallArgument(const Type* P,
   if (!deduction_->mentionsDeducibleParameter(P)) return true;
 
   if (auto operand = traits.overload_set_operand(A); operand.type) {
-    if (auto resolution =
-            StandardConversion{unit_}.resolveOverloadSet(argument);
-        resolution.function) {
-      auto function = resolution.function;
+    if (auto function = StandardConversion{unit_}.resolveOverloadSet(
+            argument, nullptr, OverloadSetUse::kDeduction)) {
       auto type = operand.takesAddress ? traits.address_of_function(function)
                                        : function->type();
       return deduceFromArgumentType(call_deduction_parameter_type(traits, P),
