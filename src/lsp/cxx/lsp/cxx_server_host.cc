@@ -34,7 +34,8 @@
 
 namespace cxx::lsp {
 
-CxxServerHost::CxxServerHost(const CLI& cli) : cli_(cli) {}
+CxxServerHost::CxxServerHost(const CLI& cli, Execution execution)
+    : cli_(cli), execution_(execution) {}
 
 CxxServerHost::~CxxServerHost() {}
 
@@ -139,7 +140,7 @@ void CxxServerHost::run(std::function<void()> task) {
 void CxxServerHost::runLater(std::chrono::milliseconds delay,
                              std::function<void()> task) {
 #ifndef CXX_NO_THREADS
-  if (!cli_.opt_lsp_test) {
+  if (execution_ == Execution::kThreaded && !cli_.opt_lsp_test) {
     std::thread([delay, task = std::move(task)] {
       std::this_thread::sleep_for(delay);
       task();
@@ -153,7 +154,7 @@ void CxxServerHost::runLater(std::chrono::milliseconds delay,
 
 void CxxServerHost::start() {
 #ifndef CXX_NO_THREADS
-  if (cli_.opt_lsp_test) return;
+  if (execution_ == Execution::kSynchronous || cli_.opt_lsp_test) return;
 
   const auto threadCountOption = cli_.getSingle("-j");
 

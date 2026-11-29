@@ -37,7 +37,11 @@ namespace cxx::lsp {
 
 class CxxServerHost final : public ServerHost {
  public:
-  explicit CxxServerHost(const CLI& cli);
+  // Synchronous mode runs all server work on the caller's queue.
+  enum class Execution { kThreaded, kSynchronous };
+
+  explicit CxxServerHost(const CLI& cli,
+                         Execution execution = Execution::kThreaded);
   ~CxxServerHost() override;
 
   void process(CxxDocument& document, std::string source,
@@ -57,6 +61,7 @@ class CxxServerHost final : public ServerHost {
 
  private:
   const CLI& cli_;
+  [[maybe_unused]] Execution execution_;
 #ifndef CXX_NO_THREADS
   SyncQueue syncQueue_;
   std::vector<std::thread> workers_;
