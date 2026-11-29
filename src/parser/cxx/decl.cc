@@ -507,6 +507,21 @@ void checkArrayBound(TranslationUnit* unit, ArrayDeclaratorChunkAST* ast) {
   return prototype(declarator);
 }
 
+auto declared_function_prototype(FunctionSymbol* function)
+    -> FunctionDeclaratorChunkAST* {
+  auto declaration = template_declaration_ast(function);
+  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration))
+    return getFunctionPrototype(definition->declarator);
+  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
+  if (!simple) return nullptr;
+  for (auto initDeclarator : ListView{simple->initDeclaratorList}) {
+    auto declared = symbol_cast<FunctionSymbol>(initDeclarator->symbol);
+    if (declared && declared->canonical() == function->canonical())
+      return getFunctionPrototype(initDeclarator->declarator);
+  }
+  return nullptr;
+}
+
 auto declaresFunction(DeclaratorAST* declarator, const Type* type) -> bool {
   GetFunctionPrototype classification;
   if (classification(declarator)) return true;

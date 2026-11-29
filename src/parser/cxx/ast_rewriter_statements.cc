@@ -107,7 +107,7 @@ auto ASTRewriter::memInitializer(MemInitializerAST* ast) -> MemInitializerAST* {
 }
 
 namespace {
-[[nodiscard]] auto memInitializerEllipsisLoc(MemInitializerAST* ast)
+[[nodiscard]] auto mem_initializer_ellipsis_loc(MemInitializerAST* ast)
     -> SourceLocation* {
   if (auto paren = ast_cast<ParenMemInitializerAST>(ast))
     return &paren->ellipsisLoc;
@@ -123,7 +123,7 @@ auto ASTRewriter::rewriteMemInitializerList(List<MemInitializerAST*>* source)
   ListAppender<MemInitializerAST> append{arena(), result};
 
   for (auto node : ListView{source}) {
-    auto ellipsisLoc = memInitializerEllipsisLoc(node);
+    auto ellipsisLoc = mem_initializer_ellipsis_loc(node);
     if (ellipsisLoc && *ellipsisLoc && !expandsAnActivePack(node)) {
       if (hasUnresolvedParameterPack(node)) {
         append(memInitializer(node));
@@ -139,7 +139,7 @@ auto ASTRewriter::rewriteMemInitializerList(List<MemInitializerAST*>* source)
             node, node->firstSourceLocation(),
             [&] {
               auto value = memInitializer(node);
-              if (auto slot = memInitializerEllipsisLoc(value)) *slot = {};
+              if (auto slot = mem_initializer_ellipsis_loc(value)) *slot = {};
               append(value);
             },
             pack);

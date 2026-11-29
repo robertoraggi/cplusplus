@@ -64,6 +64,9 @@ class Decl {
 [[nodiscard]] auto getFunctionPrototype(DeclaratorAST* declarator)
     -> FunctionDeclaratorChunkAST*;
 
+[[nodiscard]] auto declared_function_prototype(FunctionSymbol* function)
+    -> FunctionDeclaratorChunkAST*;
+
 [[nodiscard]] auto declaresExplicitObjectParameter(
     ParameterDeclarationClauseAST* clause) -> bool;
 

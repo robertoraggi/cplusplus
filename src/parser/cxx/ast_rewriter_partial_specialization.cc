@@ -35,7 +35,7 @@
 
 namespace cxx {
 namespace {
-[[nodiscard]] auto writtenTemplateId(Symbol* specialization)
+[[nodiscard]] auto written_template_id(Symbol* specialization)
     -> SimpleTemplateIdAST* {
   auto declaration = template_declaration_ast(specialization);
   if (auto body = ast_cast<ClassSpecifierAST>(declaration))
@@ -124,7 +124,7 @@ auto ASTRewriter::RewritePartialSpecialization::candidate(
   auto specTemplateDecl = template_declaration_of(symbol);
   if (!specTemplateDecl) return std::nullopt;
 
-  auto templateId = writtenTemplateId(symbol);
+  auto templateId = written_template_id(symbol);
 
   TypeDeduction deduction{unit, specTemplateDecl};
   if (!deduction.deduce(specialization.arguments, templateArguments)) {
@@ -309,7 +309,7 @@ auto ASTRewriter::RewritePartialSpecialization::findPattern(
     if (!classSymbol) continue;
     auto definition = classSymbol->resolvedDefinition();
     if (!definition->templateDeclaration()) continue;
-    auto templateId = writtenTemplateId(definition);
+    auto templateId = written_template_id(definition);
     if (!templateId) continue;
     if (TemplateEquivalence{unit}.same(templateId->templateArgumentList,
                                        templateArgumentList))

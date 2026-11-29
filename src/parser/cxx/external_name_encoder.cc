@@ -129,28 +129,6 @@ namespace {
   return placeholder_type_constraint(nonType->declaration->typeSpecifierList);
 }
 
-[[nodiscard]] auto return_type_constraint(FunctionSymbol* function)
-    -> TypeConstraintAST* {
-  List<SpecifierAST*>* specifiers = nullptr;
-  DeclaratorAST* declarator = nullptr;
-  if (auto definition = function->declaration()) {
-    specifiers = definition->declSpecifierList;
-    declarator = definition->declarator;
-  } else if (auto head = function->templateDeclaration()) {
-    auto declaration = ast_cast<SimpleDeclarationAST>(head->declaration);
-    if (!declaration || !declaration->initDeclaratorList) return nullptr;
-    specifiers = declaration->declSpecifierList;
-    declarator = declaration->initDeclaratorList->value->declarator;
-  }
-  auto prototype = getFunctionPrototype(declarator);
-  if (prototype && prototype->trailingReturnType) {
-    auto typeId = prototype->trailingReturnType->typeId;
-    return typeId ? placeholder_type_constraint(typeId->typeSpecifierList)
-                  : nullptr;
-  }
-  return placeholder_type_constraint(specifiers);
-}
-
 [[nodiscard]] auto designates_complete_object(const TypeTraits& traits,
                                               const ConstAddress& address)
     -> bool {
@@ -1645,8 +1623,15 @@ void ExternalNameEncoder::encodeLocalEntity(Symbol* symbol) {
 void ExternalNameEncoder::encodeFunctionSignature(FunctionSymbol* function) {
   auto signature = signature_function(function);
   auto parameters = signature->functionParameters();
-  auto constraint =
-      std::exchange(placeholderConstraint_, return_type_constraint(signature));
+  auto returnTypeSyntax = signature->returnTypeSyntax();
+  TypeConstraintAST* returnTypeConstraint = nullptr;
+  if (auto typeId = ast_cast<TypeIdAST>(returnTypeSyntax))
+    returnTypeConstraint =
+        placeholder_type_constraint(typeId->typeSpecifierList);
+  else if (auto placeholder =
+               ast_cast<PlaceholderTypeSpecifierAST>(returnTypeSyntax))
+    returnTypeConstraint = placeholder->typeConstraint;
+  auto constraint = std::exchange(placeholderConstraint_, returnTypeConstraint);
   if (parameters) parameterScopes_.push_back({parameters});
   encodeBareFunctionType(type_cast<FunctionType>(signature->type()),
                          encodes_return_type(function));

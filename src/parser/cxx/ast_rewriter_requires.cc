@@ -34,29 +34,6 @@
 #include <ranges>
 
 namespace cxx {
-namespace {
-auto functionParameterClause(FunctionSymbol* function)
-    -> ParameterDeclarationClauseAST* {
-  if (!function) return nullptr;
-
-  auto declaration = template_declaration_ast(function);
-  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration)) {
-    if (auto prototype = getFunctionPrototype(definition->declarator))
-      return prototype->parameterDeclarationClause;
-  }
-
-  auto simpleDeclaration = ast_cast<SimpleDeclarationAST>(declaration);
-  if (!simpleDeclaration) return nullptr;
-  for (auto initDeclarator : ListView{simpleDeclaration->initDeclaratorList}) {
-    auto candidate = symbol_cast<FunctionSymbol>(initDeclarator->symbol);
-    if (!candidate || candidate->canonical() != function->canonical()) continue;
-    if (auto prototype = getFunctionPrototype(initDeclarator->declarator))
-      return prototype->parameterDeclarationClause;
-  }
-  return nullptr;
-}
-}  // namespace
-
 ASTRewriter::ImmediateContextGuard::ImmediateContextGuard(ASTRewriter& rewrite)
     : rewrite_(rewrite),
       silent_(rewrite.unit_),
@@ -291,9 +268,10 @@ auto ASTRewriter::checkConstraintExpression(
   reqRewriter.depth_ = depth;
   reqRewriter.inheritEnclosingTemplateArguments(parentScope);
   reqRewriter.remapEnclosingClassPatterns(parentScope);
-  if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
+  if (auto prototype =
+          declared_function_prototype(symbol_cast<FunctionSymbol>(symbol))) {
     (void)reqRewriter.parameterDeclarationClause(
-        functionParameterClause(function));
+        prototype->parameterDeclarationClause);
   }
 
   auto substituteIntoConstraint = [&]() -> ExpressionAST* {

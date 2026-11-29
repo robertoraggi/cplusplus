@@ -73,23 +73,6 @@ namespace {
   return !initializerCompletesDeclaredType(specialization, typeSpecifier,
                                            scope);
 }
-
-[[nodiscard]] auto isFunctionExceptionSpecifier(
-    FunctionSymbol* function, const ExceptionSpecifierAST* specifier) -> bool {
-  if (!function) return false;
-  auto declaration = template_declaration_ast(function);
-  if (auto definition = ast_cast<FunctionDefinitionAST>(declaration)) {
-    auto prototype = getFunctionPrototype(definition->declarator);
-    return prototype && prototype->exceptionSpecifier == specifier;
-  }
-  auto simple = ast_cast<SimpleDeclarationAST>(declaration);
-  if (!simple) return false;
-  for (auto init : ListView{simple->initDeclaratorList}) {
-    auto prototype = getFunctionPrototype(init->declarator);
-    if (prototype && prototype->exceptionSpecifier == specifier) return true;
-  }
-  return false;
-}
 }  // namespace
 
 struct ASTRewriter::CoreDeclaratorVisitor : VisitorBase {
@@ -899,12 +882,18 @@ auto ASTRewriter::ExceptionSpecifierVisitor::operator()(
   copy->lparenLoc = ast->lparenLoc;
   copy->rparenLoc = ast->rparenLoc;
 
-  if (ast->expression && rewrite.restrictedToDeclarations_ &&
-      (rewrite.classBodyDepth_ > 0 ||
-       (rewrite.instantiatingFunctionTemplateSpecialization_ &&
-        isFunctionExceptionSpecifier(
-            symbol_cast<FunctionSymbol>(binder()->instantiatingSymbol()),
-            ast)))) {
+  auto defersEvaluation = false;
+  if (ast->expression && rewrite.restrictedToDeclarations_) {
+    defersEvaluation = rewrite.classBodyDepth_ > 0;
+    if (!defersEvaluation &&
+        rewrite.instantiatingFunctionTemplateSpecialization_) {
+      auto prototype = declared_function_prototype(
+          symbol_cast<FunctionSymbol>(binder()->instantiatingSymbol()));
+      defersEvaluation = prototype && prototype->exceptionSpecifier == ast;
+    }
+  }
+
+  if (defersEvaluation) {
     rewrite.pendingExceptionSpecifiers_.push_back(
         {rewrite.pendingInstantiationOf(ast, copy, binder()->scope())});
   } else {

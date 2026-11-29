@@ -95,7 +95,7 @@ struct InstantiationLabel {
   }
 };
 
-[[nodiscard]] auto instantiationRequestedHere(
+[[nodiscard]] auto instantiation_requested_here(
     TranslationUnit* unit, Symbol* primaryTemplate,
     const std::vector<TemplateArgument>& templateArguments) -> std::string {
   auto name = std::string{"template"};
@@ -115,7 +115,7 @@ void noteInstantiationRequestedHere(
   if (!client) return;
   unit->report(
       client, instantiationLoc, Severity::Note,
-      instantiationRequestedHere(unit, primaryTemplate, templateArguments));
+      instantiation_requested_here(unit, primaryTemplate, templateArguments));
 }
 
 void recordFunctionInstantiationRequest(Symbol* primary, Symbol* specialization,
@@ -629,7 +629,7 @@ void ASTRewriter::reportPendingInstantiationErrors(
         }
       }
       spec->instantiationErrors.clear();
-      unit->note(instantiationLoc, instantiationRequestedHere(
+      unit->note(instantiationLoc, instantiation_requested_here(
                                        unit, primaryTemplate, spec->arguments));
     }
   }
