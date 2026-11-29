@@ -2064,7 +2064,19 @@ auto ASTInterpreter::memberAddress(MemberExpressionAST* ast)
   auto baseType = traits.remove_cvref(ast->baseExpression->type);
   if (ast->accessOp == TokenKind::T_MINUS_GREATER)
     baseType = traits.remove_cv(traits.remove_pointer(baseType));
-  return fieldAddress(base, baseType, field);
+  if (auto result = fieldAddress(base, baseType, field)) return result;
+  if (unit_->language() != LanguageKind::kC) return std::nullopt;
+  auto baseValue = ast->accessOp == TokenKind::T_MINUS_GREATER
+                       ? expression(ast->baseExpression)
+                       : addressOfLvalue(ast->baseExpression);
+  if (!baseValue || !std::holds_alternative<ConstInt>(*baseValue))
+    return std::nullopt;
+  auto baseOffset = toOffset(*baseValue);
+  auto displacement = fieldDisplacement(baseType, field);
+  if (!baseOffset || !displacement) return std::nullopt;
+  auto offset = checkedAdd(ConstInt{*baseOffset}, ConstInt{*displacement});
+  if (!offset) return std::nullopt;
+  return ConstValue{*offset};
 }
 
 auto ASTInterpreter::memberDisplacement(const ConstAddress* address,
@@ -2304,7 +2316,12 @@ auto ASTInterpreter::subscriptOperand(ExpressionAST* ast)
   auto value = addressOfLvalue(ast);
   if (!value) return std::nullopt;
   auto address = pointerAddress(*value);
-  if (!address) return std::nullopt;
+  if (!address) {
+    if (unit_->language() == LanguageKind::kC &&
+        std::holds_alternative<ConstInt>(*value))
+      return *value;
+    return std::nullopt;
+  }
   auto decayed = arrayAddress(*address, type);
   if (!decayed) return std::nullopt;
   return ConstValue{decayed};
@@ -2329,7 +2346,33 @@ auto ASTInterpreter::subscriptAddress(SubscriptExpressionAST* ast)
     address = pointerAddress(*right);
     indexValue = &*left;
   }
-  if (!address) return std::nullopt;
+  if (!address) {
+    if (unit_->language() != LanguageKind::kC) return std::nullopt;
+    auto ptrOperand = ast->baseExpression;
+    auto ptrVal = &*left;
+    auto idxVal = &*right;
+    if (!traits.is_pointer(traits.remove_cvref(ptrOperand->type)) &&
+        !traits.is_array(traits.remove_cvref(ptrOperand->type))) {
+      ptrOperand = ast->expressionList->value;
+      ptrVal = &*right;
+      idxVal = &*left;
+    }
+    if (!std::holds_alternative<ConstInt>(*ptrVal)) return std::nullopt;
+    auto baseOffset = toOffset(*ptrVal);
+    auto index = toOffset(*idxVal);
+    auto elementType =
+        traits.get_element_type(traits.remove_cvref(ptrOperand->type));
+    auto size = elementType ? control()->memoryLayout()->sizeOf(elementType)
+                            : std::nullopt;
+    if (!baseOffset || !index || !size || !std::in_range<std::intmax_t>(*size))
+      return std::nullopt;
+    auto delta = checkedMul(ConstInt{*index},
+                            ConstInt{static_cast<std::intmax_t>(*size)});
+    if (!delta) return std::nullopt;
+    auto offset = checkedAdd(ConstInt{*baseOffset}, *delta);
+    if (!offset) return std::nullopt;
+    return ConstValue{*offset};
+  }
   auto index = toOffset(*indexValue);
   if (!index) return std::nullopt;
 
@@ -2960,8 +3003,12 @@ auto ASTInterpreter::addressOfLvalue(ExpressionAST* ast)
     if (unary->op != TokenKind::T_STAR) return std::nullopt;
     auto designated = designatedObjectAndAddress(unary->expression,
                                                  /*throughPointer=*/true);
-    if (!designated.address) return std::nullopt;
-    return ConstValue{designated.address};
+    if (designated.address) return ConstValue{designated.address};
+    if (unit_->language() == LanguageKind::kC) {
+      auto value = expression(unary->expression);
+      if (value && std::holds_alternative<ConstInt>(*value)) return value;
+    }
+    return std::nullopt;
   }
 
   if (auto typeidOfType = ast_cast<TypeidOfTypeExpressionAST>(ast)) {
@@ -4484,11 +4531,14 @@ auto ASTInterpreter::ExpressionVisitor::operator()(
   if (ast->castKind == ImplicitCastKind::kArrayToPointerConversion) {
     auto innerExpr = Initializer{ast->expression}.clause();
     if (auto value = interp.addressOfLvalue(innerExpr)) {
-      auto address = pointerAddress(*value);
-      if (!address) return std::nullopt;
-      auto result = interp.arrayAddress(*address, innerExpr->type);
-      if (!result) return std::nullopt;
-      return ConstValue{result};
+      if (auto address = pointerAddress(*value)) {
+        auto result = interp.arrayAddress(*address, innerExpr->type);
+        if (!result) return std::nullopt;
+        return ConstValue{result};
+      }
+      if (unit()->language() == LanguageKind::kC &&
+          std::holds_alternative<ConstInt>(*value))
+        return *value;
     }
   }
 
@@ -4773,6 +4823,50 @@ auto ASTInterpreter::ExpressionVisitor::operator()(BinaryExpressionAST* ast)
   if (unqualified_cast<VectorType>(ast->leftExpression->type))
     return applyVectorBinaryOp(ast->op, ast->type, ast->leftExpression->type,
                                *left, *right);
+
+  if (unit()->language() == LanguageKind::kC &&
+      (ast->op == TokenKind::T_PLUS || ast->op == TokenKind::T_MINUS) &&
+      std::holds_alternative<ConstInt>(*left) &&
+      std::holds_alternative<ConstInt>(*right)) {
+    const bool leftPtr = interp.traits.is_pointer(ast->leftExpression->type);
+    const bool rightPtr = interp.traits.is_pointer(ast->rightExpression->type);
+    if (leftPtr && rightPtr && ast->op == TokenKind::T_MINUS) {
+      auto lhs = interp.toOffset(*left);
+      auto rhs = interp.toOffset(*right);
+      auto elementType =
+          interp.traits.get_element_type(ast->leftExpression->type);
+      auto size =
+          elementType ? memoryLayout()->sizeOf(elementType) : std::nullopt;
+      if (!lhs || !rhs || !size || *size == 0 ||
+          !std::in_range<std::intmax_t>(*size))
+        return std::nullopt;
+      auto diff = checkedSub(ConstInt{*lhs}, ConstInt{*rhs});
+      if (!diff) return std::nullopt;
+      auto stride = static_cast<std::intmax_t>(*size);
+      if (diff->toIntMax() % stride != 0) return std::nullopt;
+      const auto width = static_cast<int>(memoryLayout()->sizeOfPointer()) * 8;
+      auto quotient = ConstInt::make(diff->toIntMax() / stride, width, true);
+      if (!quotient) return std::nullopt;
+      return ConstValue{*quotient};
+    }
+    if (leftPtr != rightPtr) {
+      auto ptrOffset = interp.toOffset(leftPtr ? *left : *right);
+      auto index = interp.toOffset(leftPtr ? *right : *left);
+      auto elementType = interp.traits.get_element_type(ast->type);
+      auto size =
+          elementType ? memoryLayout()->sizeOf(elementType) : std::nullopt;
+      if (!ptrOffset || !index || !size || !std::in_range<std::intmax_t>(*size))
+        return std::nullopt;
+      auto scaled = checkedMul(ConstInt{*index},
+                               ConstInt{static_cast<std::intmax_t>(*size)});
+      if (!scaled) return std::nullopt;
+      auto result = ast->op == TokenKind::T_PLUS
+                        ? checkedAdd(ConstInt{*ptrOffset}, *scaled)
+                        : checkedSub(ConstInt{*ptrOffset}, *scaled);
+      if (!result) return std::nullopt;
+      return ConstValue{*result};
+    }
+  }
 
   auto operandType = interp.traits.is_pointer(ast->type)
                          ? ast->type
