@@ -1497,6 +1497,11 @@ void SemanticEncoder::writeConstNode(ByteWriter& out, const ConstNode& node) {
           out, static_cast<const cxx::ConstComplex*>(node.owner.get()));
       break;
     case 6:
+      writecxxDataMemberDescription(
+          out,
+          static_cast<const cxx::DataMemberDescription*>(node.owner.get()));
+      break;
+    case 7:
       writecxxConstStorage(
           out, static_cast<const cxx::ConstStorage*>(node.owner.get()));
       break;
@@ -6696,6 +6701,11 @@ void SemanticEncoder::writecxxMeta(ByteWriter& out,
           static_cast<std::uint32_t>(constRef(std::get<4>(self->value))));
       break;
     }
+    case 5: {
+      out.varU32(
+          static_cast<std::uint32_t>(constRef(std::get<5>(self->value))));
+      break;
+    }
   }
 }
 
@@ -6841,6 +6851,31 @@ void SemanticEncoder::writecxxMetaParameter(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->function)));
   // ::cxx::Meta::Parameter::index
   out.varU32(static_cast<std::uint32_t>(self->index));
+}
+
+void SemanticEncoder::writecxxDataMemberDescription(
+    ByteWriter& out, [[maybe_unused]] const cxx::DataMemberDescription* self) {
+  // ::cxx::DataMemberDescription::type
+  out.varU32(static_cast<std::uint32_t>(typeRef(self->type)));
+  // ::cxx::DataMemberDescription::name
+  out.varU32(static_cast<std::uint32_t>(identifierRef(self->name)));
+  // ::cxx::DataMemberDescription::alignment
+  out.boolean(self->alignment.has_value());
+  if (self->alignment.has_value()) {
+    out.varI32(static_cast<std::int32_t>((*self->alignment)));
+  }
+  // ::cxx::DataMemberDescription::bitWidth
+  out.boolean(self->bitWidth.has_value());
+  if (self->bitWidth.has_value()) {
+    out.varI32(static_cast<std::int32_t>((*self->bitWidth)));
+  }
+  // ::cxx::DataMemberDescription::noUniqueAddress
+  out.boolean(self->noUniqueAddress);
+  // ::cxx::DataMemberDescription::annotations
+  out.varU32(static_cast<std::uint32_t>(std::ranges::size(self->annotations)));
+  for (const auto& element1 : self->annotations) {
+    writecxxMeta(out, &element1);
+  }
 }
 
 void SemanticEncoder::writecxxTemplateSpecialization(
@@ -9493,6 +9528,12 @@ auto SemanticDecoder::constantAt(ConstRef ref) -> std::shared_ptr<void> {
       return value;
     }
     case 6: {
+      auto value = std::make_shared<cxx::DataMemberDescription>();
+      constants_[index - 1] = value;
+      readcxxDataMemberDescription(in, value.get());
+      return value;
+    }
+    case 7: {
       auto value = std::make_shared<cxx::ConstStorage>();
       constants_[index - 1] = value;
       readcxxConstStorage(in, value.get());
@@ -17016,6 +17057,13 @@ void SemanticDecoder::readcxxMeta([[maybe_unused]] ByteReader& in,
         value1 = std::move(alternative7);
         break;
       }
+      case 5: {
+        std::variant_alternative_t<5, decltype(value1)> alternative8 =
+            std::static_pointer_cast<cxx::DataMemberDescription>(
+                constantAt(ConstRef{in.varU32()}));
+        value1 = std::move(alternative8);
+        break;
+      }
       default:
         fail("unknown variant alternative");
         break;
@@ -17251,6 +17299,45 @@ void SemanticDecoder::readcxxMetaParameter(
   // ::cxx::Meta::Parameter::index
   unsigned int value2 = static_cast<unsigned int>(in.varU32());
   self->index = std::move(value2);
+}
+
+void SemanticDecoder::readcxxDataMemberDescription(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::DataMemberDescription* self) {
+  // ::cxx::DataMemberDescription::type
+  const cxx::Type* value1 = typeAt(TypeRef{in.varU32()});
+  self->type = std::move(value1);
+  // ::cxx::DataMemberDescription::name
+  const cxx::Identifier* value2 = identifierAt(StringRef{in.varU32()});
+  self->name = std::move(value2);
+  // ::cxx::DataMemberDescription::alignment
+  std::optional<int> value3;
+  if (in.boolean()) {
+    int value4 = static_cast<int>(in.varI32());
+    value3 = std::move(value4);
+  }
+  self->alignment = std::move(value3);
+  // ::cxx::DataMemberDescription::bitWidth
+  std::optional<int> value5;
+  if (in.boolean()) {
+    int value6 = static_cast<int>(in.varI32());
+    value5 = std::move(value6);
+  }
+  self->bitWidth = std::move(value5);
+  // ::cxx::DataMemberDescription::noUniqueAddress
+  bool value7 = in.boolean();
+  self->noUniqueAddress = std::move(value7);
+  // ::cxx::DataMemberDescription::annotations
+  decltype(self->annotations) value8;
+  {
+    const auto count9 = in.varCount(1);
+    for (std::uint32_t i10 = 0; ok() && i10 < count9; ++i10) {
+      decltype(value8)::value_type element11{};
+      readcxxMeta(in, &element11);
+      value8.push_back(std::move(element11));
+    }
+  }
+  self->annotations = std::move(value8);
 }
 
 void SemanticDecoder::readcxxTemplateSpecialization(

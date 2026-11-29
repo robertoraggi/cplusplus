@@ -413,7 +413,7 @@ void Binder::completeFieldInitializers(ClassSymbol* classSymbol) {
   CompleteClass{*this, classSymbol}.typeFieldInitializers();
 }
 
-void Binder::completeClosureType(ClassSymbol* classSymbol) {
+void Binder::complete(ClassSymbol* classSymbol) {
   CompleteClass{*this, classSymbol}.complete({});
 }
 

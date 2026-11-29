@@ -66,6 +66,7 @@ const rootlessClasses = [
   "ConstStorage",
   "ConstAddress",
   "ConstLabelAddress",
+  "DataMemberDescription",
   "DefaultInitializerContext",
 ];
 

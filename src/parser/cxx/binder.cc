@@ -3905,7 +3905,7 @@ void Binder::completeLambdaBody(LambdaExpressionAST* ast) {
 
   addImplicitCaptures(ast, classSymbol);
 
-  completeClosureType(classSymbol);
+  complete(classSymbol);
 
   auto operatorFunc = classSymbol->functionCallOperator();
   if (!operatorFunc) return;

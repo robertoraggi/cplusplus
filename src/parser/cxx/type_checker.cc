@@ -8261,7 +8261,11 @@ void TypeChecker::check_consteval_block(ConstevalBlockDeclarationAST* ast) {
                                                  ast->lastSourceLocation()))
     return;
   ASTInterpreter interp{unit_, scope_};
+  interp.setConstevalBlock(ast);
   if (interp.evaluateCall(closure->functionCallOperator(), {})) return;
+  if (unit_->diagnosticsClient()->hasErrorWithin(ast->firstSourceLocation(),
+                                                 ast->lastSourceLocation()))
+    return;
   error(ast->constevalLoc,
         "the expression corresponding to a consteval-block-declaration is "
         "not a constant expression");

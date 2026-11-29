@@ -30,6 +30,7 @@
 #include <cxx/memory_layout.h>
 #include <cxx/name_lookup.h>
 #include <cxx/names.h>
+#include <cxx/preprocessor.h>
 #include <cxx/reflection.h>
 #include <cxx/substitution.h>
 #include <cxx/symbols.h>
@@ -143,6 +144,9 @@ struct EntityType {
       return type->parameterTypes()[parameter->index];
     return nullptr;
   }
+  if (auto description = std::get_if<std::shared_ptr<DataMemberDescription>>(
+          &reflection.value))
+    return (*description)->type;
   auto symbol = std::get_if<const Symbol*>(&reflection.value);
   if (!symbol || !*symbol) return nullptr;
   return visit(EntityType{}, const_cast<Symbol*>(*symbol));
@@ -303,7 +307,7 @@ constexpr OperatorDescription operators[] = {
   const Type* character = control->getCharType();
   if (utf8) character = control->getChar8Type();
   auto result = std::make_shared<InitializerList>();
-  result->append(ConstValue{literal},
+  result->append(ConstValue{std::make_shared<ConstAddress>(literal)},
                  control->getPointerType(
                      control->getQualType(character, CvQualifiers::kConst)));
   result->append(ConstValue{ConstInt{literal->charCount()}},
@@ -324,6 +328,13 @@ constexpr OperatorDescription operators[] = {
   if (auto object =
           std::get_if<std::shared_ptr<ConstAddress>>(&reflection.value))
     return to_string(TemplateArgument{ConstValue{*object}});
+  if (auto description = std::get_if<std::shared_ptr<DataMemberDescription>>(
+          &reflection.value)) {
+    auto name = (*description)->name;
+    return std::format(
+        "data member description {}",
+        to_string((*description)->type, name ? name->name() : std::string{}));
+  }
   return to_string(
       TemplateArgument{std::get<Meta::ConstExpr>(reflection.value).value});
 }
@@ -636,8 +647,8 @@ struct Reflect {
   auto traits = unit->typeTraits();
   auto designating = scopeEntity(traits, *value);
   if (!designating) return std::nullopt;
-  if (*designating && (!symbol_cast<ClassSymbol>(*designating) ||
-                       !traits.is_complete((*designating)->type())))
+  if (*designating &&
+      !traits.require_complete_class(symbol_cast<ClassSymbol>(*designating)))
     return std::nullopt;
   auto scope = accessContextInfo(interpreter, object, "scope");
   if (!scope) return std::nullopt;
@@ -799,8 +810,7 @@ struct DesignatedAccess {
     return membersOfQuery(unit, reflection, symbol, access, evaluationScope,
                           interpreter);
   auto type = unqualified_cast<ClassType>(Reflection::type(reflection));
-  if (!type || !type->symbol()->resolvedDefinition()->isComplete())
-    return std::nullopt;
+  if (!type || !traits.require_complete_class(type)) return std::nullopt;
   return subobjectsQuery(unit, builtin, type->symbol()->resolvedDefinition(),
                          access);
 }
@@ -972,6 +982,11 @@ struct DesignatedAccess {
     return std::nullopt;
   if (std::holds_alternative<std::shared_ptr<ConstAddress>>(reflection.value))
     return std::nullopt;
+  if (auto description = std::get_if<std::shared_ptr<DataMemberDescription>>(
+          &reflection.value)) {
+    auto name = (*description)->name;
+    return name ? std::optional{name->name()} : std::nullopt;
+  }
   if (!traits.has_identifier(symbol)) return std::nullopt;
   return traits.identifier_of(symbol);
 }
@@ -1060,9 +1075,25 @@ struct DesignatedAccess {
   return ConstInt{std::uintmax_t(*alignment)};
 }
 
+[[nodiscard]] auto describedDataMember(const Meta& reflection)
+    -> const DataMemberDescription* {
+  auto description =
+      std::get_if<std::shared_ptr<DataMemberDescription>>(&reflection.value);
+  return description ? description->get() : nullptr;
+}
+
 [[nodiscard]] auto layoutQuery(TranslationUnit* unit, WellKnownName builtin,
                                const Meta& reflection, Symbol* symbol)
     -> std::optional<ConstValue> {
+  if (auto description = describedDataMember(reflection)) {
+    if (description->bitWidth) {
+      if (builtin != WellKnownName::T_BIT_SIZE_OF) return std::nullopt;
+      return ConstInt{std::uintmax_t(*description->bitWidth)};
+    }
+    if (description->alignment && builtin == WellKnownName::T_ALIGNMENT_OF)
+      return ConstInt{std::uintmax_t(*description->alignment)};
+    return layoutQuery(unit, builtin, Meta{description->type}, nullptr);
+  }
   auto traits = unit->typeTraits();
   auto type = Reflection::type(reflection);
   const bool representsType = type != nullptr;
@@ -1081,7 +1112,8 @@ struct DesignatedAccess {
       return std::nullopt;
     type = traits.add_pointer(traits.remove_reference(type));
   }
-  if (traits.is_function(type) || !traits.is_complete(type))
+  if (traits.is_function(type) || !completeTraitType(traits, type) ||
+      !traits.is_complete(type))
     return std::nullopt;
   if (auto field = symbol_cast<FieldSymbol>(symbol);
       field && field->isBitField())
@@ -1166,10 +1198,8 @@ struct DesignatedAccess {
   const Type* type = reflectedType ? *reflectedType : nullptr;
   if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
     if (function->isTemplatePattern()) return false;
-    if (builtin == WellKnownName::T_IS_NOEXCEPT) {
+    if (builtin == WellKnownName::T_IS_NOEXCEPT)
       ASTRewriter::completePendingExceptionSpecification(unit, function);
-      Binder{unit}.completeDeferredImplicitExceptionSpecification(function);
-    }
     type = function->type();
   }
   auto functionType = type_cast<FunctionType>(type);
@@ -1595,6 +1625,16 @@ struct DesignatedAccess {
   if (!TemplateArity::matches(template_declaration_of(primary), arguments,
                               isFunction))
     return nullptr;
+  if (auto classTemplate = symbol_cast<ClassSymbol>(primary)) {
+    SilentDiagnosticsScope substitution{unit};
+    auto templateId = SimpleTemplateIdAST::create(
+        unit->arena(), location, {}, arguments, {},
+        name_cast<Identifier>(classTemplate->name()), classTemplate);
+    const auto checkTemplates = true;
+    auto specialization =
+        Binder{unit}.resolve(nullptr, templateId, checkTemplates);
+    return substitution.hadError() ? nullptr : specialization;
+  }
   auto specialization =
       ASTRewriter::instantiate(unit, arguments, primary, location,
                                /*sfinaeContext=*/true, /*argsComplete=*/false,
@@ -1902,6 +1942,280 @@ class ConstantArrayBuilder {
   return std::get<std::shared_ptr<Meta>>(*constant);
 }
 
+class ConstantObjectReader {
+ public:
+  ConstantObjectReader(TranslationUnit* unit, ASTInterpreter* interpreter)
+      : unit_(unit), interpreter_(interpreter) {}
+
+  [[nodiscard]] auto object(ParameterSymbol* parameter) const
+      -> ExpressionAST* {
+    auto expression = IdExpressionAST::create(unit_->arena());
+    expression->symbol = parameter;
+    expression->type = parameter->type();
+    expression->valueCategory = ValueCategory::kLValue;
+    return expression;
+  }
+
+  [[nodiscard]] auto member(ExpressionAST* object, std::string_view name) const
+      -> ExpressionAST* {
+    if (!object) return nullptr;
+    auto arena = unit_->arena();
+    auto access = MemberExpressionAST::create(arena);
+    access->baseExpression = object;
+    access->accessOp = TokenKind::T_DOT;
+    access->unqualifiedId =
+        NameIdAST::create(arena, unit_->control()->getIdentifier(name));
+    return checkedExpression(unit_, classScope(object), access);
+  }
+
+  [[nodiscard]] auto memberCall(ExpressionAST* object,
+                                std::string_view name) const -> ExpressionAST* {
+    auto callee = member(object, name);
+    if (!callee) return nullptr;
+    auto call = CallExpressionAST::create(unit_->arena());
+    call->baseExpression = callee;
+    return checkedExpression(unit_, classScope(object), call);
+  }
+
+  [[nodiscard]] auto contained(ExpressionAST* optional) const
+      -> std::optional<ExpressionAST*> {
+    auto engaged = boolean(memberCall(optional, "has_value"));
+    if (!engaged) return std::nullopt;
+    if (!*engaged) return static_cast<ExpressionAST*>(nullptr);
+    auto dereference = UnaryExpressionAST::create(unit_->arena());
+    dereference->op = TokenKind::T_STAR;
+    dereference->expression = optional;
+    auto value = checkedExpression(unit_, classScope(optional), dereference);
+    if (!value) return std::nullopt;
+    return value;
+  }
+
+  [[nodiscard]] auto boolean(ExpressionAST* expression) const
+      -> std::optional<bool> {
+    auto value = converted(unit_->control()->getBoolType(), expression);
+    auto result = value ? std::get_if<ConstInt>(&*value) : nullptr;
+    if (!result) return std::nullopt;
+    return result->toUIntMax() != 0;
+  }
+
+  [[nodiscard]] auto integer(ExpressionAST* expression) const
+      -> std::optional<int> {
+    auto value = converted(unit_->control()->getIntType(), expression);
+    auto result = value ? std::get_if<ConstInt>(&*value) : nullptr;
+    if (!result) return std::nullopt;
+    return static_cast<int>(result->toIntMax());
+  }
+
+  [[nodiscard]] auto address(ExpressionAST* expression) const
+      -> std::shared_ptr<ConstAddress> {
+    if (!expression) return nullptr;
+    auto pointer = checkedAddressOf(unit_, classScope(expression), expression);
+    auto value = pointer ? interpreter_->evaluate(pointer) : std::nullopt;
+    auto result =
+        value ? std::get_if<std::shared_ptr<ConstAddress>>(&*value) : nullptr;
+    return result ? *result : nullptr;
+  }
+
+  [[nodiscard]] auto text(ExpressionAST* string) const
+      -> std::optional<std::string> {
+    auto range = address(string);
+    if (!range) return std::nullopt;
+    auto scope = unit_->globalScope();
+    RangeWalk walk{unit_, scope, interpreter_};
+    if (!walk.begin(string->type, std::move(range))) return std::nullopt;
+    PreparedInitialization element{unit_, scope, unit_->control()->getIntType(),
+                                   walk.element()};
+    std::string result;
+    while (true) {
+      auto done = walk.atEnd();
+      if (!done) return std::nullopt;
+      if (*done) return result;
+      auto value = element.value(interpreter_);
+      auto character = value ? std::get_if<ConstInt>(&*value) : nullptr;
+      if (!character) return std::nullopt;
+      result.push_back(static_cast<char>(character->toIntMax()));
+      if (!walk.advance()) return std::nullopt;
+    }
+  }
+
+  [[nodiscard]] auto classScope(ExpressionAST* object) const -> ScopeSymbol* {
+    auto traits = unit_->typeTraits();
+    return symbol_cast<ScopeSymbol>(
+        TypeTraits::entity_of(traits.remove_cvref(object->type)));
+  }
+
+ private:
+  [[nodiscard]] auto converted(const Type* type,
+                               ExpressionAST* expression) const
+      -> std::optional<ConstValue> {
+    if (!expression) return std::nullopt;
+    PreparedInitialization initialization{unit_, unit_->globalScope(), type,
+                                          expression};
+    return initialization.value(interpreter_);
+  }
+
+  TranslationUnit* unit_;
+  ASTInterpreter* interpreter_;
+};
+
+struct DataMemberNameStorage {
+  std::string_view isUtf8;
+  std::string_view utf8;
+  std::string_view ordinary;
+};
+
+constexpr DataMemberNameStorage dataMemberNameStorages[] = {
+    {"__is_u8_", "__u8_", "__ordinary_"},
+    {"_M_is_u8", "_M_u8s", "_M_s"},
+};
+
+[[nodiscard]] auto isAlignmentValue(int alignment) -> bool {
+  return alignment > 0 && (alignment & (alignment - 1)) == 0;
+}
+
+class DataMemberSpecification {
+ public:
+  DataMemberSpecification(TranslationUnit* unit, ScopeSymbol* scope,
+                          ASTInterpreter* interpreter)
+      : unit_(unit),
+        scope_(scope),
+        interpreter_(interpreter),
+        reader_(unit, interpreter) {}
+
+  [[nodiscard]] auto describe(const Type* type, ParameterSymbol* options)
+      -> std::shared_ptr<DataMemberDescription> {
+    auto traits = unit_->typeTraits();
+    if (!type || (!traits.is_object(type) && !traits.is_reference(type)))
+      return nullptr;
+    auto object = reader_.object(options);
+    auto description = std::make_shared<DataMemberDescription>();
+    description->type = type;
+    if (!readName(object, *description)) return nullptr;
+    if (!readAlignment(object, *description)) return nullptr;
+    if (!readBitWidth(object, *description)) return nullptr;
+    auto noUniqueAddress =
+        reader_.boolean(reader_.member(object, "no_unique_address"));
+    if (!noUniqueAddress) return nullptr;
+    description->noUniqueAddress = *noUniqueAddress;
+    if (!readAnnotations(object, *description)) return nullptr;
+    if (!isValid(*description)) return nullptr;
+    return description;
+  }
+
+ private:
+  [[nodiscard]] auto readName(ExpressionAST* options,
+                              DataMemberDescription& description) -> bool {
+    auto name = reader_.contained(reader_.member(options, "name"));
+    if (!name) return false;
+    if (!*name) return true;
+    auto spelling = nameSpelling(*name);
+    if (!spelling || !unit_->preprocessor()->isIdentifier(*spelling))
+      return false;
+    description.name = unit_->control()->getIdentifier(*spelling);
+    return true;
+  }
+
+  [[nodiscard]] auto nameSpelling(ExpressionAST* name)
+      -> std::optional<std::string> {
+    auto scope = reader_.classScope(name);
+    if (!scope) return std::nullopt;
+    for (const auto& storage : dataMemberNameStorages) {
+      if (!qualifiedLookup(scope,
+                           unit_->control()->getIdentifier(storage.isUtf8)))
+        continue;
+      auto isUtf8 = reader_.boolean(reader_.member(name, storage.isUtf8));
+      if (!isUtf8) return std::nullopt;
+      return reader_.text(
+          reader_.member(name, *isUtf8 ? storage.utf8 : storage.ordinary));
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] auto readAlignment(ExpressionAST* options,
+                                   DataMemberDescription& description) -> bool {
+    auto alignment = reader_.contained(reader_.member(options, "alignment"));
+    if (!alignment) return false;
+    if (!*alignment) return true;
+    description.alignment = reader_.integer(*alignment);
+    return description.alignment.has_value();
+  }
+
+  [[nodiscard]] auto readBitWidth(ExpressionAST* options,
+                                  DataMemberDescription& description) -> bool {
+    auto width = reader_.contained(reader_.member(options, "bit_width"));
+    if (!width) return false;
+    if (!*width) return true;
+    description.bitWidth = reader_.integer(*width);
+    return description.bitWidth.has_value();
+  }
+
+  [[nodiscard]] auto readAnnotations(ExpressionAST* options,
+                                     DataMemberDescription& description)
+      -> bool {
+    auto annotations = reader_.member(options, "annotations");
+    auto range = reader_.address(annotations);
+    if (!range) return false;
+    auto reflections = reflectionsOf(unit_, scope_, interpreter_,
+                                     annotations->type, std::move(range));
+    if (!reflections) return false;
+    auto traits = unit_->typeTraits();
+    for (const auto& reflection : *reflections) {
+      auto type = reflectedEntityType(*reflection, traits);
+      if (!type || !traits.is_object(type) || traits.is_array(type))
+        return false;
+      auto constant = constantOf(unit_, scope_, interpreter_, reflection);
+      if (!constant) return false;
+      description.annotations.push_back(*constant);
+    }
+    return true;
+  }
+
+  [[nodiscard]] auto isValid(const DataMemberDescription& description) const
+      -> bool {
+    if (!description.name &&
+        (!description.bitWidth || !description.annotations.empty()))
+      return false;
+    if (description.bitWidth && !isValidBitField(description)) return false;
+    if (!description.alignment) return true;
+    if (!isAlignmentValue(*description.alignment)) return false;
+    auto natural = layoutQuery(unit_, WellKnownName::T_ALIGNMENT_OF,
+                               Meta{description.type}, nullptr);
+    auto alignment = natural ? std::get_if<ConstInt>(&*natural) : nullptr;
+    return alignment &&
+           std::uintmax_t(*description.alignment) >= alignment->toUIntMax();
+  }
+
+  [[nodiscard]] auto isValidBitField(
+      const DataMemberDescription& description) const -> bool {
+    auto traits = unit_->typeTraits();
+    auto type = description.type;
+    if (!traits.is_integral(type) && !traits.is_enum(type)) return false;
+    if (description.alignment || description.noUniqueAddress) return false;
+    if (*description.bitWidth < 0) return false;
+    if (*description.bitWidth == 0 && description.name) return false;
+    if (description.name) return true;
+    return !traits.is_const(type) && !traits.is_volatile(type);
+  }
+
+  TranslationUnit* unit_;
+  ScopeSymbol* scope_;
+  ASTInterpreter* interpreter_;
+  ConstantObjectReader reader_;
+};
+
+[[nodiscard]] auto dataMemberSpec(TranslationUnit* unit, ScopeSymbol* scope,
+                                  ASTInterpreter* interpreter,
+                                  FunctionSymbol* function,
+                                  const ConstValue& type)
+    -> std::optional<ConstValue> {
+  auto reflection = reflectedValue(type);
+  if (!interpreter || !function || !reflection) return std::nullopt;
+  auto description = DataMemberSpecification{unit, scope, interpreter}.describe(
+      Reflection::type(*reflection), function->parameters()[1]);
+  if (!description) return std::nullopt;
+  return std::make_shared<Meta>(std::move(description));
+}
+
 struct RangeQuerySignature {
   const Type* result = nullptr;
   std::size_t leadingReflections = 0;
@@ -1924,6 +2238,7 @@ struct RangeQuerySignature {
       return RangeQuerySignature{boolean, 2};
     case WellKnownName::T_SUBSTITUTE:
     case WellKnownName::T_INVOKE_RESULT:
+    case WellKnownName::T_DEFINE_AGGREGATE:
       return RangeQuerySignature{info, 1};
     case WellKnownName::T_COMMON_TYPE:
     case WellKnownName::T_COMMON_REFERENCE:
@@ -1968,6 +2283,16 @@ struct RangeQuerySignature {
   if (!parameter) return false;
   auto pattern = type_cast<FunctionType>(primary->type());
   return pattern && pattern->returnType() == parameter->type();
+}
+
+[[nodiscard]] auto hasDataMemberSpecSignature(const TypeTraits& traits,
+                                              const FunctionType* type)
+    -> bool {
+  auto info = traits.control()->getBuiltinMetaInfoType();
+  const auto& parameters = type->parameterTypes();
+  return type->returnType() == info && parameters.size() == 2 &&
+         parameters[0] == info && type_cast<ClassType>(parameters[1]) &&
+         traits.is_std_meta_type(parameters[1], "data_member_options");
 }
 
 [[nodiscard]] auto hasIndexedTraitSignature(const FunctionType* type,
@@ -2072,6 +2397,103 @@ struct RangeQuerySignature {
   }
 }
 
+[[nodiscard]] auto enclosingParameterAndClassScopes(ScopeSymbol* scope)
+    -> std::vector<Symbol*> {
+  std::vector<Symbol*> result;
+  for (; scope; scope = scope->parent()) {
+    Symbol* owner = Binder::functionOfBody(scope);
+    if (!owner) owner = symbol_cast<ClassSymbol>(scope);
+    if (!owner) continue;
+    if (result.empty() || result.back() != owner) result.push_back(owner);
+  }
+  return result;
+}
+
+[[nodiscard]] auto isEnclosedBy(ScopeSymbol* scope, ScopeSymbol* enclosing)
+    -> bool {
+  for (; scope; scope = scope->parent())
+    if (scope == enclosing) return true;
+  return false;
+}
+
+class AggregateDefinition {
+ public:
+  AggregateDefinition(TranslationUnit* unit, ASTInterpreter* interpreter)
+      : unit_(unit), interpreter_(interpreter) {}
+
+  [[nodiscard]] auto define(const Meta& classType,
+                            const std::vector<std::shared_ptr<Meta>>& members)
+      -> bool {
+    auto type = std::get_if<const Type*>(&classType.value);
+    auto cls = type ? type_cast<ClassType>(*type) : nullptr;
+    if (!cls) return false;
+    auto traits = unit_->typeTraits();
+    if (traits.is_complete(cls)) return false;
+    std::vector<std::shared_ptr<DataMemberDescription>> descriptions;
+    for (const auto& member : members) {
+      auto description =
+          std::get_if<std::shared_ptr<DataMemberDescription>>(&member->value);
+      if (!description) return false;
+      if (!isCompleteMemberType((*description)->type)) return false;
+      if (!introducesDistinctName(descriptions, **description)) return false;
+      descriptions.push_back(*description);
+    }
+    auto block = interpreter_->constevalBlock();
+    if (!block || !block->symbol) return false;
+    auto classSymbol = cls->symbol();
+    if (!isProducedIn(block, classSymbol)) return false;
+    auto layout = Binder{unit_}.defineAggregate(classSymbol, descriptions,
+                                                block->constevalLoc);
+    if (layout.has_value()) return true;
+    unit_->error(block->constevalLoc, layout.error());
+    return false;
+  }
+
+ private:
+  [[nodiscard]] auto isCompleteMemberType(const Type* type) const -> bool {
+    auto traits = unit_->typeTraits();
+    if (traits.is_reference(type)) return true;
+    return completeTraitType(traits, type) && traits.is_complete(type);
+  }
+
+  [[nodiscard]] static auto introducesDistinctName(
+      const std::vector<std::shared_ptr<DataMemberDescription>>& preceding,
+      const DataMemberDescription& member) -> bool {
+    if (!member.name) return true;
+    for (const auto& other : preceding) {
+      if (other->name != member.name) continue;
+      if (other->name->name() != "_") return false;
+    }
+    return true;
+  }
+
+  [[nodiscard]] auto isProducedIn(ConstevalBlockDeclarationAST* block,
+                                  ClassSymbol* classSymbol) const -> bool {
+    auto blockScope = block->symbol->parent();
+    if (isEnclosedBy(blockScope, classSymbol)) {
+      unit_->error(block->constevalLoc,
+                   std::format("consteval-block-declaration producing an "
+                               "injected declaration for '{}' is enclosed by "
+                               "a scope associated with it",
+                               to_diag_string(classSymbol->type())));
+      return false;
+    }
+    if (enclosingParameterAndClassScopes(blockScope) ==
+        enclosingParameterAndClassScopes(classSymbol->parent()))
+      return true;
+    unit_->error(block->constevalLoc,
+                 std::format("a function parameter scope or class scope "
+                             "intervenes between the "
+                             "consteval-block-declaration and the scope to "
+                             "which '{}' belongs",
+                             to_diag_string(classSymbol->type())));
+    return false;
+  }
+
+  TranslationUnit* unit_;
+  ASTInterpreter* interpreter_;
+};
+
 [[nodiscard]] auto rangeQuery(TranslationUnit* unit, WellKnownName builtin,
                               std::span<const ConstValue> arguments,
                               ScopeSymbol* scope, ASTInterpreter* interpreter,
@@ -2095,6 +2517,14 @@ struct RangeQuerySignature {
   }
   auto elements = reflectionsOf(unit, scope, interpreter, rangeType, *range);
   if (!elements) return std::nullopt;
+  if (builtin == WellKnownName::T_DEFINE_AGGREGATE) {
+    auto classType = reflectedValue(arguments.front());
+    if (classType &&
+        AggregateDefinition{unit, interpreter}.define(*classType, *elements))
+      return arguments.front();
+    interpreter->abortEvaluation();
+    return std::nullopt;
+  }
   if (builtin == WellKnownName::T_CAN_SUBSTITUTE ||
       builtin == WellKnownName::T_SUBSTITUTE) {
     auto subject = reflectedValue(arguments.front());
@@ -2477,6 +2907,10 @@ auto Reflection::builtin(FunctionSymbol* function) const -> WellKnownName {
     return hasResultProducerSignature(function, name, control)
                ? name
                : WellKnownName::T_NONE;
+  if (name == WellKnownName::T_DATA_MEMBER_SPEC)
+    return hasDataMemberSpecSignature(unit_->typeTraits(), type)
+               ? name
+               : WellKnownName::T_NONE;
   const Type* result = nullptr;
   std::size_t parameterCount = 1;
   switch (name) {
@@ -2653,6 +3087,7 @@ auto Reflection::builtin(FunctionSymbol* function) const -> WellKnownName {
     case WellKnownName::T_IS_CONCEPT:
     case WellKnownName::T_IS_NONSTATIC_DATA_MEMBER:
     case WellKnownName::T_IS_BIT_FIELD:
+    case WellKnownName::T_IS_DATA_MEMBER_SPEC:
     case WellKnownName::T_IS_MUTABLE_MEMBER:
     case WellKnownName::T_HAS_DEFAULT_MEMBER_INITIALIZER:
     case WellKnownName::T_IS_TRIVIALLY_COPYABLE_TYPE:
@@ -2871,6 +3306,9 @@ auto Reflection::call(WellKnownName builtin,
         interpreter ? interpreter->evaluationPoint() : SourceLocation{},
         evaluationScope);
   }
+  if (builtin == WellKnownName::T_DATA_MEMBER_SPEC)
+    return dataMemberSpec(unit_, evaluationScope, interpreter, function,
+                          arguments.front());
   if (builtin == WellKnownName::T_VIA)
     return accessContextVia(unit_, arguments.front(), interpreter, object);
   if (builtin == WellKnownName::T_SYMBOL_OF ||
@@ -2894,6 +3332,11 @@ auto Reflection::call(WellKnownName builtin,
   if (arguments.size() == 2 && isAccessContextQuery(builtin))
     return accessContextQuery(unit_, builtin, reflection, symbol, arguments[1],
                               evaluationScope, interpreter);
+  if (builtin == WellKnownName::T_IS_DATA_MEMBER_SPEC)
+    return describedDataMember(reflection) != nullptr;
+  if (auto description = describedDataMember(reflection);
+      description && builtin == WellKnownName::T_IS_BIT_FIELD)
+    return description->bitWidth.has_value();
   if (auto predicate = entityPredicate(traits, builtin, symbol))
     return *predicate;
   switch (builtin) {
@@ -2922,7 +3365,8 @@ auto Reflection::call(WellKnownName builtin,
       return sourceLocationOf(unit_, interpreter, function, reflection, symbol);
     case WellKnownName::T_IS_COMPLETE_TYPE: {
       auto type = Reflection::type(reflection);
-      return type && traits.is_complete(type);
+      return type && completeTraitType(traits, type) &&
+             traits.is_complete(type);
     }
     case WellKnownName::T_IS_ENUMERABLE_TYPE:
       return traits.is_enumerable(Reflection::type(reflection));
@@ -3055,6 +3499,19 @@ auto Reflection::hash(const Meta& reflection) -> std::size_t {
   if (auto object =
           std::get_if<std::shared_ptr<ConstAddress>>(&reflection.value))
     return *object ? (*object)->objectHash() : 0;
+  if (auto description = std::get_if<std::shared_ptr<DataMemberDescription>>(
+          &reflection.value)) {
+    auto seed = std::hash<const Type*>{}((*description)->type);
+    hash_combine(seed, std::hash<const Identifier*>{}((*description)->name));
+    hash_combine(seed,
+                 std::hash<std::optional<int>>{}((*description)->alignment));
+    hash_combine(seed,
+                 std::hash<std::optional<int>>{}((*description)->bitWidth));
+    hash_combine(seed, std::hash<bool>{}((*description)->noUniqueAddress));
+    for (const auto& annotation : (*description)->annotations)
+      hash_combine(seed, hash(annotation));
+    return seed;
+  }
   const auto& value = std::get<Meta::ConstExpr>(reflection.value);
   auto seed = std::hash<const Type*>{}(value.type);
   hash_combine(seed, hash_value(value.value).value_or(0));
@@ -3072,6 +3529,15 @@ auto Reflection::equal(const Meta& left, const Meta& right) -> bool {
   if (auto object = std::get_if<std::shared_ptr<ConstAddress>>(&left.value)) {
     const auto& other = std::get<std::shared_ptr<ConstAddress>>(right.value);
     return *object && other && (*object)->sameObject(*other);
+  }
+  if (auto description =
+          std::get_if<std::shared_ptr<DataMemberDescription>>(&left.value)) {
+    const auto& a = **description;
+    const auto& b =
+        *std::get<std::shared_ptr<DataMemberDescription>>(right.value);
+    return a.type == b.type && a.name == b.name && a.alignment == b.alignment &&
+           a.bitWidth == b.bitWidth && a.noUniqueAddress == b.noUniqueAddress &&
+           std::ranges::equal(a.annotations, b.annotations, equal);
   }
   const auto& a = std::get<Meta::ConstExpr>(left.value);
   const auto& b = std::get<Meta::ConstExpr>(right.value);

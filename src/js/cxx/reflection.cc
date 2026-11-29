@@ -46,7 +46,9 @@ constexpr int ConstStorageSlotBase = ConstObjectSlotBase + 6;
 
 constexpr int MetaSlotBase = ConstStorageSlotBase + 4;
 
-constexpr int ConstAddressSlotBase = MetaSlotBase + 1;
+constexpr int DataMemberDescriptionSlotBase = MetaSlotBase + 1;
+
+constexpr int ConstAddressSlotBase = DataMemberDescriptionSlotBase + 6;
 
 constexpr int ConstLabelAddressSlotBase = ConstAddressSlotBase + 18;
 
@@ -15735,6 +15737,20 @@ auto readMisc(std::intptr_t handle, int slot) -> double {
       return static_cast<double>(
           reinterpret_cast<std::intptr_t>(self->backingArray().get()));
     }
+    case DataMemberDescriptionSlotBase + 0: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Type*>(self->type)));
+    }
+    case DataMemberDescriptionSlotBase + 1: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Name*>(self->name)));
+    }
+    case DataMemberDescriptionSlotBase + 4: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return static_cast<double>(self->noUniqueAddress);
+    }
     case ConstAddressSlotBase + 0: {
       auto self = reinterpret_cast<const ::cxx::ConstAddress*>(handle);
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
@@ -16297,9 +16313,26 @@ auto readMiscVal(std::intptr_t handle, int slot) -> val {
                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
                            std::get<4>(self->value).get()))));
             break;
+          case 5:
+            result.set("value",
+                       val(static_cast<double>(reinterpret_cast<std::intptr_t>(
+                           std::get<5>(self->value).get()))));
+            break;
         }
         return result;
       }();
+    }
+    case DataMemberDescriptionSlotBase + 2: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return optionalValue(self->alignment, [&](const auto& item) {
+        return val(static_cast<double>(item));
+      });
+    }
+    case DataMemberDescriptionSlotBase + 3: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return optionalValue(self->bitWidth, [&](const auto& item) {
+        return val(static_cast<double>(item));
+      });
     }
   }
   cxx_runtime_error("unknown model slot");
@@ -16319,6 +16352,10 @@ auto readMiscSize(std::intptr_t handle, std::intptr_t unit, int slot) -> int {
       auto self = reinterpret_cast<const ::cxx::ConstObject*>(handle);
       return static_cast<int>(std::size(self->transparentMemberPositions()));
     }
+    case DataMemberDescriptionSlotBase + 5: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      return static_cast<int>(std::size(self->annotations));
+    }
     case ConstAddressSlotBase + 8: {
       auto self = reinterpret_cast<const ::cxx::ConstAddress*>(handle);
       return static_cast<int>(std::size(self->subobjectPath()));
@@ -16335,6 +16372,12 @@ auto readMiscItem(std::intptr_t handle, std::intptr_t unit, int slot, int index)
       const auto& container = self->transparentMemberPositions();
       const auto& item = *std::next(std::begin(container), index);
       return static_cast<double>(item);
+    }
+    case DataMemberDescriptionSlotBase + 5: {
+      auto self = reinterpret_cast<const ::cxx::DataMemberDescription*>(handle);
+      const auto& container = self->annotations;
+      const auto& item = *std::next(std::begin(container), index);
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(&(item)));
     }
   }
   cxx_runtime_error("unknown model slot");

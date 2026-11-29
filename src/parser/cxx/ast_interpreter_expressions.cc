@@ -1764,12 +1764,7 @@ auto ASTInterpreter::absentFieldPath(const std::shared_ptr<ConstObject>& object,
   auto definition = type ? type->definition() : nullptr;
   auto classPath = definition ? definition->subobjectPath(field) : std::nullopt;
   if (!classPath) return std::vector<Symbol*>{field};
-  std::vector<Symbol*> path;
-  for (auto member : *classPath) {
-    if (symbol_cast<BaseClassSymbol>(member)) path.push_back(member);
-  }
-  path.push_back(field);
-  return path;
+  return classPath;
 }
 
 auto ASTInterpreter::subobjectDestination(

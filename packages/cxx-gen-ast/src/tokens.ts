@@ -570,6 +570,9 @@ export const WELL_KNOWN_NAMES: string[] = [
   "exception",
   "_S_exception_cvt_to_utf8",
   "_S_exception_cvt_from_utf8",
+  "data_member_spec",
+  "is_data_member_spec",
+  "define_aggregate",
 ];
 
 export const BUILTIN_TEMPLATES: string[] = [

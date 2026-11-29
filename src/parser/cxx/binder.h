@@ -420,6 +420,11 @@ class Binder {
   };
 
   void complete(ClassSpecifierAST* ast, DeferredMemberContexts deferred = {});
+
+  [[nodiscard]] auto defineAggregate(
+      ClassSymbol* classSymbol,
+      std::span<const std::shared_ptr<DataMemberDescription>> members,
+      SourceLocation location) -> std::expected<bool, std::string>;
   void completeFieldInitializers(ClassSymbol* classSymbol);
   void refreshImplicitExceptionSpecifications(ClassSymbol* classSymbol);
   void completeDeferredImplicitExceptionSpecification(FunctionSymbol* fn);
@@ -570,7 +575,7 @@ class Binder {
                                                SourceLocation loc);
   void attachSynthesizedBody(FunctionSymbol* function, UnqualifiedIdAST* id,
                              FunctionBodyAST* body);
-  void completeClosureType(ClassSymbol* classSymbol);
+  void complete(ClassSymbol* classSymbol);
 
   void bind(ParameterDeclarationClauseAST* ast);
 

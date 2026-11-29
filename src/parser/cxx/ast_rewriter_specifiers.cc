@@ -931,6 +931,12 @@ auto ASTRewriter::SpecifierVisitor::instantiateClassDeclaration(
   auto declared = pattern->declaredSymbol;
   if (!declared) return false;
 
+  if (rewrite.pastingCheckedBody_) {
+    rewrite.adoptPastedSymbol(declared);
+    copy->symbol = declared;
+    return true;
+  }
+
   auto owner = declared->parent();
   auto scope = symbol_cast<ScopeSymbol>(rewrite.remapSymbol(owner));
 
@@ -1083,8 +1089,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(EnumSpecifierAST* ast)
   if (rewrite.pastingCheckedBody_ && ast->symbol) {
     rewrite.adoptPastedSymbol(ast->symbol);
     for (auto enumerator : ListView{ast->enumeratorList}) {
-      if (enumerator->symbol && enumerator->symbol->parent() != ast->symbol)
-        rewrite.adoptPastedSymbol(enumerator->symbol);
+      if (enumerator->symbol) rewrite.adoptPastedSymbol(enumerator->symbol);
     }
     return ast;
   }
