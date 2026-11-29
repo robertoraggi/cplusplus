@@ -1255,6 +1255,7 @@ auto ASTInterpreter::addressedElement(Value* storage,
       if constexpr (std::is_const_v<Value>) {
         storage = (*object)->subobject(*symbol);
       } else {
+        gatherAnonymousMember(*object, *symbol);
         storage = (*object)->mutableSubobject(*symbol);
         if (!storage && constructsAtAddress_ && isUnionMember(*symbol))
           storage = (*object)->addMember(*symbol, IndeterminateValue{});
