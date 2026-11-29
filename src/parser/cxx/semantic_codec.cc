@@ -1912,7 +1912,7 @@ void SemanticEncoder::writeTypeTypeParameterType(
   out.varI32(static_cast<std::int32_t>(self->index()));
   // depth
   out.varI32(static_cast<std::int32_t>(self->depth()));
-  // isPack
+  // isParameterPack
   out.boolean(self->isParameterPack());
 }
 
@@ -1923,7 +1923,7 @@ void SemanticEncoder::writeTypeTemplateTypeParameterType(
   out.varI32(static_cast<std::int32_t>(self->index()));
   // depth
   out.varI32(static_cast<std::int32_t>(self->depth()));
-  // isPack
+  // isParameterPack
   out.boolean(self->isParameterPack());
   // templateParameters
   out.varU32(static_cast<std::uint32_t>(

@@ -48,9 +48,17 @@ class Type {
   [[nodiscard]] auto dependence() const -> Dependence { return dependence_; }
   void setDependence(Dependence dependence) const { dependence_ = dependence; }
 
+  [[nodiscard]] auto isComparedByIdentity() const -> bool {
+    return comparedByIdentity_;
+  }
+  void setComparedByIdentity(bool comparedByIdentity) {
+    comparedByIdentity_ = comparedByIdentity;
+  }
+
  private:
   TypeKind kind_;
   mutable Dependence dependence_ = Dependence::kUnexamined;
+  bool comparedByIdentity_ = true;
 };
 
 class BuiltinVaListType final : public Type {

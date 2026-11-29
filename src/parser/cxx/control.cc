@@ -81,6 +81,111 @@ struct TypeFieldsHash {
   }
 };
 
+[[nodiscard]] auto comparedByIdentity(const Type* type) -> bool {
+  return !type || type->isComparedByIdentity();
+}
+
+struct ComparedByIdentity {
+  [[nodiscard]] auto operator()(const Type*) const -> bool { return true; }
+
+  [[nodiscard]] auto operator()(const QualType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const BoundedArrayType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const UnboundedArrayType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const PointerType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const LvalueReferenceType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const RvalueReferenceType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const PackExpansionType* type) const -> bool {
+    return comparedByIdentity(type->pattern());
+  }
+
+  [[nodiscard]] auto operator()(const VectorType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const ComplexType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const AtomicType* type) const -> bool {
+    return comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const FunctionType* type) const -> bool {
+    if (std::holds_alternative<ExpressionAST*>(type->exceptionSpecification()))
+      return false;
+    if (!comparedByIdentity(type->returnType())) return false;
+    return std::ranges::all_of(type->parameterTypes(), comparedByIdentity);
+  }
+
+  [[nodiscard]] auto operator()(const MemberObjectPointerType* type) const
+      -> bool {
+    return comparedByIdentity(type->classType()) &&
+           comparedByIdentity(type->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const MemberFunctionPointerType* type) const
+      -> bool {
+    return comparedByIdentity(type->classType()) &&
+           comparedByIdentity(type->functionType());
+  }
+
+  [[nodiscard]] auto operator()(const TemplateTypeParameterType* type) const
+      -> bool {
+    return std::ranges::all_of(type->templateParameters(), comparedByIdentity);
+  }
+
+  [[nodiscard]] auto operator()(const DecltypeType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedNameType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedBoundedArrayType*) const
+      -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedUnderlyingType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedPackIndexType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedBuiltinType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedBitIntType*) const -> bool {
+    return false;
+  }
+
+  [[nodiscard]] auto operator()(const UnresolvedVectorType*) const -> bool {
+    return false;
+  }
+};
+
 template <typename T>
 class InternSet {
  public:
@@ -155,6 +260,8 @@ template <typename T, typename... Args>
   };
   if (auto type = types.find(hash, matches)) return type;
   auto type = arena.make<T>(std::move(probe));
+  type->setComparedByIdentity(
+      visit(ComparedByIdentity{}, static_cast<const Type*>(type)));
   types.insert(type, hash);
   return type;
 }
@@ -931,11 +1038,11 @@ auto Control::getTypeParameterType(int index, int depth, bool isParameterPack)
 }
 
 auto Control::getTemplateTypeParameterType(
-    int index, int depth, bool isPack,
+    int index, int depth, bool isParameterPack,
     std::vector<const Type*> templateParameters)
     -> const TemplateTypeParameterType* {
   return internType(d->typeArena, d->templateTypeParameterTypes, index, depth,
-                    isPack, std::move(templateParameters));
+                    isParameterPack, std::move(templateParameters));
 }
 
 auto Control::getTemplateTypeParameterSpecializationType(
