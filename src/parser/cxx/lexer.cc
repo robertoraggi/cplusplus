@@ -686,6 +686,12 @@ auto Lexer::skipSpaces() -> bool {
   tokenStartOfLine_ = startOfLine_;
 
   while (pos_ != end_) {
+    if (auto spliced = skipSlash(pos_, end_); spliced != pos_) {
+      pos_ = spliced;
+      currentChar_ = peekNext(pos_, end_);
+      continue;
+    }
+
     if (*pos_ == ' ' || *pos_ == '\t') {
       tokenLeadingSpace_ = true;
       do {
