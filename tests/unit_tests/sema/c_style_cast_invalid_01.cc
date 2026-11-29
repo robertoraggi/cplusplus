@@ -1,4 +1,4 @@
-// RUN: %cxx --target=arm64-apple-macosx -std=c++17 -verify -fsyntax-only %s
+// RUN: %cxx --target=arm64-apple-macosx -std=c++20 -verify -fsyntax-only %s
 
 struct S {};
 struct T {
@@ -7,7 +7,10 @@ struct T {
 
 int from_class() { return (int)S(); }  // expected-error {{invalid C-style cast of 'S' to 'int'}}
 int* from_double(double d) { return (int*)d; }  // expected-error {{invalid C-style cast of 'double' to 'int*'}}
-T to_class(int i) { return (T)i; }  // expected-error {{invalid C-style cast of 'int' to 'T'}}
+struct U {
+  U(int, int);
+};
+U to_class(int i) { return (U)i; }  // expected-error {{invalid C-style cast of 'int' to 'U'}}
 
 bool negate_class() { return !S(); }  // expected-error {{invalid argument type 'S' to unary expression}}
 

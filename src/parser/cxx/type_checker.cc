@@ -4582,6 +4582,9 @@ struct TypeChecker::Visitor::CheckStaticCast {
   [[nodiscard]] auto castsToReference() -> bool;
   [[nodiscard]] auto bindReference() -> bool;
   [[nodiscard]] auto castsToPrvalue() -> bool;
+  [[nodiscard]] auto initializesAggregateFromParens() -> bool;
+  [[nodiscard]] auto convertsToFirstAggregateElement(ClassSymbol* classSymbol)
+      -> bool;
   [[nodiscard]] auto castsBetweenScalars() -> bool;
   [[nodiscard]] auto castsPointerToDerived() -> bool;
   [[nodiscard]] auto castsVoidPointerToObject() -> bool;
@@ -4710,8 +4713,39 @@ auto TypeChecker::Visitor::CheckStaticCast::castsToPrvalue() -> bool {
   if (!traits.is_class_or_union(traits.remove_cv(targetType))) return false;
 
   visitor.stdconv_.setAccessingScope(visitor.scope());
-  return visitor.stdconv_.constructClassByDirectInitialization(expression,
-                                                               targetType);
+  if (visitor.stdconv_.constructClassByDirectInitialization(expression,
+                                                            targetType))
+    return true;
+
+  return initializesAggregateFromParens();
+}
+
+auto TypeChecker::Visitor::CheckStaticCast::initializesAggregateFromParens()
+    -> bool {
+  auto unit = visitor.check.unit_;
+  auto classType = unqualified_cast<ClassType>(traits.remove_cv(targetType));
+  if (!classType || !classType->symbol()) return false;
+  if (!traits.is_aggregate(classType)) return false;
+  if (!convertsToFirstAggregateElement(classType->definition())) return false;
+
+  auto arena = unit->arena();
+  auto loc = expression->firstSourceLocation();
+  ExpressionAST* initializer = ParenInitializerAST::create(
+      arena, loc, make_list_node<ExpressionAST>(arena, expression), loc, {},
+      ValueCategory::kPrValue, nullptr);
+  (void)visitor.check.check_class_initializer(targetType, initializer, loc);
+  expression = initializer;
+  return true;
+}
+
+auto TypeChecker::Visitor::CheckStaticCast::convertsToFirstAggregateElement(
+    ClassSymbol* classSymbol) -> bool {
+  auto elements = traits.aggregate_elements(classSymbol);
+  if (elements.empty()) return false;
+  auto sequence = visitor.stdconv_.computeConversionSequence(
+      expression, traits.aggregate_element_type(elements.front()));
+  return sequence.form == ConversionSequenceForm::kStandard ||
+         sequence.form == ConversionSequenceForm::kUserDefined;
 }
 
 auto TypeChecker::Visitor::CheckStaticCast::castsBetweenScalars() -> bool {
