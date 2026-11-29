@@ -621,6 +621,7 @@ struct Substitution::CollectRawTemplateArgument {
 };
 
 [[nodiscard]] auto appliesTypeOperators(TypeIdAST* typeId) -> bool {
+  if (typeId->typeSpecifierList && typeId->typeSpecifierList->next) return true;
   auto declarator = typeId->declarator;
   if (!declarator) return false;
   if (declarator->ptrOpList || declarator->declaratorChunkList) return true;
