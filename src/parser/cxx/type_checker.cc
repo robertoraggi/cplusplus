@@ -959,20 +959,11 @@ void TypeChecker::Visitor::operator()(ObjectLiteralExpressionAST* ast) {
   if (auto unbounded = type_cast<UnboundedArrayType>(ast->type)) {
     if (ast->bracedInitList) {
       auto elementType = unbounded->elementType();
-      const auto isCharElem = type_cast<CharType>(elementType) ||
-                              type_cast<SignedCharType>(elementType) ||
-                              type_cast<UnsignedCharType>(elementType);
-
-      if (isCharElem && ast->bracedInitList->expressionList &&
-          !ast->bracedInitList->expressionList->next) {
-        if (auto strLit = ast_cast<StringLiteralExpressionAST>(
-                ast->bracedInitList->expressionList->value)) {
-          if (auto srcArray = type_cast<BoundedArrayType>(strLit->type)) {
-            ast->type =
-                control()->getBoundedArrayType(elementType, srcArray->size());
-          }
-        }
-      }
+      if (auto stringInit = stringLiteralInitialization(
+              traits, unbounded, singleInitializerClause(ast->bracedInitList));
+          stringInit && stringInit->compatible)
+        ast->type = control()->getBoundedArrayType(elementType,
+                                                   stringInit->elementCount);
 
       if (type_cast<UnboundedArrayType>(ast->type)) {
         size_t count = 0;

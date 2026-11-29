@@ -271,13 +271,6 @@ struct InitializationSequence {
 void reportRejectedConstructors(InitContext& ctx,
                                 const ConstructorResult& resolution);
 
-void applyArgumentConversion(TypeChecker& checker,
-                             const ImplicitConversionSequence& conversion,
-                             ExpressionAST*& argument) {
-  checker.initializeBracedArgument(argument, conversion.destinationType);
-  checker.applyImplicitConversion(conversion, argument);
-}
-
 void applyInitializerConversions(
     TypeChecker& checker, ExpressionAST* initializer,
     List<ExpressionAST*>** arguments,
@@ -287,8 +280,11 @@ void applyInitializerConversions(
   if (slot) {
     std::size_t index = 0;
     for (auto it = *slot; it && index < conversions.size();
-         it = it->next, ++index)
-      applyArgumentConversion(checker, conversions[index], it->value);
+         it = it->next, ++index) {
+      checker.initializeBracedArgument(it->value,
+                                       conversions[index].destinationType);
+      checker.applyImplicitConversion(conversions[index], it->value);
+    }
     return;
   }
   if (conversions.empty()) return;
@@ -323,8 +319,7 @@ struct AggregateInitGuard {
                                                     const Type* destinationType,
                                                     ExpressionAST* source)
     -> bool {
-  auto init = stringLiteralInitialization(ctx.traits, ctx.isCxx(),
-                                          destinationType, source);
+  auto init = stringLiteralInitialization(ctx.traits, destinationType, source);
   if (!init) return false;
 
   if (!init->compatible) {
@@ -784,7 +779,7 @@ auto AggregateInitializerBuilder::appertains(ExpressionAST* clause,
 
   if (!clause->type) return true;
   if (auto stringInit =
-          stringLiteralInitialization(traits_, isCxx(), elementType, clause);
+          stringLiteralInitialization(traits_, elementType, clause);
       stringInit && stringInit->compatible)
     return true;
   if (traits_.is_compatible(traits_.remove_cv(clause->type),
@@ -1909,7 +1904,7 @@ auto ListInitChecker::computeBullet(const Type* targetType,
       return ListInitializationBullet::kAggregateFromSameOrDerivedElement;
   }
 
-  if (stringLiteralInitialization(ctx.traits, ctx.isCxx(), type, element))
+  if (stringLiteralInitialization(ctx.traits, type, element))
     return ListInitializationBullet::kCharacterArrayFromStringLiteral;
 
   if (initializesLanesFromValue(type, element))
@@ -2059,7 +2054,7 @@ auto ListInitChecker::referenceFromPrvalue(const Type* type,
           type_cast<UnboundedArrayType>(ctx.traits.remove_cv(referencedType))) {
     std::size_t elementCount = 0;
     if (auto stringInit = stringLiteralInitialization(
-            ctx.traits, ctx.isCxx(), unbounded, singleInitializerClause(ast));
+            ctx.traits, unbounded, singleInitializerClause(ast));
         stringInit && stringInit->compatible) {
       elementCount = stringInit->elementCount;
     } else if (auto plan =
@@ -2733,7 +2728,7 @@ auto InitializationEngine::compute(const InitializedEntity& entity,
 
   const auto destinationType = ctx.traits.remove_cv(entity.type());
 
-  if (stringLiteralInitialization(ctx.traits, ctx.isCxx(), destinationType,
+  if (stringLiteralInitialization(ctx.traits, destinationType,
                                   initializer.singleExpression())) {
     sequence.bullet = InitializationBullet::kCharacterArrayFromStringLiteral;
     return sequence;
@@ -3414,7 +3409,8 @@ auto isWholeArrayCopy(const TypeTraits& traits, ExpressionAST* expression,
   if (!traits.is_array(arrayType)) return false;
   if (ast_cast<BracedInitListAST>(Initializer{expression}.clause()))
     return false;
-  if (ast_cast<StringLiteralExpressionAST>(Initializer{expression}.clause()))
+  if (stringLiteralInitialization(traits, arrayType,
+                                  Initializer{expression}.clause()))
     return false;
   return traits.remove_cv(expression->type) == traits.remove_cv(arrayType);
 }
@@ -3669,19 +3665,20 @@ auto listReferenceBindingElement(TypeTraits& traits, const Type* referencedType,
   return nullptr;
 }
 
-auto stringLiteralInitialization(const TypeTraits& traits, bool isCxx,
+auto stringLiteralInitialization(const TypeTraits& traits,
                                  const Type* destinationType,
                                  ExpressionAST* source)
     -> std::optional<StringLiteralInitialization> {
   if (!traits.is_array(destinationType)) return std::nullopt;
 
-  auto literal = ast_cast<StringLiteralExpressionAST>(source);
+  auto literal = ast_cast<StringLiteralExpressionAST>(stripParentheses(source));
   if (!literal || !literal->type) return std::nullopt;
 
   auto literalType = traits.remove_cv(traits.remove_reference(literal->type));
   if (!traits.is_array(literalType)) return std::nullopt;
 
   StringLiteralInitialization init;
+  init.literal = literal;
   init.destinationElementType =
       traits.remove_cv(traits.get_element_type(destinationType));
   init.sourceElementType =
@@ -3706,6 +3703,7 @@ auto stringLiteralInitialization(const TypeTraits& traits, bool isCxx,
 
   if (auto sourceArray = type_cast<BoundedArrayType>(literalType)) {
     init.elementCount = sourceArray->size();
+    const auto isCxx = traits.unit()->language() == LanguageKind::kCXX;
     init.minimumElements = isCxx ? init.elementCount : init.elementCount - 1;
   }
 

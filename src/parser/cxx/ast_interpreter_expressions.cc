@@ -1882,23 +1882,18 @@ auto ASTInterpreter::evaluateInitializer(
     std::shared_ptr<ConstAddress> destination) -> std::optional<ConstValue> {
   EvaluationScope evaluationScope{*this, initializer};
   auto arrayType = type_cast<BoundedArrayType>(traits.remove_cv(type));
-  auto literal = arrayType ? initializingStringLiteral(initializer) : nullptr;
-  if (literal) return stringLiteralArray(arrayType, literal);
+  auto arguments = Initializer{initializer}.arguments();
+  if (arrayType && arguments.size() == 1) {
+    if (auto stringInit =
+            stringLiteralInitialization(traits, arrayType, arguments.front()))
+      return stringLiteralArray(arrayType, stringInit->literal->literal);
+  }
 
   auto value = expression(initializer, std::move(destination));
   auto clause = Initializer{initializer}.clause();
   if (value && traits.is_class_or_union(type) && is_glvalue(clause))
     return completeEvaluation(cloneValue(*value));
   return completeEvaluation(std::move(value));
-}
-
-auto ASTInterpreter::initializingStringLiteral(ExpressionAST* initializer)
-    -> const StringLiteral* {
-  auto arguments = Initializer{initializer}.arguments();
-  if (arguments.size() != 1) return nullptr;
-  auto literal =
-      ast_cast<StringLiteralExpressionAST>(stripParentheses(arguments.front()));
-  return literal ? literal->literal : nullptr;
 }
 
 auto ASTInterpreter::stringLiteralArray(const BoundedArrayType* type,
@@ -5666,8 +5661,9 @@ auto ASTInterpreter::ExpressionVisitor::arrayValue(BracedInitListAST* ast,
     -> ExpressionResult {
   auto elementType = type->elementType();
 
-  if (auto literal = initializingStringLiteral(ast))
-    return interp.stringLiteralArray(type, literal);
+  if (auto stringInit = stringLiteralInitialization(
+          interp.traits, type, singleInitializerClause(ast)))
+    return interp.stringLiteralArray(type, stringInit->literal->literal);
 
   auto zero = interp.zeroInitialize(type);
   if (!zero) return std::nullopt;
@@ -5702,7 +5698,7 @@ auto ASTInterpreter::ExpressionVisitor::arrayValue(BracedInitListAST* ast,
     auto address = constructsInPlace ? interp.arrayElementDestination(
                                            destination, type, elementIndex - 1)
                                      : nullptr;
-    auto value = interp.expression(clause, address);
+    auto value = interp.initialValue(elementType, clause, address);
     if (!value) return std::nullopt;
     for (auto slot : slots) *slot = address ? *value : cloneValue(*value);
   }

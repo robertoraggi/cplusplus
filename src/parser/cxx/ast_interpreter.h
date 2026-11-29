@@ -208,9 +208,6 @@ class ASTInterpreter {
   [[nodiscard]] auto toOffset(const ConstValue& value) const
       -> std::optional<std::intmax_t>;
 
-  [[nodiscard]] static auto initializingStringLiteral(
-      ExpressionAST* initializer) -> const StringLiteral*;
-
   [[nodiscard]] auto stringLiteralArray(const BoundedArrayType* type,
                                         const StringLiteral* literal)
       -> ConstValue;

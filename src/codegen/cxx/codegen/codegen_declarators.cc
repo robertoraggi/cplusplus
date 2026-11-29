@@ -73,7 +73,7 @@ struct Codegen::MemInitializerVisitor {
   [[nodiscard]] auto operator()(BracedMemInitializerAST* ast)
       -> MemInitializerResult;
 
-  [[nodiscard]] auto copiesArrayElementwise(
+  [[nodiscard]] auto initializesArrayFromExpression(
       const Type* targetType, List<ExpressionAST*>* expressionList) const
       -> bool;
 
@@ -438,14 +438,14 @@ auto Codegen::MemInitializerVisitor::emitDelegationOrVirtualBaseInit(
   return {};
 }
 
-auto Codegen::MemInitializerVisitor::copiesArrayElementwise(
+auto Codegen::MemInitializerVisitor::initializesArrayFromExpression(
     const Type* targetType, List<ExpressionAST*>* expressionList) const
     -> bool {
   if (!targetType || !gen.traits.is_array(targetType)) return false;
   if (!expressionList || expressionList->next) return false;
-  return isWholeArrayCopy(gen.traits,
-                          Initializer{expressionList->value}.singleExpression(),
-                          targetType);
+  auto source = Initializer{expressionList->value}.singleExpression();
+  if (stringLiteralInitialization(gen.traits, targetType, source)) return true;
+  return isWholeArrayCopy(gen.traits, source, targetType);
 }
 
 auto Codegen::MemInitializerVisitor::emitSubobjectInit(
@@ -525,7 +525,8 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
   auto fieldPtr = gen.subobjectAddress(loc, thisPtr, classSymbol, symbol);
   if (!fieldPtr) return {};
 
-  if (!bracedInitList && copiesArrayElementwise(targetType, expressionList)) {
+  if (!bracedInitList &&
+      initializesArrayFromExpression(targetType, expressionList)) {
     gen.emitArrayInitialization(loc, fieldPtr, targetType, ast->constructor,
                                 expressionList->value);
     gen.addSubobjectCleanup(loc, fieldPtr, targetType, true);

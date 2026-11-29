@@ -96,6 +96,11 @@ auto TypeDeducer::boundFromInitializer(const UnboundedArrayType* ty,
   if (auto bracedInitList = Initializer{initializer}.bracedInitList())
     return boundFromBraced(ty, bracedInitList);
 
+  if (auto stringInit = stringLiteralInitialization(
+          ctx.traits, ty, Initializer{initializer}.singleExpression());
+      stringInit && stringInit->compatible)
+    return stringInit->elementCount;
+
   if (Initializer{initializer}.form() == InitializerForm::kParen) {
     auto elementCount = Initializer{initializer}.arguments().size();
     if (!elementCount) return std::nullopt;
@@ -113,7 +118,7 @@ auto TypeDeducer::boundFromBraced(const UnboundedArrayType* ty,
                                   BracedInitListAST* braced)
     -> std::optional<size_t> {
   if (auto stringInit = stringLiteralInitialization(
-          ctx.traits, ctx.isCxx(), ty, singleInitializerClause(braced));
+          ctx.traits, ty, singleInitializerClause(braced));
       stringInit && stringInit->compatible)
     return stringInit->elementCount;
 
