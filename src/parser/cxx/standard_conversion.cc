@@ -417,8 +417,7 @@ void StandardConversion::foldConstantReference(ExpressionAST*& expression) {
   auto scope = accessingScope();
   auto function = scope ? scope->enclosingFunctionOrSelf() : nullptr;
   if (!function || function == variable->enclosingFunction()) return;
-  auto closure = symbol_cast<ClassSymbol>(function->parent());
-  if (!closure || !closure->isClosureType()) return;
+  if (!traits.is_closure_type(function->parent())) return;
   if (!traits.is_usable_in_constant_expressions(variable, function)) return;
 
   auto address = arena_->make<ConstValue>(*variable->constValue());
