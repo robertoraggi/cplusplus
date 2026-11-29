@@ -1495,8 +1495,7 @@ auto ASTInterpreter::isUnionMember(const Symbol* symbol) -> bool {
 }
 
 auto ASTInterpreter::nominatesSubobject(ExpressionAST* ast) const -> bool {
-  while (auto nested = ast_cast<NestedExpressionAST>(ast))
-    ast = nested->expression;
+  ast = stripParentheses(ast);
   if (auto member = ast_cast<MemberExpressionAST>(ast))
     return member->accessOp == TokenKind::T_DOT;
   auto subscript = ast_cast<SubscriptExpressionAST>(ast);
@@ -1897,10 +1896,8 @@ auto ASTInterpreter::initializingStringLiteral(ExpressionAST* initializer)
     -> const StringLiteral* {
   auto arguments = Initializer{initializer}.arguments();
   if (arguments.size() != 1) return nullptr;
-  auto expression = arguments.front();
-  while (auto nested = ast_cast<NestedExpressionAST>(expression))
-    expression = nested->expression;
-  auto literal = ast_cast<StringLiteralExpressionAST>(expression);
+  auto literal =
+      ast_cast<StringLiteralExpressionAST>(stripParentheses(arguments.front()));
   return literal ? literal->literal : nullptr;
 }
 
@@ -2109,9 +2106,7 @@ auto ASTInterpreter::fieldAddress(const DesignatedObject& base,
 auto ASTInterpreter::designatedObjectAndAddress(ExpressionAST* ast,
                                                 bool throughPointer)
     -> DesignatedObject {
-  auto stripped = ast;
-  while (auto nested = ast_cast<NestedExpressionAST>(stripped))
-    stripped = nested->expression;
+  auto stripped = stripParentheses(ast);
 
   if (throughPointer && ast_cast<ThisExpressionAST>(stripped)) {
     auto result = designatedThis();
