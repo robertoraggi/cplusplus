@@ -221,13 +221,15 @@ struct OverloadSetDesignator {
   return nullptr;
 }
 
-[[nodiscard]] auto isDiscardedValueRead(ExpressionAST* expr) -> bool;
-
 struct DiscardedValueRead {
+  [[nodiscard]] auto reads(ExpressionAST* expr) -> bool {
+    return expr && visit(*this, expr);
+  }
+
   [[nodiscard]] auto operator()(ExpressionAST*) -> bool { return false; }
 
   [[nodiscard]] auto operator()(NestedExpressionAST* ast) -> bool {
-    return isDiscardedValueRead(ast->expression);
+    return reads(ast->expression);
   }
 
   [[nodiscard]] auto operator()(IdExpressionAST*) -> bool { return true; }
@@ -246,22 +248,17 @@ struct DiscardedValueRead {
   }
 
   [[nodiscard]] auto operator()(ConditionalExpressionAST* ast) -> bool {
-    if (!isDiscardedValueRead(ast->iftrueExpression)) return false;
-    return isDiscardedValueRead(ast->iffalseExpression);
+    if (!reads(ast->iftrueExpression)) return false;
+    return reads(ast->iffalseExpression);
   }
 
   [[nodiscard]] auto operator()(BinaryExpressionAST* ast) -> bool {
     if (ast->symbol) return false;
-    if (ast->op == TokenKind::T_COMMA)
-      return isDiscardedValueRead(ast->rightExpression);
+    if (ast->op == TokenKind::T_COMMA) return reads(ast->rightExpression);
     return ast->op == TokenKind::T_DOT_STAR ||
            ast->op == TokenKind::T_MINUS_GREATER_STAR;
   }
 };
-
-auto isDiscardedValueRead(ExpressionAST* expr) -> bool {
-  return expr && visit(DiscardedValueRead{}, expr);
-}
 
 }  // namespace
 
@@ -660,7 +657,7 @@ void StandardConversion::discardedValue(ExpressionAST*& expr) {
   if (isDependent(unit_, expr)) return;
   if (!bindDesignatedFunction(expr)) return;
   if (!traits.is_volatile(expr->type)) return;
-  if (!isDiscardedValueRead(expr)) return;
+  if (!DiscardedValueRead{}.reads(expr)) return;
   if (traits.is_class_or_union(traits.remove_reference(expr->type))) {
     copyDiscardedClass(expr);
     return;
@@ -808,12 +805,27 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
     return nullptr;
   };
 
+  auto contextual = false;
+  switch (target) {
+    case ClassOperandTarget::kArithmeticOrPointer:
+    case ClassOperandTarget::kModifiableArithmeticOrPointer:
+      break;
+    case ClassOperandTarget::kIntegralOrEnumeration:
+    case ClassOperandTarget::kPointerToObject:
+      contextual = true;
+      break;
+  }
+
   std::vector<const Type*> targets;
   for (auto function : classSymbol->visibleConversionFunctions()) {
-    if (function->isExplicit() || function->isTemplatePattern()) continue;
+    if (function->isExplicit()) continue;
     auto functionType = type_cast<FunctionType>(function->type());
     if (!functionType || !functionType->returnType()) continue;
     auto declared = functionType->returnType();
+    if (function->isTemplatePattern()) {
+      if (contextual) continue;
+      if (isDependent(unit_, declared)) continue;
+    }
     auto value = traits.remove_cvref(declared);
     if (enumeration && traits.is_same(value, enumeration)) {
       targets = {enumeration};
@@ -828,16 +840,10 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
   }
 
   const Type* selected = nullptr;
-  switch (target) {
-    case ClassOperandTarget::kArithmeticOrPointer:
-    case ClassOperandTarget::kModifiableArithmeticOrPointer:
-      selected = bestConversionTarget(expr, targets);
-      break;
-    case ClassOperandTarget::kIntegralOrEnumeration:
-    case ClassOperandTarget::kPointerToObject:
-      if (targets.size() == 1) selected = targets.front();
-      break;
-  }
+  if (!contextual)
+    selected = bestConversionTarget(expr, targets);
+  else if (targets.size() == 1)
+    selected = targets.front();
 
   if (!selected) return false;
   return convertImplicitly(expr, selected);
