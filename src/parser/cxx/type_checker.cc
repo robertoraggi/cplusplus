@@ -252,11 +252,8 @@ struct IsPotentiallyThrowing {
   auto operator()(YieldExpressionAST*) -> bool { return true; }
 
   auto operator()(TypeidExpressionAST* ast) -> bool {
-    auto expr = ast->expression;
-    while (auto nested = ast_cast<NestedExpressionAST>(expr))
-      expr = nested->expression;
-
-    auto unary = ast_cast<UnaryExpressionAST>(expr);
+    auto unary =
+        ast_cast<UnaryExpressionAST>(stripParentheses(ast->expression));
     if (!unary || unary->op != TokenKind::T_STAR) return false;
     if (unary->symbol) return true;
 

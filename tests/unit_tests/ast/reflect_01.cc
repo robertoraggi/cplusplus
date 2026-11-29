@@ -117,13 +117,14 @@ constexpr auto x = [:z:];
 // CHECK-NEXT:              unqualified-id: name-id
 // CHECK-NEXT:                identifier: x
 // CHECK-NEXT:          initializer: equal-initializer [prvalue int]
-// CHECK-NEXT:            expression: implicit-cast-expression [prvalue int]
-// CHECK-NEXT:              cast-kind: lvalue-to-rvalue-conversion
-// CHECK-NEXT:              expression: splice-expression [lvalue const int]
-// CHECK-NEXT:                splicer: splicer
-// CHECK-NEXT:                  expression: const-expression [prvalue __builtin_meta_info]
-// CHECK-NEXT:                    expression: implicit-cast-expression [prvalue __builtin_meta_info]
-// CHECK-NEXT:                      cast-kind: lvalue-to-rvalue-conversion
-// CHECK-NEXT:                      expression: id-expression [lvalue const __builtin_meta_info]
-// CHECK-NEXT:                        unqualified-id: name-id
-// CHECK-NEXT:                          identifier: z
+// CHECK-NEXT:            expression: const-expression [prvalue int]
+// CHECK-NEXT:              expression: implicit-cast-expression [prvalue int]
+// CHECK-NEXT:                cast-kind: lvalue-to-rvalue-conversion
+// CHECK-NEXT:                expression: splice-expression [lvalue const int]
+// CHECK-NEXT:                  splicer: splicer
+// CHECK-NEXT:                    expression: const-expression [prvalue __builtin_meta_info]
+// CHECK-NEXT:                      expression: implicit-cast-expression [prvalue __builtin_meta_info]
+// CHECK-NEXT:                        cast-kind: lvalue-to-rvalue-conversion
+// CHECK-NEXT:                        expression: id-expression [lvalue const __builtin_meta_info]
+// CHECK-NEXT:                          unqualified-id: name-id
+// CHECK-NEXT:                            identifier: z

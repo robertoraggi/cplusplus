@@ -136,15 +136,6 @@ namespace {
   return nullptr;
 }
 
-[[nodiscard]] auto declarationNamedBy(ExpressionAST* expression) -> Symbol* {
-  while (auto nested = ast_cast<NestedExpressionAST>(expression))
-    expression = nested->expression;
-  if (auto id = ast_cast<IdExpressionAST>(expression)) return id->symbol;
-  if (auto member = ast_cast<MemberExpressionAST>(expression))
-    return member->symbol;
-  return nullptr;
-}
-
 [[nodiscard]] auto declaredAlignment(Symbol* declaration,
                                      std::size_t typeAlignment) -> std::size_t {
   if (auto field = symbol_cast<FieldSymbol>(declaration))
@@ -4228,8 +4219,8 @@ auto ASTInterpreter::ExpressionVisitor::operator()(AlignofExpressionAST* ast)
   if (!ast->expression || !ast->expression->type) return std::nullopt;
   auto typeAlignment = unit()->typeTraits().alignment_of(ast->expression->type);
   if (!typeAlignment.has_value()) return std::nullopt;
-  auto alignment =
-      declaredAlignment(declarationNamedBy(ast->expression), *typeAlignment);
+  auto alignment = declaredAlignment(
+      StandardConversion::namedEntity(ast->expression), *typeAlignment);
   return ExpressionResult(
       std::bit_cast<std::intmax_t>(static_cast<std::uintmax_t>(alignment)));
 }
