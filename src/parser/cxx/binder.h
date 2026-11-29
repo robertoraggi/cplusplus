@@ -969,11 +969,13 @@ class Binder {
     std::uint64_t offset = 0;
     ClassSubobjectExtent extent;
     std::uint64_t lastEmptySubobjectOffset = 0;
+    std::optional<std::uint64_t> allocatedSize;
   };
 
   struct EmptySubobjects {
     const ClassLayout* layout = nullptr;
     bool isEmptyClass = false;
+    std::uint64_t largestEmptySubobjectSize = 0;
     std::vector<EmptySubobjectComponent> components;
     std::size_t baseSubobjectComponentCount = 0;
     std::optional<std::uint64_t> lastInBaseSubobject;
@@ -996,6 +998,9 @@ class Binder {
                                              std::uint64_t offset,
                                              ClassSubobjectExtent extent)
       -> std::optional<EmptySubobjectComponent>;
+
+  [[nodiscard]] auto largestEmptySubobjectSize(ClassSymbol* classSymbol)
+      -> std::uint64_t;
 
   [[nodiscard]] auto fieldElementClass(FieldSymbol* field) -> ClassSymbol*;
 

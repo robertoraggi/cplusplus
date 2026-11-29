@@ -1,4 +1,3 @@
-// XFAIL: *
 // RUN: %cxx -toolchain macos -std=c++26 -verify -fsyntax-only %s
 // expected-no-diagnostics
 

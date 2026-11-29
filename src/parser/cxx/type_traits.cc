@@ -1546,13 +1546,32 @@ template <typename Kind>
   });
 }
 
-auto has_non_static_data_members(ClassSymbol* cls) -> bool {
-  if (!cls) return false;
-  for (auto member : cls->members() | views::non_static_fields) {
-    (void)member;
-    return true;
-  }
-  return false;
+[[nodiscard]] auto is_unnamed_bit_field(FieldSymbol* field) -> bool {
+  return field->isBitField() && !field->name();
+}
+
+[[nodiscard]] auto has_non_static_data_members(ClassSymbol* cls) -> bool {
+  return !std::ranges::all_of(cls->members() | views::non_static_fields,
+                              is_unnamed_bit_field);
+}
+
+[[nodiscard]] auto has_non_static_data_members_or_bit_fields(ClassSymbol* cls)
+    -> bool {
+  return !std::ranges::empty(cls->members() | views::non_static_fields);
+}
+
+[[nodiscard]] auto declares_data_for_standard_layout(
+    ClassSymbol* cls, TypeTraits::StandardLayoutRule rule) -> bool {
+  if (rule == TypeTraits::StandardLayoutRule::kLayout)
+    return has_non_static_data_members(cls);
+  return has_non_static_data_members_or_bit_fields(cls);
+}
+
+[[nodiscard]] auto inherits_data_for_standard_layout(
+    ClassSymbol* cls, TypeTraits::StandardLayoutRule rule) -> bool {
+  if (rule == TypeTraits::StandardLayoutRule::kLayout)
+    return cls->hasDirectOrInheritedNonStaticDataMembers();
+  return cls->hasDirectOrInheritedNonStaticDataMembersOrBitFields();
 }
 
 auto has_unique_base_subobject_types(ClassSymbol* cls,
@@ -1571,9 +1590,7 @@ auto has_unique_base_subobject_types(ClassSymbol* cls,
 auto has_base_of_first_member_type(TypeTraits& traits, ClassSymbol* cls)
     -> bool {
   auto fields = cls->members() | views::non_static_fields;
-  auto first = std::ranges::find_if_not(fields, [](FieldSymbol* field) {
-    return field->isBitField() && !field->name();
-  });
+  auto first = std::ranges::find_if_not(fields, is_unnamed_bit_field);
   if (first == fields.end()) return false;
   auto firstField = *first;
 
@@ -3810,13 +3827,14 @@ namespace {
   }
 
   auto classesWithNonStaticDataMembers = 0;
-  if (has_non_static_data_members(cls)) classesWithNonStaticDataMembers = 1;
+  if (declares_data_for_standard_layout(cls, rule))
+    classesWithNonStaticDataMembers = 1;
   for (auto base : cls->baseClasses()) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClass) continue;
     baseClass = baseClass->resolvedDefinition();
     if (!traits.standard_layout(baseClass->type(), rule)) return false;
-    if (baseClass->hasDirectOrInheritedNonStaticDataMembers())
+    if (inherits_data_for_standard_layout(baseClass, rule))
       ++classesWithNonStaticDataMembers;
     if (classesWithNonStaticDataMembers > 1) return false;
   }
