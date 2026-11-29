@@ -906,21 +906,4 @@ struct MemberPointerParts {
   return std::nullopt;
 }
 
-struct IsNonDeducedContextType {
-  auto operator()(const UnresolvedNameType*) const -> bool { return true; }
-  auto operator()(const UnresolvedUnderlyingType*) const -> bool {
-    return true;
-  }
-  auto operator()(const UnresolvedPackIndexType*) const -> bool { return true; }
-  auto operator()(const UnresolvedBuiltinType*) const -> bool { return true; }
-  auto operator()(const UnresolvedBitIntType*) const -> bool { return true; }
-  auto operator()(const Type*) const -> bool { return false; }
-};
-
-[[nodiscard]] inline auto is_non_deduced_context_type(const Type* type)
-    -> bool {
-  if (!type) return false;
-  return visit(IsNonDeducedContextType{}, type);
-}
-
 }  // namespace cxx

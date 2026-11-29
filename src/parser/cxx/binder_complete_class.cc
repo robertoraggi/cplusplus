@@ -2165,7 +2165,9 @@ auto Binder::CompleteClass::defaultConstructorIsDeleted() const -> bool {
 
     if (subobject->constructors().empty()) return false;
 
-    return !isSubobjectMemberUsable(subobject->defaultConstructor(), subobject);
+    auto constructor =
+        selectSubobjectConstructor(subobject, type, false, false);
+    return !isSubobjectMemberUsable(constructor, subobject);
   };
 
   for (auto base : classSymbol->baseClasses()) {
