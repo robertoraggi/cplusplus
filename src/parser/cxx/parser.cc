@@ -7206,6 +7206,11 @@ void Parser::check_target_type_availability(SourceLocation loc,
       unit_->error(loc, "the target provides no _Float16 type");
       return;
 
+    case TokenKind::T___FLOAT128:
+      if (memoryLayout->hasFloat128Type()) return;
+      unit_->error(loc, "the target provides no __float128 type");
+      return;
+
     default:
       return;
   }

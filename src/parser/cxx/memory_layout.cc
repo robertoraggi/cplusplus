@@ -1346,6 +1346,21 @@ auto MemoryLayout::hasFloat16Type() const -> bool { return !isWebAssembly(); }
 
 auto MemoryLayout::hasInt128Type() const -> bool { return !isSPIRV(); }
 
+auto MemoryLayout::hasFloat128Type() const -> bool {
+  const Triple triple{triple_};
+  switch (triple.arch()) {
+    case TripleArch::kWasm32:
+      return true;
+    case TripleArch::kX86_64:
+      if (isDarwin()) return false;
+      if (triple.os() != TripleOS::kWindows) return true;
+      return triple.environment() == TripleEnvironment::kGNU ||
+             triple.environment() == TripleEnvironment::kMinGW;
+    default:
+      return false;
+  }
+}
+
 auto MemoryLayout::binary128Alignment() const -> std::size_t {
   if (Triple{triple_}.os() == TripleOS::kEmscripten) return 8;
   return 16;
