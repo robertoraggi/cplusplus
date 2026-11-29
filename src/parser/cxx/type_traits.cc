@@ -2147,6 +2147,7 @@ auto TypeTraits::address_of_function(FunctionSymbol* function) const
 auto TypeTraits::is_same(const Type* a, const Type* b) const -> bool {
   if (a == b) return true;
   if (!a || !b) return false;
+  if (a->isComparedByIdentity() || b->isComparedByIdentity()) return false;
   if (a->kind() != b->kind()) return false;
 #define PROCESS_TYPE(K)                                         \
   case TypeKind::k##K:                                          \

@@ -235,6 +235,8 @@ struct [[nodiscard]] Binder::CompleteClass {
   auto makeCtorNameId() -> NameIdAST*;
   void addFunctionToClassScope(FunctionSymbol* symbol);
   auto comparisonFunctions(TokenKind op) const -> std::vector<FunctionSymbol*>;
+  [[nodiscard]] auto definesDefaultedComparison() const -> bool;
+  void synthesizeDefaultedComparisonBodies();
   void synthesizeImplicitEqualityOperators();
   auto declareImplicitEqualityOperator(FunctionSymbol* threeWay)
       -> FunctionSymbol*;
@@ -915,13 +917,7 @@ void Binder::CompleteClass::complete(DeferredMemberContexts deferred) {
   if (classSymbol->instantiationPattern())
     ASTRewriter::requireVirtualMemberDefinitions(binder.unit_, classSymbol);
 
-  synthesizeDefaultedEqualityBodies();
-  deduceDefaultedThreeWayReturnTypes();
-  for (auto function : comparisonFunctions(TokenKind::T_LESS_EQUAL_GREATER)) {
-    if (function->isDefaulted() && !function->isDeleted())
-      synthesizeDefaultedThreeWayBody(function);
-  }
-  synthesizeDefaultedSecondaryComparisonBodies();
+  synthesizeDefaultedComparisonBodies();
 
   markComplete();
 }
@@ -945,6 +941,23 @@ namespace {
 [[nodiscard]] auto isComparisonOperatorFunction(FunctionSymbol* fn) -> bool {
   auto operatorId = name_cast<OperatorId>(fn->name());
   return operatorId && isComparisonOperator(operatorId->op());
+}
+
+[[nodiscard]] auto isThreeWayComparisonOperator(TokenKind op) -> bool {
+  return op == TokenKind::T_LESS_EQUAL_GREATER;
+}
+
+[[nodiscard]] auto memberSpecificationDefinesDefaulted(
+    ClassSpecifierAST* ast, bool (*isOperator)(TokenKind)) -> bool {
+  if (!ast) return false;
+  for (auto declaration : ListView{ast->declarationList}) {
+    auto definition = ast_cast<FunctionDefinitionAST>(declaration);
+    if (!definition || !definition->symbol) continue;
+    if (!definition->symbol->isDefaulted()) continue;
+    auto operatorId = name_cast<OperatorId>(definition->symbol->name());
+    if (operatorId && isOperator(operatorId->op())) return true;
+  }
+  return false;
 }
 }  // namespace
 
@@ -1247,8 +1260,40 @@ auto Binder::CompleteClass::comparisonFunctions(TokenKind op) const
   return functions;
 }
 
+auto Binder::CompleteClass::definesDefaultedComparison() const -> bool {
+  const TokenKind comparisonOperators[] = {TokenKind::T_EQUAL_EQUAL,
+                                           TokenKind::T_EXCLAIM_EQUAL,
+                                           TokenKind::T_LESS,
+                                           TokenKind::T_GREATER,
+                                           TokenKind::T_LESS_EQUAL,
+                                           TokenKind::T_GREATER_EQUAL,
+                                           TokenKind::T_LESS_EQUAL_GREATER};
+  for (auto op : comparisonOperators) {
+    for (auto candidate : classSymbol->find(control()->getOperatorId(op))) {
+      for (auto function : views::declared_functions(candidate)) {
+        if (function->isDefaulted()) return true;
+      }
+    }
+  }
+
+  return memberSpecificationDefinesDefaulted(ast, isComparisonOperator);
+}
+
+void Binder::CompleteClass::synthesizeDefaultedComparisonBodies() {
+  if (!definesDefaultedComparison()) return;
+
+  synthesizeDefaultedEqualityBodies();
+  deduceDefaultedThreeWayReturnTypes();
+  for (auto function : comparisonFunctions(TokenKind::T_LESS_EQUAL_GREATER)) {
+    if (function->isDefaulted() && !function->isDeleted())
+      synthesizeDefaultedThreeWayBody(function);
+  }
+  synthesizeDefaultedSecondaryComparisonBodies();
+}
+
 void Binder::CompleteClass::synthesizeImplicitEqualityOperators() {
-  if (!ast) return;
+  if (!memberSpecificationDefinesDefaulted(ast, isThreeWayComparisonOperator))
+    return;
   if (!comparisonFunctions(TokenKind::T_EQUAL_EQUAL).empty()) return;
 
   for (auto declaration : ListView{ast->declarationList}) {

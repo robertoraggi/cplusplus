@@ -1193,7 +1193,7 @@ const EnumeratorSymbolSlotBase = ConstraintTypeParameterSymbolSlotBase + 6;
 const NamespaceAliasSymbolSlotBase = EnumeratorSymbolSlotBase + 1;
 const UsingDeclarationSymbolSlotBase = NamespaceAliasSymbolSlotBase + 1;
 const TypeSlotBase = 0;
-const QualTypeSlotBase = TypeSlotBase + 2;
+const QualTypeSlotBase = TypeSlotBase + 3;
 const BoundedArrayTypeSlotBase = QualTypeSlotBase + 5;
 const UnboundedArrayTypeSlotBase = BoundedArrayTypeSlotBase + 2;
 const PointerTypeSlotBase = UnboundedArrayTypeSlotBase + 1;
@@ -11365,8 +11365,11 @@ export abstract class Type extends ModelObject {
   get dependence(): Dependence {
     return dependenceNames[cxx.readType(this.handle, TypeSlotBase + 0)]!;
   }
+  get isComparedByIdentity(): boolean {
+    return cxx.readType(this.handle, TypeSlotBase + 1) !== 0;
+  }
   get text(): string {
-    return cxx.readTypeString(this.handle, TypeSlotBase + 1) as string;
+    return cxx.readTypeString(this.handle, TypeSlotBase + 2) as string;
   }
 }
 /** @category Types */

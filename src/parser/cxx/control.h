@@ -169,10 +169,11 @@ class Control {
       -> const MemberFunctionPointerType*;
   [[nodiscard]] auto getDependentType() -> const TypeParameterType*;
 
-  [[nodiscard]] auto getTypeParameterType(int index, int depth, bool isPack)
+  [[nodiscard]] auto getTypeParameterType(int index, int depth,
+                                          bool isParameterPack)
       -> const TypeParameterType*;
   [[nodiscard]] auto getTemplateTypeParameterType(
-      int index, int depth, bool isPack,
+      int index, int depth, bool isParameterPack,
       std::vector<const Type*> templateParameters)
       -> const TemplateTypeParameterType*;
   [[nodiscard]] auto getTemplateTypeParameterSpecializationType(

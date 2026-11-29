@@ -66,6 +66,8 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
      "the type record's own kind tag"},
     {"::cxx::Type", "dependence_", FieldPersistence::kRebuilt,
      "a dependence answer, recomputed on the first query after load"},
+    {"::cxx::Type", "comparedByIdentity_", FieldPersistence::kRebuilt,
+     "derived from the type record when it is interned"},
     {"::cxx::Symbol", "kind_", FieldPersistence::kDerived,
      "the symbol record's own kind tag"},
     {"::cxx::Symbol", "name_", FieldPersistence::kPersisted, ""},

@@ -379,6 +379,10 @@ export const bindings: Record<string, ClassBindings> = {
       cls: 'R',
       why: 'a dependence answer, recomputed on the first query after load',
     },
+    comparedByIdentity_: {
+      cls: 'R',
+      why: 'derived from the type record when it is interned',
+    },
   },
 
   '::cxx::AST': {
