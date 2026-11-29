@@ -475,9 +475,14 @@ void Binder::CompleteClass::defineDefaultedFunction(FunctionSymbol* fn) {
     return;
   }
 
-  if (fn->isConstructor()) binder.synthesizeCompleteObjectCtor(fn);
-
   auto canon = fn->canonical();
+  if (fn->isConstructor()) {
+    if (classSymbol->isCopyConstructor(canon) ||
+        classSymbol->isMoveConstructor(canon))
+      fn->setCompleteObjectVariant(nullptr);
+    binder.synthesizeCompleteObjectCtor(fn);
+  }
+
   if (classSymbol->isUnion() && !classSymbol->isDefaultConstructor(canon))
     return;
 
@@ -2688,6 +2693,8 @@ void Binder::CompleteClass::synthesizeDelegatingCompleteObjectCtor(
                                definition->functionBody);
   variant->setConstructorInitializers(ctor_initializers(ctor));
   ctor->setCompleteObjectVariant(variant);
+  if (auto canonical = ctor->canonical(); canonical && canonical != ctor)
+    canonical->setCompleteObjectVariant(variant);
 }
 
 void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
@@ -2710,7 +2717,12 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
 
   std::vector params(std::ranges::begin(range), std::ranges::end(range));
 
-  if (params.size() == 1) {
+  const bool defaultedDefinition =
+      ctor->isDefaulted() ||
+      (ctor->declaration() &&
+       ast_cast<DefaultFunctionBodyAST>(ctor->declaration()->functionBody));
+
+  if (defaultedDefinition && params.size() == 1) {
     auto paramType = params[0]->type();
     if (auto ref = type_cast<LvalueReferenceType>(paramType)) {
       if (traits.remove_cv(ref->elementType()) == classSymbol->type()) {
@@ -2745,7 +2757,8 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
       cast->type =
           isCopy ? control()->getQualType(vbase->type(), CvQualifiers::kConst)
                  : vbase->type();
-      cast->valueCategory = ValueCategory::kLValue;
+      cast->valueCategory =
+          isMove ? ValueCategory::kXValue : ValueCategory::kLValue;
       init->expressionList = make_list_node<ExpressionAST>(pool, cast);
     } else if (vbaseCtor) {
       TypeChecker check{binder.unit_};
@@ -2780,6 +2793,8 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
 
   binder.attachSynthesizedBody(variant, makeCtorNameId(), body);
   ctor->setCompleteObjectVariant(variant);
+  if (auto canonical = ctor->canonical(); canonical && canonical != ctor)
+    canonical->setCompleteObjectVariant(variant);
 }
 
 void Binder::CompleteClass::synthesizeCompleteObjectDtor(FunctionSymbol* dtor) {
