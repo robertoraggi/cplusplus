@@ -1297,6 +1297,15 @@ void Binder::DeclareFunction::checkVirtualSpecifier() {
   }
 
   if (!overridden) {
+    if (!functionSymbol->isOverride() && !functionSymbol->isFinal()) return;
+    if (auto functionType = type_cast<FunctionType>(functionSymbol->type());
+        functionType && std::ranges::any_of(functionType->parameterTypes(),
+                                            [this](const Type* parameter) {
+                                              return isDependent(binder.unit_,
+                                                                 parameter);
+                                            }))
+      return;
+
     for (auto base : cls->baseClasses()) {
       auto baseSymbol = base->symbol();
       if (!baseSymbol) return;
@@ -1304,6 +1313,9 @@ void Binder::DeclareFunction::checkVirtualSpecifier() {
           baseType && isDependent(binder.unit_, baseType)) {
         return;
       }
+      if (auto baseClass = resolved_base_class(base);
+          baseClass && !baseClass->isComplete())
+        return;
     }
   }
 

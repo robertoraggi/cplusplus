@@ -99,13 +99,8 @@ class ImplicitDefinitionScope {
 
 [[nodiscard]] static auto defersClassSemanticCompletion(
     TranslationUnit* unit, ClassSymbol* classSymbol) -> bool {
-  if (!isEnclosedInDependentTemplate(unit, classSymbol,
-                                     /*stopAtConcreteSpecialization=*/true))
-    return false;
-  if (!classSymbol->isSpecialization()) return true;
-  auto templateParameters = classSymbol->templateParameters();
-  return !templateParameters ||
-         !templateParameters->isExplicitTemplateSpecialization();
+  return isEnclosedInDependentTemplate(unit, classSymbol,
+                                       /*stopAtConcreteSpecialization=*/true);
 }
 
 [[nodiscard]] static auto boundedArrayExtents(const Type* type)

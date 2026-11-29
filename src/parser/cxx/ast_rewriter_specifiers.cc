@@ -338,19 +338,12 @@ auto ASTRewriter::baseSpecifier(BaseSpecifierAST* ast) -> BaseSpecifierAST* {
       if (auto classType = unqualified_cast<ClassType>(typeAlias->type()))
         resolved = classType->symbol();
     }
-    if (!resolved || !resolved->isClass()) return false;
+    auto baseClass = symbol_cast<ClassSymbol>(resolved);
+    if (!baseClass) return false;
 
-    auto location = ast->unqualifiedId
-                        ? ast->unqualifiedId->firstSourceLocation()
-                        : SourceLocation{};
-    auto baseClassSym =
-        control()->newBaseClassSymbol(binder_.scope(), location);
-    baseClassSym->setSymbol(resolved);
-    baseClassSym->setName(resolved->name());
-    baseClassSym->setVirtual(ast->isVirtual);
-    baseClassSym->setAccessSpecifier(toAccessSpecifier(
-        ast->accessSpecifier, binder_.defaultAccessSpecifier()));
-    copy->symbol = baseClassSym;
+    if (!ast->symbol || ast->symbol->symbol() != baseClass)
+      binder_.checkBaseClass(copy, baseClass);
+    binder_.declareBaseClass(copy, baseClass);
     return true;
   };
 
@@ -1208,12 +1201,6 @@ auto ASTRewriter::SpecifierVisitor::operator()(ClassSpecifierAST* ast)
     if (deferExceptionSpecificationChecks)
       rewrite.pendingExceptionSpecificationClasses_.push_back(classSymbol);
   }
-  if (!classSymbol->layout() && !classSymbol->templateDeclaration()) {
-    auto status = binder()->buildRecordLayout(classSymbol);
-    if (!status.has_value())
-      rewrite.error(classSymbol->location(), status.error());
-  }
-
   return copy;
 }
 
@@ -1224,22 +1211,23 @@ auto ASTRewriter::SpecifierVisitor::declareClassDefinition(
     return {target, true};
   }
 
-  if (ast->symbol == binder()->instantiatingSymbol()) {
-    auto existing = symbol_cast<ClassSymbol>(ast->symbol->findSpecialization(
+  auto primary = symbol_cast<ClassSymbol>(binder()->instantiatingSymbol());
+  const auto instantiatesClassTemplate =
+      !templateHead && primary && rewrite.remapSymbol(ast->symbol) == primary;
+  if (instantiatesClassTemplate) {
+    auto existing = symbol_cast<ClassSymbol>(primary->findSpecialization(
         translationUnit(), rewrite.templateArguments()));
     if (existing && !existing->isComplete()) {
-      ast->symbol->clearPendingInstantiation(existing);
+      primary->clearPendingInstantiation(existing);
       return {existing, true};
     }
   }
 
   const auto className = ast->symbol->name();
-  const auto completeNow = !rewrite.classBodyDepth_ || templateHead ||
-                           !className || ast->symbol->isSpecialization();
-  const auto instantiatesClassTemplate =
-      !templateHead && ast->symbol == binder()->instantiatingSymbol() &&
-      TemplateEquivalence{translationUnit()}.ownFunctionTemplateHead(
-          ast->symbol->enclosingClass(), ast->symbol->templateDeclaration());
+  const auto completeNow = !className ||
+                           ast->symbol->isExplicitSpecialization() ||
+                           (!rewrite.classBodyDepth_ &&
+                            (!templateHead || !ast->symbol->enclosingClass()));
 
   if (!instantiatesClassTemplate && copy->nestedNameSpecifier &&
       !ast_cast<SimpleTemplateIdAST>(copy->unqualifiedId)) {
@@ -1279,8 +1267,7 @@ auto ASTRewriter::SpecifierVisitor::declareClassDefinition(
   classSymbol->setName(className);
 
   auto publication = ClassDefinition::Publication::Scope;
-  if (ast->symbol == binder()->instantiatingSymbol() ||
-      ast->symbol->isSpecialization())
+  if (instantiatesClassTemplate || ast->symbol->isSpecialization())
     publication = ClassDefinition::Publication::Specialization;
   return {classSymbol, completeNow, publication};
 }
@@ -1317,9 +1304,11 @@ void ASTRewriter::SpecifierVisitor::publishClassDefinition(
 
   auto classSymbol = copy->symbol;
   if (publication == ClassDefinition::Publication::Specialization) {
-    if (ast->symbol == binder()->instantiatingSymbol()) {
-      ast->symbol->addSpecialization(translationUnit(),
-                                     rewrite.templateArguments(), classSymbol);
+    auto primary = symbol_cast<ClassSymbol>(binder()->instantiatingSymbol());
+    if (!templateHead && primary &&
+        rewrite.remapSymbol(ast->symbol) == primary) {
+      primary->addSpecialization(translationUnit(), rewrite.templateArguments(),
+                                 classSymbol);
       return;
     }
     if (registerRewrittenSpecialization(ast, copy, classSymbol)) return;
