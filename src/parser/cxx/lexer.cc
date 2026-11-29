@@ -32,6 +32,10 @@ inline namespace {
 
 enum class EncodingPrefix { kNone, kWide, kUtf8, kUtf16, kUtf32 };
 
+[[nodiscard]] inline auto isRawStringDelimiterChar(std::uint32_t ch) -> bool {
+  return ch >= 0x21 && ch <= 0x7e && ch != '(' && ch != ')' && ch != '\\';
+}
+
 inline auto classifyStringPrefix(std::string_view text, EncodingPrefix& enc,
                                  bool& isRaw) -> bool {
   if (text.size() == 1) {
@@ -750,25 +754,28 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
 
       for (; pos_ != end_; consume()) {
         const auto ch = LA();
-        if (ch == '(' || ch == '"' || ch == '\\' || ch == '\n') break;
+        if (!isRawStringDelimiterChar(ch)) break;
         delimiter.push_back(ch);
       }
 
-      auto lookat_delimiter = [&]() -> bool {
-        if (LA() != ')') return false;
-        if (LA(int(delimiter.size() + 1)) != '"') return false;
-        for (std::size_t i = 0; i < delimiter.size(); ++i) {
-          if (LA(int(i + 1)) != delimiter[i]) return false;
-        }
-        return true;
-      };
-
-      while (pos_ != end_) {
-        if (lookat_delimiter()) {
-          consume(int(delimiter.size() + 2));
-          break;
-        }
+      if (LA() == '(') {
         consume();
+        auto lookat_delimiter = [&]() -> bool {
+          if (LA() != ')') return false;
+          if (LA(int(delimiter.size() + 1)) != '"') return false;
+          for (std::size_t i = 0; i < delimiter.size(); ++i) {
+            if (LA(int(i + 1)) != delimiter[i]) return false;
+          }
+          return true;
+        };
+
+        while (pos_ != end_) {
+          if (lookat_delimiter()) {
+            consume(int(delimiter.size() + 2));
+            break;
+          }
+          consume();
+        }
       }
     } else {
       while (pos_ != end_) {
