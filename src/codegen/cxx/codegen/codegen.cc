@@ -36,6 +36,7 @@
 #include <cxx/symbols.h>
 #include <cxx/template_equivalence.h>
 #include <cxx/translation_unit.h>
+#include <cxx/type_checker.h>
 #include <cxx/type_traits.h>
 #include <cxx/types.h>
 #include <cxx/util.h>
@@ -354,13 +355,6 @@ namespace {
   return std::min(alignment, offset & (~offset + 1));
 }
 
-[[nodiscard]] auto withoutParentheses(ExpressionAST* expression)
-    -> ExpressionAST* {
-  while (auto nested = ast_cast<NestedExpressionAST>(expression))
-    expression = nested->expression;
-  return expression;
-}
-
 [[nodiscard]] auto functionInlineKind(FunctionSymbol* function)
     -> ir::InlineKind {
   if (function->isNoInline()) return ir::InlineKind::NoInline;
@@ -372,7 +366,7 @@ namespace {
 }  // namespace
 
 auto Codegen::lvalueAlignment(ExpressionAST* expression) -> uint64_t {
-  expression = withoutParentheses(expression);
+  expression = stripParentheses(expression);
 
   if (auto member = ast_cast<MemberExpressionAST>(expression))
     return memberAlignment(member);
@@ -442,7 +436,7 @@ auto Codegen::fieldAlignment(FieldSymbol* field, uint64_t objectAlignment)
 }
 
 auto Codegen::elementAlignment(SubscriptExpressionAST* subscript) -> uint64_t {
-  auto base = withoutParentheses(subscript->baseExpression);
+  auto base = stripParentheses(subscript->baseExpression);
   if (auto decay = ast_cast<ImplicitCastExpressionAST>(base);
       decay && decay->castKind == ImplicitCastKind::kArrayToPointerConversion)
     base = decay->expression;

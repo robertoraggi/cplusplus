@@ -3491,10 +3491,7 @@ auto ASTInterpreter::invokesVirtualOnUnknownDynamicType(
 auto ASTInterpreter::evaluateCallExpression(
     CallExpressionAST* ast, CallResultKind kind,
     std::shared_ptr<ConstAddress> destination) -> CallResult {
-  auto base = ast->baseExpression;
-  while (auto nested = ast_cast<NestedExpressionAST>(base))
-    base = nested->expression;
-  base = loweredSplice(base);
+  auto base = stripParentheses(ast->baseExpression);
   FunctionSymbol* function = nullptr;
   std::shared_ptr<ConstObject> object;
   std::shared_ptr<ConstAddress> objectAddress;
@@ -4136,10 +4133,7 @@ auto ASTInterpreter::ExpressionVisitor::operator()(UnaryExpressionAST* ast)
     }
 
     case TokenKind::T_AMP: {
-      auto innerExpr = ast->expression;
-      while (auto nested = ast_cast<NestedExpressionAST>(innerExpr))
-        innerExpr = nested->expression;
-      innerExpr = loweredSplice(innerExpr);
+      auto innerExpr = stripParentheses(ast->expression);
 
       if (type_cast<MemberObjectPointerType>(ast->type)) {
         auto idExpr = ast_cast<IdExpressionAST>(innerExpr);

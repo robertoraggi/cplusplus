@@ -1224,9 +1224,8 @@ void ASTInterpreter::initializeSubobject(
     aborted_ = true;
     return;
   }
-  auto source = arguments.empty() ? nullptr : arguments.front();
-  while (auto cast = ast_cast<ImplicitCastExpressionAST>(source))
-    source = cast->expression;
+  auto source =
+      stripImplicitCasts(arguments.empty() ? nullptr : arguments.front());
   if (!ast->constructor && source && is_glvalue(source))
     value = cloneValue(*value);
   thisObject_->setMember(subobject, std::move(*value));
