@@ -1990,6 +1990,10 @@ auto ASTInterpreter::isPotentiallyUsableInConstantExpressions(
     VariableSymbol* var) -> bool {
   auto definition = var->resolvedDefinition();
   if (!definition) definition = var;
+  if (definition->hasPendingInitializer() &&
+      traits.is_potentially_constant(definition) &&
+      !is_declared_specialization(unit_, definition))
+    ASTRewriter::requireVariableInitializer(unit_, definition);
   if (isUsableInConstantExpressions(definition)) return true;
   return traits.is_const(definition->type()) &&
          isDependent(unit_, definition->type());
@@ -2872,6 +2876,10 @@ auto ASTInterpreter::variableAddress(Symbol* variable)
   if (auto binding = activeReference(variable); binding && binding->address)
     return binding->address;
   if (auto declared = symbol_cast<VariableSymbol>(variable)) {
+    if (declared->hasPendingInitializer() &&
+        traits.is_potentially_constant(declared) &&
+        !is_declared_specialization(unit_, declared))
+      ASTRewriter::requireVariableInitializer(unit_, declared);
     if (declared->constValue()) return declared->constValue();
   }
   return std::nullopt;
@@ -3245,8 +3253,8 @@ auto ASTInterpreter::ExpressionVisitor::constantVariable(Symbol* symbol)
   if (!declared) return nullptr;
   auto var = declared->resolvedDefinition();
   if (!var) var = declared;
-  if (!var->constValue().has_value()) return nullptr;
   if (!interp.isPotentiallyUsableInConstantExpressions(var)) return nullptr;
+  if (!var->constValue().has_value()) return nullptr;
   return var;
 }
 
@@ -3759,6 +3767,9 @@ auto ASTInterpreter::ExpressionVisitor::operator()(MemberExpressionAST* ast)
     }
     if (auto var = symbol_cast<VariableSymbol>(ast->symbol);
         var && var->isConstexpr()) {
+      if (var->hasPendingInitializer() &&
+          !is_declared_specialization(unit(), var))
+        ASTRewriter::requireVariableInitializer(unit(), var);
       if (auto cv = var->constValue()) return cv;
       if (var->initializer()) return interp.expression(var->initializer());
     }

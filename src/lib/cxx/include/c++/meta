@@ -571,14 +571,16 @@ using __apply_traits_t = __apply_traits<
 template <class Fn, class Tuple>
 inline constexpr bool __is_applicable_v = false;
 template <class Fn, class Tuple>
-  requires requires { __apply_traits_t<Fn, Tuple>::applicable; }
+  requires __tuple_like_v<remove_cvref_t<Tuple>> &&
+           requires { __apply_traits_t<Fn, Tuple>::applicable; }
 inline constexpr bool __is_applicable_v<Fn, Tuple> =
     __apply_traits_t<Fn, Tuple>::applicable;
 
 template <class Fn, class Tuple>
 inline constexpr bool __is_nothrow_applicable_v = false;
 template <class Fn, class Tuple>
-  requires requires { __apply_traits_t<Fn, Tuple>::nothrow_applicable; }
+  requires __tuple_like_v<remove_cvref_t<Tuple>> &&
+           requires { __apply_traits_t<Fn, Tuple>::nothrow_applicable; }
 inline constexpr bool __is_nothrow_applicable_v<Fn, Tuple> =
     __apply_traits_t<Fn, Tuple>::nothrow_applicable;
 

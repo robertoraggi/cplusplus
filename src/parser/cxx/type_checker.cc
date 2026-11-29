@@ -1268,7 +1268,8 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
     return;
   }
   ASTRewriter::requireVariableValue(check.unit_,
-                                    symbol_cast<VariableSymbol>(ast->symbol));
+                                    symbol_cast<VariableSymbol>(ast->symbol),
+                                    get_name_location(ast));
   if (ast->valueCategory == ValueCategory::kPrValue) return;
 
   if (!ast->nestedNameSpecifier) {
@@ -10232,8 +10233,8 @@ void TypeChecker::Visitor::CheckMemberAccess::setMemberResult(Symbol* symbol) {
     return;
   }
 
-  ASTRewriter::requireVariableValue(check.unit_,
-                                    symbol_cast<VariableSymbol>(symbol));
+  ASTRewriter::requireVariableValue(
+      check.unit_, symbol_cast<VariableSymbol>(symbol), get_name_location(ast));
 
   if (traits.is_reference(symbolType)) {
     ast->type = traits.remove_reference(symbolType);
