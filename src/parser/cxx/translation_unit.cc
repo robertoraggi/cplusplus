@@ -398,7 +398,8 @@ void TranslationUnit::adoptPrefix(SemanticArchiveRoots roots,
   // The point of instantiation of a prefix request stays at the end of the
   // consumer's translation unit (9.2), so the queues are restored rather than
   // drained at the freeze boundary.
-  pendingBodyCompletions_ = std::move(roots.pendingBodyCompletions);
+  pendingBodyCompletions_ = InsertionOrderedSet<FunctionSymbol*>{
+      std::move(roots.pendingBodyCompletions)};
   pendingMemberInstantiations_ = std::move(roots.pendingMemberInstantiations);
   pendingMemberInstantiationIndex_.clear();
   pendingMemberInstantiationIndex_.insert(pendingMemberInstantiations_.begin(),
@@ -459,7 +460,8 @@ auto TranslationUnit::semanticArchiveRoots() -> SemanticArchiveRoots {
   roots.anonymousIdCount = control_->anonymousIdCount();
   roots.uniqueClosureCount = uniqueClosureCount_;
   roots.prefixTokenCount = locationOfIndex(tokenCount()).index();
-  roots.pendingBodyCompletions = pendingBodyCompletions_;
+  roots.pendingBodyCompletions.assign(pendingBodyCompletions_.begin(),
+                                      pendingBodyCompletions_.end());
   roots.pendingMemberInstantiations = pendingMemberInstantiations_;
   roots.instantiatedMemberClasses.assign(instantiatedMemberClasses_.begin(),
                                          instantiatedMemberClasses_.end());
@@ -708,14 +710,13 @@ void TranslationUnit::addPendingBodyCompletion(FunctionSymbol* function,
   if (isEnclosedInDependentTemplate(this, function, true)) return;
   if (location)
     pendingBodyCompletionRequests_.try_emplace(function, location, caller);
-  if (std::ranges::contains(pendingBodyCompletions_, function)) return;
-  pendingBodyCompletions_.push_back(function);
+  pendingBodyCompletions_.insert(function);
 }
 
 auto TranslationUnit::takePendingBodyCompletions()
     -> std::vector<FunctionSymbol*> {
-  auto pending = std::move(pendingBodyCompletions_);
-  pendingBodyCompletions_.clear();
+  auto pending = std::move(pendingBodyCompletions_).take();
+  pendingBodyCompletions_ = {};
   return pending;
 }
 
