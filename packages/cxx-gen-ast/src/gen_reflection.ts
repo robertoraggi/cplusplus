@@ -137,7 +137,12 @@ const memberName = (enumName: string, name: string) => {
 const tableOf = (name: string) =>
   `${short(name).replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (prefix) => prefix.toLowerCase())}Names`;
 
-const containerClasses = ["::std::vector", "::std::span", "::std::deque"];
+const containerClasses = [
+  "::std::vector",
+  "::std::span",
+  "::std::deque",
+  "::cxx::StableVector",
+];
 
 const channelSuffix: Record<Channel, string> = {
   num: "",

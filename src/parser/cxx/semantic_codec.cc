@@ -17055,7 +17055,7 @@ void SemanticDecoder::readcxxInitializerList(
     [[maybe_unused]] ByteReader& in,
     [[maybe_unused]] cxx::InitializerList* self) {
   // ::cxx::InitializerList::elements_
-  std::deque<std::tuple<cxx::ConstValue, const cxx::Type*>> value1;
+  cxx::StableVector<std::tuple<cxx::ConstValue, const cxx::Type*>> value1;
   {
     const auto count2 = in.varCount(1);
     for (std::uint32_t i3 = 0; ok() && i3 < count2; ++i3) {
@@ -17092,7 +17092,7 @@ void SemanticDecoder::readcxxConstObject(
   const cxx::Type* value1 = typeAt(TypeRef{in.varU32()});
   self->setType(std::move(value1));
   // ::cxx::ConstObject::members_
-  std::deque<cxx::ConstObject::Member> value2;
+  cxx::StableVector<cxx::ConstObject::Member> value2;
   {
     const auto count3 = in.varCount(1);
     for (std::uint32_t i4 = 0; ok() && i4 < count3; ++i4) {

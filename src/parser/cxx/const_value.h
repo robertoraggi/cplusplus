@@ -27,11 +27,12 @@
 #include <cxx/source_location.h>
 #include <cxx/symbols_fwd.h>
 #include <cxx/types_fwd.h>
+#include <cxx/util.h>
 
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -89,6 +90,7 @@ using ConstValue =
 class InitializerList {
  public:
   using Element = std::tuple<ConstValue, const Type*>;
+  using Elements = StableVector<Element>;
 
   InitializerList() = default;
 
@@ -102,7 +104,7 @@ class InitializerList {
 
   [[nodiscard]] auto size() const -> std::size_t { return size_; }
 
-  [[nodiscard]] auto initializedElements() const -> const std::deque<Element>& {
+  [[nodiscard]] auto initializedElements() const -> const Elements& {
     return elements_;
   }
 
@@ -118,7 +120,7 @@ class InitializerList {
 
   [[nodiscard]] auto distinctElement(std::size_t index) -> const Element&;
 
-  [[nodiscard]] auto mutableInitializedElements() -> std::deque<Element>& {
+  [[nodiscard]] auto mutableInitializedElements() -> Elements& {
     return elements_;
   }
 
@@ -129,7 +131,10 @@ class InitializerList {
   void setFiller(Element filler);
 
  private:
-  std::deque<Element> elements_;
+  [[nodiscard]] auto takeNextFillerElement() -> Element;
+
+  Elements elements_;
+  std::map<std::size_t, Element> designatedFillerElements_;
   std::size_t size_ = 0;
   Element filler_;
 };
@@ -169,11 +174,13 @@ class ConstObject {
     ConstValue value;
   };
 
+  using Members = StableVector<Member>;
+
   ConstObject() = default;
 
   explicit ConstObject(const Type* type) : type_(type) {}
 
-  ConstObject(const Type* type, std::deque<Member> members)
+  ConstObject(const Type* type, Members members)
       : type_(type), members_(std::move(members)) {}
 
   [[nodiscard]] static auto makeConstexprUnknown(const Type* type)
@@ -194,11 +201,9 @@ class ConstObject {
 
   void setType(const Type* type) { type_ = type; }
 
-  [[nodiscard]] auto members() const -> const std::deque<Member>& {
-    return members_;
-  }
+  [[nodiscard]] auto members() const -> const Members& { return members_; }
 
-  [[nodiscard]] auto mutableMembers() -> std::deque<Member>& {
+  [[nodiscard]] auto mutableMembers() -> Members& {
     forgetMemberPositions();
     return members_;
   }
@@ -230,7 +235,7 @@ class ConstObject {
   void positionMembers() const;
 
   const Type* type_ = nullptr;
-  std::deque<Member> members_;
+  Members members_;
   mutable std::unordered_map<const Symbol*, std::size_t> memberPositions_;
   mutable std::vector<std::size_t> transparentMemberPositions_;
   mutable std::size_t positionedMemberCount_ = 0;
