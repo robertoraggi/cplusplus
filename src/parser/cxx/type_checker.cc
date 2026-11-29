@@ -6085,23 +6085,10 @@ void TypeChecker::Visitor::operator()(NewExpressionAST* ast) {
         primaryTemplate, ast->objectType);
 
     if (!deduced) {
-      std::vector<ExpressionAST*> arguments;
-      bool isListInitialization = false;
-
-      if (auto paren = ast_cast<NewParenInitializerAST>(ast->newInitalizer)) {
-        for (auto argument : ListView{paren->expressionList})
-          arguments.push_back(argument);
-      } else if (auto braced =
-                     ast_cast<NewBracedInitializerAST>(ast->newInitalizer);
-                 braced && braced->bracedInitList) {
-        isListInitialization = true;
-        for (auto argument : ListView{braced->bracedInitList->expressionList})
-          arguments.push_back(argument);
-      }
-
+      auto init = Initializer{ast->newInitalizer};
       deduced = check.deduceClassTemplateSpecialization(
-          ast->typeSpecifierList->value, arguments, isListInitialization,
-          /*isCopyInitialization=*/false, ast->newLoc);
+          ast->typeSpecifierList->value, init.arguments(),
+          init.bracedInitList() != nullptr, false, ast->newLoc);
     }
 
     if (!deduced) return;
@@ -6109,6 +6096,11 @@ void TypeChecker::Visitor::operator()(NewExpressionAST* ast) {
   }
 
   const bool isArrayNew = traits.is_array(ast->objectType);
+
+  if (isArrayNew) {
+    ast->objectType = check.deduceArrayType(
+        ast->objectType, Initializer{ast->newInitalizer}, true);
+  }
 
   auto objectType = isArrayNew ? traits.remove_all_extents(ast->objectType)
                                : traits.remove_reference(ast->objectType);
@@ -6134,32 +6126,59 @@ void TypeChecker::Visitor::operator()(NewExpressionAST* ast) {
 
   resolveAllocationFunctions(ast, objectType, isArrayNew);
 
-  if (auto classType = unqualified_cast<ClassType>(objectType)) {
-    auto classSymbol = classType->symbol();
-    if (!classSymbol) return;
+  if (isArrayNew) {
+    ExpressionAST* initializer = nullptr;
+    if (auto braced = ast_cast<NewBracedInitializerAST>(ast->newInitalizer)) {
+      initializer = braced->bracedInitList;
+    } else if (auto paren =
+                   ast_cast<NewParenInitializerAST>(ast->newInitalizer)) {
+      initializer = ParenInitializerAST::create(
+          arena(), paren->lparenLoc, paren->expressionList, paren->rparenLoc,
+          {}, ValueCategory::kPrValue, nullptr);
+    }
 
-    if (isArrayNew) {
-      check.checkPotentiallyInvokedDestructor(objectType, ast->newLoc);
-
-      if (auto braced = ast_cast<NewBracedInitializerAST>(ast->newInitalizer);
-          braced && braced->bracedInitList) {
-        check.check_braced_init_list(
-            ast->objectType, braced->bracedInitList,
-            InitializationKind::kDirectListInitialization);
-        return;
-      }
-
-      List<ExpressionAST*>* elementArguments = nullptr;
-      ExpressionAST* elementInitializer = nullptr;
-      ast->constructorSymbol = check.check_class_initializer(
-          objectType, elementInitializer, ast->newLoc, &elementArguments);
-
-      if (elementArguments) {
-        ast->newInitalizer = NewParenInitializerAST::create(
-            arena(), ast->newLoc, elementArguments, ast->newLoc);
+    if (unqualified_cast<UnboundedArrayType>(ast->objectType)) {
+      if (!isDependent(check.unit_, ast->objectType) &&
+          !isDependent(check.unit_, initializer)) {
+        error(ast->newLoc,
+              ast->newInitalizer
+                  ? "cannot determine allocated array size from initializer"
+                  : "array size must be specified in new expression with no "
+                    "initializer");
       }
       return;
     }
+
+    if (unqualified_cast<ClassType>(objectType))
+      check.checkPotentiallyInvokedDestructor(objectType, ast->newLoc);
+
+    InitContext ctx{check};
+    auto entity = InitializedEntity::temporary(ast->objectType, ast->newLoc);
+    auto kind = ast->newInitalizer
+                    ? Initializer{ast->newInitalizer}.initializationKind()
+                    : InitializationKind::kDirectInitialization;
+    auto result = initialize(ctx, entity, kind, initializer);
+    ast->constructorSymbol = result.constructor;
+
+    if (auto braced = ast_cast<BracedInitListAST>(initializer)) {
+      if (!ast_cast<NewBracedInitializerAST>(ast->newInitalizer))
+        ast->newInitalizer = NewBracedInitializerAST::create(arena(), braced);
+    } else if (auto paren = ast_cast<ParenInitializerAST>(initializer)) {
+      auto arguments = Initializer{paren}.expressionList();
+      if (auto existing =
+              ast_cast<NewParenInitializerAST>(ast->newInitalizer)) {
+        existing->expressionList = arguments;
+      } else if (arguments) {
+        ast->newInitalizer = NewParenInitializerAST::create(
+            arena(), ast->newLoc, arguments, ast->newLoc);
+      }
+    }
+    return;
+  }
+
+  if (auto classType = unqualified_cast<ClassType>(objectType)) {
+    auto classSymbol = classType->symbol();
+    if (!classSymbol) return;
 
     if (auto braced = ast_cast<NewBracedInitializerAST>(ast->newInitalizer);
         braced && braced->bracedInitList) {

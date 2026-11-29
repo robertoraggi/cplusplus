@@ -389,10 +389,13 @@ struct ElementInitChecker {
                              const ErrorMessage& errorMessage,
                              InitializationKind initializationKind) {
     if (checkStringLiteralInitialization(ctx, targetType, expr)) return;
-
-    auto elemType =
-        ctx.traits.remove_cv(ctx.traits.get_element_type(targetType));
-    check(expr, elemType, errorMessage, initializationKind);
+    if (isListInitialization(initializationKind)) {
+      auto elemType =
+          ctx.traits.remove_cv(ctx.traits.get_element_type(targetType));
+      check(expr, elemType, errorMessage, initializationKind);
+      return;
+    }
+    ctx.error(expr->firstSourceLocation(), errorMessage(expr->type));
   }
 
   void stripLvalueConversions(ExpressionAST*& expr) {
@@ -737,20 +740,6 @@ auto AggregateInitializerBuilder::elementsToInitialize(
   if (!ast) return false;
   for (auto clause : ListView{ast->expressionList}) {
     if (ast_cast<PackExpansionExpressionAST>(clause)) return true;
-  }
-  return false;
-}
-
-[[nodiscard]] auto hasTypeDependentInitializerClause(TranslationUnit* unit,
-                                                     BracedInitListAST* ast)
-    -> bool {
-  if (!ast) return false;
-  for (auto clause : ListView{ast->expressionList}) {
-    if (!clause) continue;
-    if (ast_cast<BracedInitListAST>(clause)) continue;
-    if (ast_cast<DesignatedInitializerClauseAST>(clause)) continue;
-    if (!clause->type) continue;
-    if (isDependent(unit, clause->type)) return true;
   }
   return false;
 }
@@ -1204,7 +1193,15 @@ auto AggregateInitializerBuilder::build(const Type* aggregateType,
     -> std::optional<AggregateInitializerPlan> {
   AggregateInitializerPlan plan;
   if (!shapeOf(aggregateType, plan)) return std::nullopt;
-  if (hasTypeDependentInitializerClause(unit_, ast)) return std::nullopt;
+  if (ast) {
+    for (auto clause : ListView{ast->expressionList}) {
+      if (!clause) continue;
+      if (ast_cast<BracedInitListAST>(clause)) continue;
+      if (ast_cast<DesignatedInitializerClauseAST>(clause)) continue;
+      if (!clause->type) continue;
+      if (isDependent(unit_, clause->type)) return std::nullopt;
+    }
+  }
 
   auto placements = placeClauses(plan, aggregateType, ast);
   recordInitializers(plan, placements);
@@ -2925,6 +2922,13 @@ auto InitializationEngine::applyArrayFromExpressionList(
   auto slot = initializerExpressionListSlot(node);
   if (!slot) return node;
 
+  for (auto it = *slot; it; it = it->next) {
+    if (isDependent(ctx.unit, it->value)) {
+      sequence.status = InitializationStatus::kDeferred;
+      return node;
+    }
+  }
+
   std::size_t elementCount = 0;
   for (auto it = *slot; it; it = it->next) ++elementCount;
 
@@ -2939,6 +2943,7 @@ auto InitializationEngine::applyArrayFromExpressionList(
   auto normalized =
       makeInitializerList(pool, node->firstSourceLocation(),
                           node->lastSourceLocation(), entity.type());
+  normalized->initialization.isParenthesizedAggregate = true;
   ExpressionListBuilder list{pool, normalized->expressionList};
 
   auto element =
@@ -2954,7 +2959,8 @@ auto InitializationEngine::applyArrayFromExpressionList(
     list.append(it->value);
   }
 
-  if (bounded && elementCount < bounded->size()) {
+  if ((bounded && elementCount < bounded->size()) ||
+      type_cast<UnresolvedBoundedArrayType>(arrayType)) {
     normalized->implicitElement = aggregateChecker.makeImplicitElement(
         elementType, InitializerForm::kParen, normalized->lbraceLoc);
   }
@@ -3193,8 +3199,14 @@ auto InitializedEntity::description() const -> std::string {
   return std::format("temporary of type '{}'", to_diag_string(type_));
 }
 
+Initializer::Initializer(ExpressionAST* node) : node_(node) {}
+
+Initializer::Initializer(NewInitializerAST* node) : node_(node) {}
+
 auto Initializer::unwrapEqual() const -> ExpressionAST* {
-  auto expr = stripInitializerWrappers(node_);
+  if (auto braced = ast_cast<NewBracedInitializerAST>(node_))
+    return braced->bracedInitList;
+  auto expr = stripInitializerWrappers(ast_cast<ExpressionAST>(node_));
   if (auto equal = ast_cast<EqualInitializerAST>(expr))
     return stripImplicitCasts(equal->expression);
   return expr;
@@ -3202,7 +3214,9 @@ auto Initializer::unwrapEqual() const -> ExpressionAST* {
 
 auto Initializer::form() const -> InitializerForm {
   if (!node_) return InitializerForm::kNone;
-  auto expr = stripInitializerWrappers(node_);
+  if (ast_cast<NewParenInitializerAST>(node_)) return InitializerForm::kParen;
+  if (ast_cast<NewBracedInitializerAST>(node_)) return InitializerForm::kList;
+  auto expr = stripInitializerWrappers(ast_cast<ExpressionAST>(node_));
   if (ast_cast<ParenInitializerAST>(expr)) return InitializerForm::kParen;
   if (ast_cast<BracedInitListAST>(expr)) return InitializerForm::kList;
   if (auto equal = ast_cast<EqualInitializerAST>(expr)) {
@@ -3214,9 +3228,11 @@ auto Initializer::form() const -> InitializerForm {
 }
 
 auto Initializer::clause() const -> ExpressionAST* {
+  if (auto braced = ast_cast<NewBracedInitializerAST>(node_))
+    return braced->bracedInitList;
   if (auto equal = ast_cast<EqualInitializerAST>(node_))
     return equal->expression;
-  return node_;
+  return ast_cast<ExpressionAST>(node_);
 }
 
 auto Initializer::bracedInitList() const -> BracedInitListAST* {
@@ -3229,7 +3245,9 @@ auto Initializer::initializationKind() const -> InitializationKind {
     case InitializerForm::kParen:
       return InitializationKind::kDirectInitialization;
     case InitializerForm::kList:
-      if (ast_cast<BracedInitListAST>(stripInitializerWrappers(node_)))
+      if (ast_cast<NewBracedInitializerAST>(node_) ||
+          ast_cast<BracedInitListAST>(
+              stripInitializerWrappers(ast_cast<ExpressionAST>(node_))))
         return InitializationKind::kDirectListInitialization;
       return InitializationKind::kCopyListInitialization;
     case InitializerForm::kNone:
@@ -3242,6 +3260,11 @@ auto Initializer::initializationKind() const -> InitializationKind {
 
 auto Initializer::singleExpression() const -> ExpressionAST* {
   if (!node_) return nullptr;
+  if (auto paren = ast_cast<NewParenInitializerAST>(node_)) {
+    auto list = paren->expressionList;
+    if (list && !list->next) return list->value;
+    return nullptr;
+  }
   auto expr = unwrapEqual();
   if (auto paren = ast_cast<ParenInitializerAST>(expr)) {
     auto list = Initializer{paren}.expressionList();
@@ -3253,12 +3276,23 @@ auto Initializer::singleExpression() const -> ExpressionAST* {
 }
 
 auto Initializer::expressionList() const -> List<ExpressionAST*>* {
-  auto slot = initializerExpressionListSlot(node_);
+  if (auto paren = ast_cast<NewParenInitializerAST>(node_))
+    return paren->expressionList;
+  if (auto braced = ast_cast<NewBracedInitializerAST>(node_))
+    return Initializer{braced->bracedInitList}.expressionList();
+  auto slot = initializerExpressionListSlot(ast_cast<ExpressionAST>(node_));
   return slot ? *slot : nullptr;
 }
 
 auto Initializer::arguments() const -> std::vector<ExpressionAST*> {
   std::vector<ExpressionAST*> args;
+  if (auto paren = ast_cast<NewParenInitializerAST>(node_)) {
+    for (auto argument : ListView{paren->expressionList})
+      args.push_back(argument);
+    return args;
+  }
+  if (auto braced = ast_cast<NewBracedInitializerAST>(node_))
+    return Initializer{braced->bracedInitList}.arguments();
   auto expr = unwrapEqual();
   auto slot = initializerExpressionListSlot(expr);
   if (!slot) return expr ? std::vector<ExpressionAST*>{expr} : args;
