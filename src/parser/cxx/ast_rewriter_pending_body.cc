@@ -134,8 +134,29 @@ void ASTRewriter::remapEnclosingClassPatterns(ScopeSymbol* scope) {
 void ASTRewriter::remapEnclosingClasses(ClassSymbol* patternClass,
                                         ClassSymbol* instanceClass) {
   if (!patternClass || !instanceClass || patternClass == instanceClass) return;
-  remapEnclosingClasses(patternClass->enclosingClass(),
-                        instanceClass->enclosingClass());
+  auto enclosingInstance = instanceClass->enclosingClass();
+  remapEnclosingClasses(patternClass->enclosingClass(), enclosingInstance);
+  std::pmr::vector<ScopeSymbol*> enclosingScopes{control()->scratchMemory()};
+  for (auto scope = instanceClass->parent();
+       scope && scope != enclosingInstance; scope = scope->parent()) {
+    if (scope->isBlock() || scope->isFunction())
+      enclosingScopes.push_back(scope);
+  }
+  for (auto it = enclosingScopes.rbegin(); it != enclosingScopes.rend(); ++it) {
+    auto scope = *it;
+    if (auto block = symbol_cast<BlockSymbol>(scope)) {
+      if (auto patternBlock =
+              symbol_cast<BlockSymbol>(block->instantiationPattern()))
+        remapScopeMembers(patternBlock, block);
+    } else if (auto fn = symbol_cast<FunctionSymbol>(scope)) {
+      auto patternFn = symbol_cast<FunctionSymbol>(fn->instantiationPattern());
+      if (!patternFn) patternFn = fn->primaryTemplateSymbol();
+      if (patternFn && patternFn != fn) {
+        remapFunctionParameters(patternFn->functionParameters(),
+                                fn->functionParameters());
+      }
+    }
+  }
   remapScopeMembers(patternClass, instanceClass);
 }
 
@@ -762,7 +783,7 @@ void ASTRewriter::requireFieldInitializer(TranslationUnit* unit,
     auto patternClass = symbol_cast<ClassSymbol>(pattern->symbol->parent());
     auto instanceClass = symbol_cast<ClassSymbol>(field->parent());
     if (patternClass && instanceClass) {
-      rewriter.remapScopeMembers(patternClass, instanceClass);
+      rewriter.remapEnclosingClasses(patternClass, instanceClass);
     }
     rewriter.addSymbolRemap(pattern->symbol, field);
   }
@@ -1039,7 +1060,7 @@ auto ASTRewriter::completePendingBody(FunctionSymbol* func,
     auto patternClass = symbol_cast<ClassSymbol>(originalDef->symbol->parent());
     auto instanceClass = symbol_cast<ClassSymbol>(func->parent());
     if (patternClass && instanceClass) {
-      rewriter.remapScopeMembers(patternClass, instanceClass);
+      rewriter.remapEnclosingClasses(patternClass, instanceClass);
     }
 
     auto patternTemplateDecl = originalDef->symbol->templateDeclaration();
