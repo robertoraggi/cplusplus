@@ -252,7 +252,7 @@ auto ASTRewriter::enterBlock(BlockSymbol* pattern) -> BlockSymbol* {
 
   auto instance = binder_.enterBlock(pattern->location());
   instance->setOutermostBlockScope(pattern->isOutermostBlockScope());
-  instance->setFunctionTryHandler(pattern->isFunctionTryHandler());
+  instance->setTryBlockScope(pattern->tryBlockScope());
   addSymbolRemap(pattern, instance);
 
   return instance;

@@ -465,11 +465,7 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   if (shouldStopSubstitution()) return nullptr;
 
   auto decl = Decl{declSpecs, copy->declarator};
-  if (functionTemplateHead) {
-    decl.specs.templateHead = functionTemplateHead;
-  } else if (!decl.specs.templateHead && currentTemplateHead_) {
-    decl.specs.templateHead = currentTemplateHead_;
-  }
+  if (functionTemplateHead) decl.specs.templateHead = functionTemplateHead;
 
   copy->requiresClause = requiresClause(ast->requiresClause);
   decl.trailingRequiresClause = copy->requiresClause;

@@ -10745,8 +10745,10 @@ export class BlockSymbol extends ScopeSymbol {
   get isOutermostBlockScope(): boolean {
     return cxx.readSymbol(this.handle, BlockSymbolSlotBase + 0) !== 0;
   }
-  get isFunctionTryHandler(): boolean {
-    return cxx.readSymbol(this.handle, BlockSymbolSlotBase + 1) !== 0;
+  get tryBlockScope(): TryBlockScope {
+    return tryBlockScopeNames[
+      cxx.readSymbol(this.handle, BlockSymbolSlotBase + 1)
+    ]!;
   }
 }
 /** @category Symbols */
@@ -14624,6 +14626,13 @@ const cvQualifiersNames: Record<number, CvQualifiers> = {
   1: "Const",
   2: "Volatile",
   3: "ConstVolatile",
+};
+/** @category Enumerations */
+export type TryBlockScope = "None" | "TryBlock" | "FunctionTryBlockHandler";
+const tryBlockScopeNames: Record<number, TryBlockScope> = {
+  0: "None",
+  1: "TryBlock",
+  2: "FunctionTryBlockHandler",
 };
 /** @category Enumerations */
 export type ThreadLocalKind = "None" | "Cxx" | "Gnu";

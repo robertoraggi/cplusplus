@@ -486,6 +486,7 @@ class TypeTraits {
   [[nodiscard]] auto has_static_storage_duration(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_thread_storage_duration(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_local_entity(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_implicitly_movable_entity(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_intervening_lambda_scope(Symbol* entity,
                                                   ScopeSymbol* scope) const
       -> bool;

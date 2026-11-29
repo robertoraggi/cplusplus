@@ -509,7 +509,8 @@ class Parser final {
   [[nodiscard]] auto parse_compound_statement(
       CompoundStatementAST*& yyast, List<AttributeSpecifierAST*>* attributes,
       bool skip, bool reuseEnclosingBlock = false,
-      bool isOutermostBlockScope = false) -> bool;
+      bool isOutermostBlockScope = false,
+      TryBlockScope tryBlockScope = TryBlockScope::kNone) -> bool;
 
   void finish_compound_statement(CompoundStatementAST* yyast);
   void parse_skip_statement(bool& skipping);

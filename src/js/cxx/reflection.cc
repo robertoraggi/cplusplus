@@ -8394,7 +8394,7 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
     case BlockSymbolSlotBase + 1: {
       auto self = static_cast<const ::cxx::BlockSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(self->isFunctionTryHandler());
+      return static_cast<double>(self->tryBlockScope());
     }
     case TypeAliasSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::TypeAliasSymbol*>(
