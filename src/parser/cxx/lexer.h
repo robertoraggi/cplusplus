@@ -55,8 +55,6 @@ class Lexer {
 
   auto nextOnSameLine() -> bool;
 
-  void skipToNextConditionalDirective();
-
   [[nodiscard]] auto tokenKind() const -> TokenKind { return tokenKind_; }
 
   [[nodiscard]] auto tokenLeadingSpace() const -> bool {
@@ -124,7 +122,8 @@ class Lexer {
 
   [[nodiscard]] auto readToken() -> TokenKind;
   [[nodiscard]] auto readTokenAfterSpaces() -> TokenKind;
-  [[nodiscard]] auto skipSpaces() -> bool;
+  [[nodiscard]] auto readPunctuator() -> TokenKind;
+  [[nodiscard]] auto skipSpaces(bool sameLine = false) -> bool;
 
  private:
   std::string buffer_;

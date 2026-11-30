@@ -24,8 +24,6 @@
 #include <cxx/private/sve_types-priv.h>
 #include <cxx/private/utf8.h>
 
-#include <vector>
-
 namespace cxx {
 
 inline namespace {
@@ -139,19 +137,31 @@ constexpr auto is_plain_number_char(char ch) -> bool {
 
 constexpr auto is_plain_string_char(char ch) -> bool {
   const auto byte = static_cast<unsigned char>(ch);
-  return byte < 0x80 && byte != '"' && byte != '\\';
+  return byte < 0x80 && byte != '"' && byte != '\\' && byte != '\n' &&
+         byte != '\r';
+}
+
+template <typename It>
+[[nodiscard]] auto skipNewline(It it, It end) -> It {
+  if (*it == '\n') return it + 1;
+  if (*it != '\r') return it;
+  ++it;
+  if (it < end && *it == '\n') ++it;
+  return it;
 }
 
 template <typename It>
 inline auto skipSlash(It it, It end) -> It {
   while (it < end && *it == '\\') {
-    if (it + 1 < end && it[1] == '\n') {
-      it += 2;
-    } else if (it + 2 < end && it[1] == '\r' && it[2] == '\n') {
-      it += 3;
-    } else {
-      break;
+    auto newline = it + 1;
+    while (newline < end && (*newline == ' ' || *newline == '\t' ||
+                             *newline == '\v' || *newline == '\f')) {
+      ++newline;
     }
+    if (newline == end) break;
+    auto next = skipNewline(newline, end);
+    if (next == newline) break;
+    it = next;
   }
   return it;
 }
@@ -159,8 +169,9 @@ inline auto skipSlash(It it, It end) -> It {
 template <typename It>
 inline auto peekNext(It it, It end) -> std::uint32_t {
   it = skipSlash(it, end);
-  if (it < end && static_cast<unsigned char>(*it) < 0x80)
-    return static_cast<unsigned char>(*it);
+  if (it < end && static_cast<unsigned char>(*it) < 0x80) {
+    return *it == '\r' ? '\n' : static_cast<unsigned char>(*it);
+  }
   return utf8::peekNext(it, end);
 }
 
@@ -168,7 +179,11 @@ template <typename It>
 inline void readNext(It& it, It end) {
   it = skipSlash(it, end);
   if (it < end && static_cast<unsigned char>(*it) < 0x80) {
-    ++it;
+    if (*it == '\r') {
+      it = skipNewline(it, end);
+    } else {
+      ++it;
+    }
     return;
   }
   (void)utf8::next(it, end);
@@ -199,336 +214,6 @@ inline auto skipBOM(It& it, It end) -> bool {
   }
   return false;
 }
-class SkippedRegionScanner {
- public:
-  using Iterator = std::string_view::const_iterator;
-
-  SkippedRegionScanner(std::string_view source, Iterator pos, LanguageKind lang,
-                       bool atStartOfLine, bool leadingSpace)
-      : source_(source),
-        first_(cbegin(source)),
-        pos_(pos),
-        end_(cend(source)),
-        lang_(lang),
-        atStartOfLine_(atStartOfLine),
-        leadingSpace_(leadingSpace) {}
-
-  void run() {
-    bool firstLineSpace = false;
-    if (!atStartOfLine_) {
-      skipRestOfLogicalLine(pos_);
-    } else {
-      firstLineSpace = leadingSpace_;
-    }
-
-    int nestedDepth = 0;
-
-    while (pos_ < end_) {
-      Iterator lineStart = pos_;
-      bool sawSpace = firstLineSpace;
-      firstLineSpace = false;
-
-      if (skipLinePrefix(sawSpace)) {
-        continue;
-      }
-      if (pos_ >= end_) break;
-
-      if (*pos_ == '#') {
-        if (handleDirective(sawSpace, nestedDepth)) {
-          return;
-        }
-      }
-
-      skipRestOfLogicalLine(lineStart);
-    }
-
-    pos_ = end_;
-    leadingSpace_ = false;
-  }
-
-  [[nodiscard]] auto position() const -> Iterator { return pos_; }
-
-  [[nodiscard]] auto leadingSpace() const -> bool { return leadingSpace_; }
-
- private:
-  void skipLineComment() {
-    while (pos_ < end_) {
-      const auto offset = source_.find('\n', pos_ - first_);
-      if (offset == std::string_view::npos) {
-        pos_ = end_;
-        return;
-      }
-      auto beforeNl = first_ + offset;
-      pos_ = beforeNl + 1;
-      if (beforeNl > first_ && beforeNl[-1] == '\r') --beforeNl;
-      if (beforeNl == first_ || beforeNl[-1] != '\\') return;
-    }
-  }
-
-  void skipBlockComment() {
-    while (pos_ < end_) {
-      const auto offset = source_.find('*', pos_ - first_);
-      if (offset == std::string_view::npos) {
-        pos_ = end_;
-        return;
-      }
-      pos_ = first_ + offset + 1;
-      auto next = skipSlash(pos_, end_);
-      if (next < end_ && *next == '/') {
-        pos_ = next + 1;
-        return;
-      }
-    }
-  }
-
-  [[nodiscard]] auto hasRawStringPrefix(Iterator quote,
-                                        Iterator lineStart) const -> bool {
-    if (lang_ != LanguageKind::kCXX || quote <= lineStart || quote[-1] != 'R') {
-      return false;
-    }
-    Iterator pre = quote - 1;
-    if (pre == lineStart || !is_idcont(static_cast<unsigned char>(pre[-1]))) {
-      return true;
-    }
-    if (pre - 1 >= lineStart &&
-        (pre[-1] == 'L' || pre[-1] == 'u' || pre[-1] == 'U')) {
-      return pre - 1 == lineStart ||
-             !is_idcont(static_cast<unsigned char>(pre[-2]));
-    }
-    if (pre - 2 >= lineStart && pre[-2] == 'u' && pre[-1] == '8') {
-      return pre - 2 == lineStart ||
-             !is_idcont(static_cast<unsigned char>(pre[-3]));
-    }
-    return false;
-  }
-
-  void skipRawString() {
-    Iterator delimStart = pos_;
-    while (pos_ < end_ &&
-           isRawStringDelimiterChar(static_cast<unsigned char>(*pos_))) {
-      ++pos_;
-    }
-    if (pos_ >= end_ || *pos_ != '(') return;
-    const auto delimLen = static_cast<std::size_t>(pos_ - delimStart);
-    ++pos_;
-    while (pos_ < end_) {
-      const auto close = source_.find(')', pos_ - first_);
-      if (close == std::string_view::npos) {
-        pos_ = end_;
-        return;
-      }
-      pos_ = first_ + close + 1;
-      if (static_cast<std::size_t>(end_ - pos_) > delimLen &&
-          std::string_view(pos_, pos_ + delimLen) ==
-              std::string_view(delimStart, delimStart + delimLen) &&
-          pos_[delimLen] == '"') {
-        pos_ += delimLen + 1;
-        return;
-      }
-    }
-  }
-
-  void skipQuotedLiteral(char quote) {
-    while (pos_ < end_ && *pos_ != quote && *pos_ != '\n') {
-      if (*pos_ != '\\') {
-        ++pos_;
-        continue;
-      }
-      if (pos_ + 1 < end_ && pos_[1] == '\n') {
-        pos_ += 2;
-      } else if (pos_ + 2 < end_ && pos_[1] == '\r' && pos_[2] == '\n') {
-        pos_ += 3;
-      } else if (pos_ + 1 < end_) {
-        pos_ += 2;
-      } else {
-        ++pos_;
-      }
-    }
-    if (pos_ < end_ && *pos_ == quote) ++pos_;
-  }
-
-  [[nodiscard]] auto isDigitSeparator(Iterator quote, Iterator lineStart) const
-      -> bool {
-    if (quote <= lineStart) return false;
-    if (!is_idcont(static_cast<unsigned char>(quote[-1]))) return false;
-    if (quote[-1] == 'L' || quote[-1] == 'u' || quote[-1] == 'U') return false;
-    if (quote - 2 >= lineStart && quote[-2] == 'u' && quote[-1] == '8') {
-      return false;
-    }
-    return true;
-  }
-
-  void skipRestOfLogicalLine(Iterator lineStart) {
-    while (pos_ < end_) {
-      while (pos_ < end_) {
-        const unsigned char c = static_cast<unsigned char>(*pos_);
-        if (c == '\n' || c == '\\' || c == '/' || c == '"' || c == '\'') break;
-        ++pos_;
-      }
-      if (pos_ >= end_) return;
-
-      const char c = *pos_;
-      if (c == '\n') {
-        ++pos_;
-        return;
-      }
-      if (c == '\\') {
-        if (auto spliced = skipSlash(pos_, end_); spliced != pos_) {
-          pos_ = spliced;
-        } else {
-          ++pos_;
-        }
-        continue;
-      }
-      if (c == '/') {
-        auto next = skipSlash(pos_ + 1, end_);
-        if (next < end_ && *next == '/') {
-          pos_ = next + 1;
-          skipLineComment();
-          return;
-        }
-        if (next < end_ && *next == '*') {
-          pos_ = next + 1;
-          skipBlockComment();
-          continue;
-        }
-        ++pos_;
-        continue;
-      }
-      if (c == '"') {
-        const bool isRaw = hasRawStringPrefix(pos_, lineStart);
-        ++pos_;
-        if (isRaw) {
-          skipRawString();
-        } else {
-          skipQuotedLiteral('"');
-        }
-        continue;
-      }
-      if (c == '\'') {
-        const bool digitSep = isDigitSeparator(pos_, lineStart);
-        ++pos_;
-        if (!digitSep) skipQuotedLiteral('\'');
-        continue;
-      }
-    }
-  }
-
-  auto skipLinePrefix(bool& sawSpace) -> bool {
-    while (pos_ < end_) {
-      const char c = *pos_;
-      if (c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f') {
-        sawSpace = true;
-        ++pos_;
-      } else if (c == '\\') {
-        if (auto spliced = skipSlash(pos_, end_); spliced != pos_) {
-          pos_ = spliced;
-        } else {
-          break;
-        }
-      } else if (c == '/' && pos_ + 1 < end_ && pos_[1] == '*') {
-        sawSpace = true;
-        pos_ += 2;
-        skipBlockComment();
-      } else {
-        break;
-      }
-    }
-
-    if (pos_ >= end_) return false;
-    if (*pos_ == '\n') {
-      ++pos_;
-      return true;
-    }
-    if (*pos_ == '/' && pos_ + 1 < end_ && pos_[1] == '/') {
-      pos_ += 2;
-      skipLineComment();
-      return true;
-    }
-    return false;
-  }
-
-  [[nodiscard]] auto skipDirectiveHorizontalSpaces(Iterator p) const
-      -> Iterator {
-    while (p < end_) {
-      if (*p == ' ' || *p == '\t') {
-        ++p;
-      } else if (*p == '\\') {
-        if (auto spliced = skipSlash(p, end_); spliced != p) {
-          p = spliced;
-        } else {
-          break;
-        }
-      } else if (*p == '/' && p + 1 < end_ && p[1] == '*') {
-        p += 2;
-        while (p < end_) {
-          const auto offset = source_.find('*', p - first_);
-          if (offset == std::string_view::npos) return end_;
-          p = first_ + offset + 1;
-          auto next = skipSlash(p, end_);
-          if (next < end_ && *next == '/') {
-            p = next + 1;
-            break;
-          }
-        }
-      } else {
-        break;
-      }
-    }
-    return p;
-  }
-
-  [[nodiscard]] auto readDirectiveName(Iterator p, std::string& scratch) const
-      -> std::string_view {
-    Iterator idStart = p;
-    while (p < end_ && is_idcont(static_cast<unsigned char>(*p))) ++p;
-    if (p >= end_ || *p != '\\') {
-      return std::string_view(idStart, p);
-    }
-    scratch.assign(idStart, p);
-    while (p < end_) {
-      p = skipSlash(p, end_);
-      if (p >= end_ || !is_idcont(static_cast<unsigned char>(*p))) break;
-      scratch.push_back(*p);
-      ++p;
-    }
-    return scratch;
-  }
-
-  auto handleDirective(bool sawSpace, int& nestedDepth) -> bool {
-    Iterator q = skipDirectiveHorizontalSpaces(pos_ + 1);
-    std::string scratch;
-    const auto dir = readDirectiveName(q, scratch);
-
-    if (dir == "if" || dir == "ifdef" || dir == "ifndef") {
-      ++nestedDepth;
-      return false;
-    }
-    if (dir == "endif") {
-      if (nestedDepth == 0) {
-        leadingSpace_ = sawSpace;
-        return true;
-      }
-      --nestedDepth;
-      return false;
-    }
-    if (nestedDepth == 0 && (dir == "elif" || dir == "elifdef" ||
-                             dir == "elifndef" || dir == "else")) {
-      leadingSpace_ = sawSpace;
-      return true;
-    }
-    return false;
-  }
-
-  std::string_view source_;
-  Iterator first_;
-  Iterator pos_;
-  Iterator end_;
-  LanguageKind lang_;
-  bool atStartOfLine_ = false;
-  bool leadingSpace_ = false;
-};
-
 }  // namespace
 
 Lexer::Lexer(std::string_view source, LanguageKind lang)
@@ -596,29 +281,9 @@ auto Lexer::LA(int n) const -> std::uint32_t {
 }
 
 auto Lexer::nextOnSameLine() -> bool {
-  const auto hasMoreChars = skipSpaces();
-  if (!hasMoreChars) {
-    startOfLine_ = true;
-    leadingSpace_ = false;
-    return false;
-  }
-  if (tokenStartOfLine_) {
-    startOfLine_ = true;
-    leadingSpace_ = tokenLeadingSpace_;
-    return false;
-  }
+  if (!skipSpaces(true)) return false;
   tokenKind_ = readTokenAfterSpaces();
   return true;
-}
-
-void Lexer::skipToNextConditionalDirective() {
-  SkippedRegionScanner scanner(source_, pos_, lang_, startOfLine_,
-                               leadingSpace_);
-  scanner.run();
-  pos_ = scanner.position();
-  startOfLine_ = true;
-  leadingSpace_ = scanner.leadingSpace();
-  currentChar_ = peekNext(pos_, end_);
 }
 
 auto Lexer::readToken() -> TokenKind {
@@ -675,7 +340,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       punct != TokenKind::T_EOF_SYMBOL) {
     if (pos_ < end_ && *pos_ == static_cast<char>(ch)) {
       ++pos_;
-      if (pos_ < end_ && *pos_ != '\\' &&
+      if (pos_ < end_ && *pos_ != '\\' && *pos_ != '\r' &&
           static_cast<unsigned char>(*pos_) < 0x80) {
         currentChar_ = static_cast<unsigned char>(*pos_);
       } else {
@@ -759,7 +424,8 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
     bool isStringOrCharacterLiteral = false;
 
     if (pos_ != end_ && LA() == '"') {
-      if (classifyStringPrefix(spelling, encodingPrefix, isRawStringLiteral)) {
+      if (classifyStringPrefix(spelling, encodingPrefix, isRawStringLiteral) &&
+          (!isRawStringLiteral || lang_ == LanguageKind::kCXX)) {
         isStringOrCharacterLiteral = true;
       }
     } else if (pos_ != end_ && LA() == '\'') {
@@ -785,34 +451,25 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
     consume();
 
     if (isRawStringLiteral) {
-      std::vector<std::uint32_t> delimiter;
-      delimiter.reserve(8);
-
-      for (; pos_ != end_; consume()) {
-        const auto ch = LA();
-        if (!isRawStringDelimiterChar(ch)) break;
-        delimiter.push_back(ch);
+      const auto delimiterStart = pos_;
+      while (pos_ < end_ && pos_ - delimiterStart < 16 &&
+             isRawStringDelimiterChar(static_cast<unsigned char>(*pos_))) {
+        ++pos_;
       }
-
-      if (LA() == '(') {
-        consume();
-        auto lookat_delimiter = [&]() -> bool {
-          if (LA() != ')') return false;
-          if (LA(int(delimiter.size() + 1)) != '"') return false;
-          for (std::size_t i = 0; i < delimiter.size(); ++i) {
-            if (LA(int(i + 1)) != delimiter[i]) return false;
-          }
-          return true;
-        };
-
-        while (pos_ != end_) {
-          if (lookat_delimiter()) {
-            consume(int(delimiter.size() + 2));
+      if (pos_ < end_ && *pos_ == '(') {
+        const std::string_view delimiter(delimiterStart, pos_);
+        auto offset = static_cast<std::size_t>(pos_ - cbegin(source_)) + 1;
+        pos_ = end_;
+        while ((offset = source_.find(')', offset)) != std::string_view::npos) {
+          const auto tail = source_.substr(++offset);
+          if (tail.starts_with(delimiter) && tail.size() > delimiter.size() &&
+              tail[delimiter.size()] == '"') {
+            pos_ = cbegin(source_) + offset + delimiter.size() + 1;
             break;
           }
-          consume();
         }
       }
+      currentChar_ = peekNext(pos_, end_);
       rawEnd = pos_;
     } else {
       while (pos_ != end_) {
@@ -823,6 +480,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
           currentChar_ = peekNext(pos_, end_);
           if (pos_ == end_) break;
         }
+        if (LA() == '\n') break;
         if (LA() == '"') {
           consume();
           break;
@@ -907,6 +565,13 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
     return TokenKind::T_FLOATING_POINT_LITERAL;
   }
 
+  const auto kind = readPunctuator();
+  if (tokenLength() > 1) stripLineSplicesFromCurrentToken();
+  return kind;
+}
+
+auto Lexer::readPunctuator() -> TokenKind {
+  const auto ch = LA();
   consume();
 
   switch (ch) {
@@ -952,6 +617,10 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       return TokenKind::T_SEMICOLON;
 
     case ':':
+      if (LA() == '>') {
+        consume();
+        return TokenKind::T_RBRACKET;
+      }
       if (pos_ != end_ && LA() == ':') {
         consume();
         return TokenKind::T_COLON_COLON;
@@ -979,6 +648,18 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       return TokenKind::T_STAR;
 
     case '%':
+      if (LA() == ':') {
+        consume();
+        if (LA() == '%' && LA(1) == ':') {
+          consume(2);
+          return TokenKind::T_HASH_HASH;
+        }
+        return TokenKind::T_HASH;
+      }
+      if (LA() == '>') {
+        consume();
+        return TokenKind::T_RBRACE;
+      }
       if (pos_ != end_ && LA() == '=') {
         consume();
         return TokenKind::T_PERCENT_EQUAL;
@@ -1050,6 +731,18 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       return TokenKind::T_MINUS;
 
     case '<':
+      if (LA() == ':') {
+        if (lang_ == LanguageKind::kCXX && LA(1) == ':' && LA(2) != ':' &&
+            LA(2) != '>') {
+          return TokenKind::T_LESS;
+        }
+        consume();
+        return TokenKind::T_LBRACKET;
+      }
+      if (LA() == '%') {
+        consume();
+        return TokenKind::T_LBRACE;
+      }
       if (pos_ != end_ && LA() == '=') {
         consume();
         if (pos_ != end_ && LA() == '>') {
@@ -1093,7 +786,7 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
       if (keepComments_ && LA() == '*') {
         consume();
         skipBlockComment();
-        leadingSpace_ = tokenLeadingSpace_;
+        leadingSpace_ = true;
         startOfLine_ = tokenStartOfLine_;
         return TokenKind::T_COMMENT;
       }
@@ -1109,18 +802,12 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
 }  // namespace cxx
 
 void Lexer::skipLineComment() {
-  const auto first = cbegin(source_);
   while (pos_ < end_) {
-    const auto offset = source_.find('\n', pos_ - first);
-    if (offset == std::string_view::npos) {
-      pos_ = end_;
-      break;
-    }
-    auto beforeNewline = first + offset;
-    pos_ = beforeNewline;
-    if (beforeNewline != first && beforeNewline[-1] == '\r') --beforeNewline;
-    if (beforeNewline == first || beforeNewline[-1] != '\\') break;
-    ++pos_;
+    const auto offset = source_.find_first_of("\\\r\n", pos_ - cbegin(source_));
+    pos_ = offset == std::string_view::npos ? end_ : cbegin(source_) + offset;
+    if (pos_ == end_ || *pos_ != '\\') break;
+    auto next = skipSlash(pos_, end_);
+    pos_ = next == pos_ ? pos_ + 1 : next;
   }
   currentChar_ = peekNext(pos_, end_);
 }
@@ -1140,7 +827,7 @@ void Lexer::skipBlockComment() {
   }
 }
 
-auto Lexer::skipSpaces() -> bool {
+auto Lexer::skipSpaces(bool sameLine) -> bool {
   tokenLeadingSpace_ = leadingSpace_;
   tokenStartOfLine_ = startOfLine_;
 
@@ -1153,13 +840,14 @@ auto Lexer::skipSpaces() -> bool {
       } while (pos_ < end_ && (*pos_ == ' ' || *pos_ == '\t'));
       continue;
     }
-    if (c == '\n') {
+    if (c == '\n' || c == '\r') {
+      if (sameLine) return false;
       tokenStartOfLine_ = true;
       tokenLeadingSpace_ = false;
-      ++pos_;
+      pos_ = skipNewline(pos_, end_);
       continue;
     }
-    if (c == '\r' || c == '\v' || c == '\f') {
+    if (c == '\v' || c == '\f') {
       tokenLeadingSpace_ = true;
       ++pos_;
       continue;
@@ -1181,6 +869,7 @@ auto Lexer::skipSpaces() -> bool {
       if (nextPos < end_ && *nextPos == '*') {
         pos_ = nextPos + 1;
         skipBlockComment();
+        tokenLeadingSpace_ = true;
         continue;
       }
     }
