@@ -230,8 +230,11 @@ struct SourceFile {
     linesComputed = true;
     std::size_t offset = 0;
     lines.push_back(0);
+    const auto hasCarriageReturns = source.find('\r') != std::string::npos;
     while (offset < source.length()) {
-      const auto index = source.find_first_of("\r\n", offset);
+      const auto index = hasCarriageReturns
+                             ? source.find_first_of("\r\n", offset)
+                             : source.find('\n', offset);
       if (index == std::string::npos) break;
       offset = index + 1;
       if (source[index] == '\r' && offset < source.size() &&
@@ -1073,7 +1076,8 @@ struct Preprocessor::Private {
 
   [[nodiscard]] auto merge(const Tok& left, const Tok& right) -> Tok;
 
-  [[nodiscard]] auto stringize(const Tok* begin, const Tok* end) -> Tok;
+  [[nodiscard]] auto stringize(const Tok& pointOfSubstitution, const Tok* begin,
+                               const Tok* end) -> Tok;
 
   [[nodiscard]] auto findIdent(std::string_view text) const -> IdentEntry* {
     return idents_.find(text);
@@ -2182,8 +2186,8 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
   if (pos >= end || pos->isNot(TokenKind::T_LPAREN)) return result;
   ++pos;
 
-  if (pos < end && pos->is(TokenKind::T_RPAREN) &&
-      !(ignoreComma && formalCount == 0)) {
+  if (pos < end && pos->is(TokenKind::T_RPAREN) && formalCount == 0 &&
+      !ignoreComma) {
     ++pos;
     result.rest = pos;
     result.closed = true;
@@ -2233,9 +2237,10 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
   return result;
 }
 
-auto Preprocessor::Private::stringize(const Tok* begin, const Tok* end) -> Tok {
+auto Preprocessor::Private::stringize(const Tok& pointOfSubstitution,
+                                      const Tok* begin, const Tok* end) -> Tok {
   std::string s;
-  for (auto it = begin; it < end; ++it) {
+  for (auto it = begin; it != end; ++it) {
     if (!s.empty() && (it->space || it->bol)) s += ' ';
     s += getText(*it);
   }
@@ -2253,10 +2258,9 @@ auto Preprocessor::Private::stringize(const Tok* begin, const Tok* end) -> Tok {
   o += '"';
 
   auto tk = genTok(TokenKind::T_STRING_LITERAL, o);
-  if (begin < end) {
-    tk.sourceFile = begin->sourceFile;
-    tk.offset = begin->offset;
-  }
+  const auto& location = begin != end ? *begin : pointOfSubstitution;
+  tk.sourceFile = location.sourceFile;
+  tk.offset = location.offset;
   return tk;
 }
 
@@ -2412,9 +2416,7 @@ auto Preprocessor::Private::substitute(
       ++ts;
       if (auto actual = lookupMacroArgument(ts, tsEnd, macro, actuals)) {
         auto [ab, ae] = *actual;
-        if (ab && ab < ae) {
-          appendToken(stringize(ab, ae));
-        }
+        appendToken(stringize(pointOfSubstitution, ab, ae));
         continue;
       }
       ts = saved;

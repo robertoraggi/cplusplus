@@ -566,7 +566,9 @@ auto Lexer::readTokenAfterSpaces() -> TokenKind {
   }
 
   const auto kind = readPunctuator();
-  if (tokenLength() > 1) stripLineSplicesFromCurrentToken();
+  if (tokenLength() >= 4 && kind != TokenKind::T_COMMENT) {
+    stripLineSplicesFromCurrentToken();
+  }
   return kind;
 }
 
