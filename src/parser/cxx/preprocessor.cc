@@ -209,7 +209,6 @@ struct SourceFile {
 
   mutable bool linesComputed = false;
   std::string headerGuardName;
-  int headerProtectionLevel = 0;
   HeaderGuardState guardState = HeaderGuardState::kDisqualified;
   int id = 0;
   Token includedFrom;
@@ -232,9 +231,13 @@ struct SourceFile {
     std::size_t offset = 0;
     lines.push_back(0);
     while (offset < source.length()) {
-      const auto index = source.find_first_of('\n', offset);
+      const auto index = source.find_first_of("\r\n", offset);
       if (index == std::string::npos) break;
       offset = index + 1;
+      if (source[index] == '\r' && offset < source.size() &&
+          source[offset] == '\n') {
+        ++offset;
+      }
       lines.push_back(static_cast<int>(offset));
     }
   }
@@ -696,14 +699,31 @@ class IdentTable {
 }  // namespace
 
 struct Preprocessor::Private {
+  enum class ConditionalBranch { kActive, kSeeking, kSkipped };
+
+  struct ConditionalGroup {
+    Tok opening;
+    ConditionalBranch branch;
+    bool sawElse = false;
+  };
+
+  using ConditionalGroups = std::vector<ConditionalGroup>;
+
+  [[nodiscard]] static auto isSkipping(std::span<const ConditionalGroup> groups)
+      -> bool {
+    return !groups.empty() &&
+           groups.back().branch != ConditionalBranch::kActive;
+  }
+
   struct Cursor {
-    enum Kind { FileCursor, ExpansionCursor };
+    enum Kind { FileCursor, ExpansionCursor, TokenRangeCursor };
     Kind kind = FileCursor;
     SourceFile* sourceFile = nullptr;
     fs::path currentPath;
     int includeDepth = 0;
     IdentEntry* untaintOnPop = nullptr;
     TokVector ownedTokens;
+    ConditionalGroups conditionals;
     std::unique_ptr<Lexer> lexer;
     Tok pendingTok{};
     bool hasPendingTok = false;
@@ -774,8 +794,6 @@ struct Preprocessor::Private {
   std::vector<std::unique_ptr<SourceFile>> sourceFiles_;
   fs::path currentPath_;
   mutable fs::FileIdentities fileIdentities_;
-  std::vector<bool> evaluating_;
-  std::vector<bool> skipping_;
   std::string date_;
   std::string time_;
   std::function<void(const std::string&, int)> willIncludeHeader_;
@@ -929,27 +947,6 @@ struct Preprocessor::Private {
     diagnosticsClient_->report(token, Severity::Warning, std::move(message));
   }
 
-  [[nodiscard]] auto state() const -> std::tuple<bool, bool> {
-    return std::tuple(skipping_.back(), evaluating_.back());
-  }
-
-  void pushState(std::tuple<bool, bool> state) {
-    auto [skipping, evaluating] = state;
-    skipping_.push_back(skipping);
-    evaluating_.push_back(evaluating);
-  }
-
-  void setState(std::tuple<bool, bool> state) {
-    auto [skipping, evaluating] = state;
-    skipping_.back() = skipping;
-    evaluating_.back() = evaluating;
-  }
-
-  void popState() {
-    skipping_.pop_back();
-    evaluating_.pop_back();
-  }
-
   [[nodiscard]] auto findSourceFile(const std::string& fileName)
       -> SourceFile* {
     auto it = sourceFileIndex_.find(fileName);
@@ -966,10 +963,11 @@ struct Preprocessor::Private {
   [[nodiscard]] auto fileIdentity(const std::string& fileName) const
       -> const std::string&;
 
-  void finishSourceFile(SourceFile* sourceFile);
+  void finishSourceFile(const Cursor& cursor);
 
-  [[nodiscard]] auto lexOneTok(Cursor& cursor, Tok& out) -> bool;
-  [[nodiscard]] auto lexOneTokOnSameLine(Cursor& cursor, Tok& out) -> bool;
+  auto readFileToken(Cursor& cursor, bool sameLine = false) -> bool;
+  [[nodiscard]] auto takeFileToken(Cursor& cursor) -> Tok;
+  void readFileChunk(Cursor& cursor, Tok first);
   void refillFileCursor(Cursor& cursor, bool skipMode);
   [[nodiscard]] auto appendFileCursorTokens(Cursor& cursor) -> bool;
 
@@ -985,14 +983,14 @@ struct Preprocessor::Private {
   };
 
   struct ParsedIfDirective {
-    std::function<auto()->std::optional<PreprocessingState>> resume;
+    TokVector expression;
+    Tok keyword;
   };
 
   using ParsedDirective =
       std::variant<std::monostate, ParsedIncludeDirective, ParsedIfDirective>;
 
-  [[nodiscard]] auto parseDirective(SourceFile* source,
-                                    const Tok* directiveLine,
+  [[nodiscard]] auto parseDirective(Cursor& cursor, const Tok* directiveLine,
                                     const Tok* directiveEnd,
                                     std::optional<Tok>& pragmaToken)
       -> ParsedDirective;
@@ -1048,21 +1046,22 @@ struct Preprocessor::Private {
   [[nodiscard]] auto expandFunctionLikeMacro(Cursor& cursor, const Macro* macro,
                                              IdentEntry* entry) -> bool;
 
-  [[nodiscard]] auto expandFunctionLikeMacroAcrossBoundary(const Macro* macro,
-                                                           IdentEntry* entry)
-      -> bool;
+  [[nodiscard]] auto findMacroInvocation() -> bool;
 
   struct FilteredArgs {
     TokVector tokens;
     const Tok* rest = nullptr;
-    bool closed = false;
   };
 
-  [[nodiscard]] auto filterDirectivesInArgs(const Tok* lparen, const Tok* end)
-      -> FilteredArgs;
+  [[nodiscard]] auto filterDirectivesInArgs(Cursor& cursor) -> FilteredArgs;
 
-  void handleConditionalDirective(PreprocessorDirectiveKind kind, const Tok* ts,
-                                  const Tok* lineEnd);
+  auto handleConditionalDirective(ConditionalGroups& groups,
+                                  PreprocessorDirectiveKind kind,
+                                  const Tok* keyword, const Tok* lineEnd)
+      -> bool;
+  void reportOpenConditionals(const ConditionalGroups& groups) const;
+  void selectConditionalBranch(ConditionalGroup& group,
+                               const TokVector& expression, const Tok& keyword);
 
   using TokRange = std::pair<const Tok*, const Tok*>;
 
@@ -1145,30 +1144,25 @@ struct Preprocessor::Private {
                                          const std::vector<TokRange>& actuals)
       -> std::optional<TokRange>;
 
-  [[nodiscard]] auto copyLine(const Tok* ts, const Tok* lineEnd,
-                              bool inMacroBody = false) -> TokVector;
-
   [[nodiscard]] auto prepareConstantExpression(const Tok* ts,
                                                const Tok* lineEnd) -> TokVector;
 
   [[nodiscard]] auto evaluateConstantExpression(const Tok*& ts, const Tok* end)
       -> bool;
-  [[nodiscard]] auto conditionalExpression(const Tok*& ts, const Tok* end)
+  [[nodiscard]] auto conditionalExpression(const Tok*& ts, const Tok* end,
+                                           bool evaluated)
       -> PreprocessingInteger;
-  [[nodiscard]] auto binaryExpression(const Tok*& ts, const Tok* end)
+  [[nodiscard]] auto binaryExpression(const Tok*& ts, const Tok* end,
+                                      int minPrec, bool evaluated)
       -> PreprocessingInteger;
-  [[nodiscard]] auto binaryExpressionHelper(const Tok*& ts, const Tok* end,
-                                            PreprocessingInteger lhs,
-                                            int minPrec)
-      -> PreprocessingInteger;
-  [[nodiscard]] auto unaryExpression(const Tok*& ts, const Tok* end)
-      -> PreprocessingInteger;
+  [[nodiscard]] auto unaryExpression(const Tok*& ts, const Tok* end,
+                                     bool evaluated) -> PreprocessingInteger;
   [[nodiscard]] static auto isNonIntegralLiteral(TokenKind kind) -> bool;
 
   void reportNonIntegralLiteral(const Tok& tk) const;
 
-  [[nodiscard]] auto primaryExpression(const Tok*& ts, const Tok* end)
-      -> PreprocessingInteger;
+  [[nodiscard]] auto primaryExpression(const Tok*& ts, const Tok* end,
+                                       bool evaluated) -> PreprocessingInteger;
 
   struct ParsedArgs {
     std::vector<TokRange> args;
@@ -1179,6 +1173,9 @@ struct Preprocessor::Private {
 
   [[nodiscard]] auto parseArguments(const Tok* pos, const Tok* end,
                                     std::size_t formalCount, bool ignoreComma)
+      -> ParsedArgs;
+
+  [[nodiscard]] auto readMacroArguments(std::size_t formalCount, bool variadic)
       -> ParsedArgs;
 
   [[nodiscard]] auto parseMacroDefinition(const Tok* ts, const Tok* lineEnd)
@@ -1432,9 +1429,6 @@ struct Preprocessor::Private {
 };
 
 Preprocessor::Private::Private() {
-  skipping_.push_back(false);
-  evaluating_.push_back(true);
-
   time_t t;
   time(&t);
 
@@ -1731,63 +1725,65 @@ void Preprocessor::Private::enterIncludedFile(SourceFile* sourceFile,
     willIncludeHeader_(sourceFile->fileName, includeDepth_ + 1);
 }
 
-auto Preprocessor::Private::lexOneTok(Cursor& cursor, Tok& out) -> bool {
+auto Preprocessor::Private::readFileToken(Cursor& cursor, bool sameLine)
+    -> bool {
   auto& lex = *cursor.lexer;
-  const int sourceFileId = cursor.sourceFile->id;
   for (;;) {
-    lex();
-    if (lex.tokenKind() == TokenKind::T_COMMENT) {
-      if (commentHandler_) {
-        TokenValue tokenValue{};
-        auto tokenText =
-            cursor.sourceFile->source.substr(lex.tokenPos(), lex.tokenLength());
-        tokenValue.literalValue = control_->commentLiteral(tokenText);
-        Token token(lex.tokenKind(), lex.tokenPos(), lex.tokenLength(),
-                    tokenValue);
-        token.setFileId(sourceFileId);
-        token.setLeadingSpace(lex.tokenLeadingSpace());
-        token.setStartOfLine(lex.tokenStartOfLine());
-        commentHandler_->handleComment(preprocessor_, token);
-      }
-      continue;
+    if (sameLine) {
+      if (!lex.nextOnSameLine()) return false;
+    } else {
+      lex();
     }
-    out = makeTok(lex, sourceFileId);
-    if (!lex.tokenIsClean()) {
-      out.dirty = true;
-      out.textIndex = addText(std::move(lex.text()));
-    }
-    return out.kind != TokenKind::T_EOF_SYMBOL;
+    if (lex.tokenKind() != TokenKind::T_COMMENT) return true;
+
+    TokenValue value{};
+    const auto spelling = std::string_view(cursor.sourceFile->source)
+                              .substr(lex.tokenPos(), lex.tokenLength());
+    value.literalValue = control_->commentLiteral(spelling);
+    auto token = tokenForDiagnostic(makeTok(lex, cursor.sourceFile->id));
+    token.setValue(value);
+    commentHandler_->handleComment(preprocessor_, token);
   }
 }
 
-auto Preprocessor::Private::lexOneTokOnSameLine(Cursor& cursor, Tok& out)
-    -> bool {
+auto Preprocessor::Private::takeFileToken(Cursor& cursor) -> Tok {
   auto& lex = *cursor.lexer;
-  const int sourceFileId = cursor.sourceFile->id;
-  for (;;) {
-    if (!lex.nextOnSameLine()) return false;
-    if (lex.tokenKind() == TokenKind::T_COMMENT) {
-      if (commentHandler_) {
-        TokenValue tokenValue{};
-        auto tokenText =
-            cursor.sourceFile->source.substr(lex.tokenPos(), lex.tokenLength());
-        tokenValue.literalValue = control_->commentLiteral(tokenText);
-        Token token(lex.tokenKind(), lex.tokenPos(), lex.tokenLength(),
-                    tokenValue);
-        token.setFileId(sourceFileId);
-        token.setLeadingSpace(lex.tokenLeadingSpace());
-        token.setStartOfLine(lex.tokenStartOfLine());
-        commentHandler_->handleComment(preprocessor_, token);
-      }
-      continue;
-    }
-    out = makeTok(lex, sourceFileId);
-    if (!lex.tokenIsClean()) {
-      out.dirty = true;
-      out.textIndex = addText(std::move(lex.text()));
-    }
-    return out.kind != TokenKind::T_EOF_SYMBOL;
+  auto tok = makeTok(lex, cursor.sourceFile->id);
+  if (!lex.tokenIsClean()) {
+    tok.dirty = true;
+    tok.textIndex = addText(std::move(lex.text()));
   }
+  return tok;
+}
+
+void Preprocessor::Private::readFileChunk(Cursor& cursor, Tok first) {
+  cursor.ownedTokens.push_back(first);
+  if (first.is(TokenKind::T_EOF_SYMBOL)) {
+    cursor.lexDone = true;
+  } else if (first.bol && first.is(TokenKind::T_HASH)) {
+    while (readFileToken(cursor, true)) {
+      cursor.ownedTokens.push_back(takeFileToken(cursor));
+    }
+  } else {
+    constexpr std::size_t kChunkLimit = 4096;
+    const auto targetSize = cursor.ownedTokens.size() + kChunkLimit - 1;
+    while (readFileToken(cursor)) {
+      auto next = takeFileToken(cursor);
+      if (next.is(TokenKind::T_EOF_SYMBOL)) {
+        cursor.ownedTokens.push_back(next);
+        cursor.lexDone = true;
+        break;
+      }
+      if (next.bol && (next.is(TokenKind::T_HASH) ||
+                       cursor.ownedTokens.size() >= targetSize)) {
+        cursor.pendingTok = next;
+        cursor.hasPendingTok = true;
+        break;
+      }
+      cursor.ownedTokens.push_back(next);
+    }
+  }
+  cursor.initFromOwned();
 }
 
 void Preprocessor::Private::refillFileCursor(Cursor& cursor, bool skipMode) {
@@ -1798,126 +1794,45 @@ void Preprocessor::Private::refillFileCursor(Cursor& cursor, bool skipMode) {
     cursor.ownedTokens.clear();
   }
 
-  const bool allowFastSkip = skipMode && !commentHandler_ &&
-                             !(codeCompletionLocation_.has_value() &&
-                               cursor.sourceFile->id == mainSourceFileId_);
-
-  Tok first;
   if (cursor.hasPendingTok) {
-    if (allowFastSkip &&
-        !(cursor.pendingTok.bol && cursor.pendingTok.is(TokenKind::T_HASH))) {
-      cursor.hasPendingTok = false;
-      cursor.lexer->skipToNextConditionalDirective();
-      (void)lexOneTok(cursor, first);
-    } else {
-      first = cursor.pendingTok;
-      cursor.hasPendingTok = false;
+    cursor.hasPendingTok = false;
+    const auto& pending = cursor.pendingTok;
+    if (!skipMode || (pending.bol && pending.is(TokenKind::T_HASH))) {
+      readFileChunk(cursor, pending);
+      return;
     }
-  } else {
-    if (allowFastSkip) {
-      cursor.lexer->skipToNextConditionalDirective();
-    }
-    (void)lexOneTok(cursor, first);
   }
 
-  cursor.ownedTokens.push_back(first);
-
-  if (first.is(TokenKind::T_EOF_SYMBOL)) {
-    cursor.lexDone = true;
-    cursor.initFromOwned();
-    return;
-  }
-
-  if (first.bol && first.is(TokenKind::T_HASH)) {
-    Tok nextTk;
-    while (lexOneTokOnSameLine(cursor, nextTk)) {
-      cursor.ownedTokens.push_back(nextTk);
+  while (readFileToken(cursor)) {
+    const auto& lex = *cursor.lexer;
+    if (!skipMode || lex.tokenKind() == TokenKind::T_EOF_SYMBOL ||
+        (lex.tokenStartOfLine() && lex.tokenKind() == TokenKind::T_HASH)) {
+      readFileChunk(cursor, takeFileToken(cursor));
+      return;
     }
-    cursor.initFromOwned();
-    return;
   }
-
-  if (skipMode) {
-    Tok nextTk;
-    while (lexOneTokOnSameLine(cursor, nextTk)) {
-      cursor.ownedTokens.push_back(nextTk);
-    }
-    cursor.initFromOwned();
-    return;
-  }
-
-  constexpr std::size_t kChunkLimit = 4096;
-  for (;;) {
-    Tok nextTk;
-    const bool more = lexOneTok(cursor, nextTk);
-    if (!more) {
-      cursor.ownedTokens.push_back(nextTk);
-      cursor.lexDone = true;
-      break;
-    }
-    if ((nextTk.bol && nextTk.is(TokenKind::T_HASH)) ||
-        (cursor.ownedTokens.size() >= kChunkLimit && nextTk.bol)) {
-      cursor.pendingTok = nextTk;
-      cursor.hasPendingTok = true;
-      break;
-    }
-    cursor.ownedTokens.push_back(nextTk);
-  }
-
-  cursor.initFromOwned();
 }
 
 auto Preprocessor::Private::appendFileCursorTokens(Cursor& cursor) -> bool {
   if (cursor.kind != Cursor::FileCursor || cursor.lexDone || !cursor.lexer) {
     return false;
   }
-  const std::size_t posOffset =
-      cursor.begin ? static_cast<std::size_t>(cursor.pos - cursor.begin) : 0;
+  const auto posOffset = cursor.begin ? cursor.pos - cursor.begin : 0;
   if (posOffset > 0) {
     cursor.ownedTokens.erase(cursor.ownedTokens.begin(),
                              cursor.ownedTokens.begin() + posOffset);
   }
-  const std::size_t beforeSize = cursor.ownedTokens.size();
 
   Tok first;
   if (cursor.hasPendingTok) {
     first = cursor.pendingTok;
     cursor.hasPendingTok = false;
   } else {
-    (void)lexOneTok(cursor, first);
+    (void)readFileToken(cursor);
+    first = takeFileToken(cursor);
   }
-
-  cursor.ownedTokens.push_back(first);
-  if (first.is(TokenKind::T_EOF_SYMBOL)) {
-    cursor.lexDone = true;
-  } else if (first.bol && first.is(TokenKind::T_HASH)) {
-    Tok nextTk;
-    while (lexOneTokOnSameLine(cursor, nextTk)) {
-      cursor.ownedTokens.push_back(nextTk);
-    }
-  } else {
-    constexpr std::size_t kChunkLimit = 4096;
-    const std::size_t targetSize = beforeSize + kChunkLimit;
-    for (;;) {
-      Tok nextTk;
-      const bool more = lexOneTok(cursor, nextTk);
-      if (!more) {
-        cursor.ownedTokens.push_back(nextTk);
-        cursor.lexDone = true;
-        break;
-      }
-      if ((nextTk.bol && nextTk.is(TokenKind::T_HASH)) ||
-          (cursor.ownedTokens.size() >= targetSize && nextTk.bol)) {
-        cursor.pendingTok = nextTk;
-        cursor.hasPendingTok = true;
-        break;
-      }
-      cursor.ownedTokens.push_back(nextTk);
-    }
-  }
-
-  cursor.initFromOwned();
-  return cursor.ownedTokens.size() > beforeSize;
+  readFileChunk(cursor, first);
+  return true;
 }
 
 auto Preprocessor::Private::tokenize(const std::string_view& source,
@@ -1977,50 +1892,69 @@ void Preprocessor::Private::skipLine(const Tok*& pos, const Tok* end) {
   }
 }
 
-auto Preprocessor::Private::copyLine(const Tok* ts, const Tok* lineEnd,
-                                     bool inMacroBody) -> TokVector {
-  TokVector line;
-  const Tok* lastTok = ts;
-  while (ts < lineEnd && ts->isNot(TokenKind::T_EOF_SYMBOL) && !ts->bol) {
-    auto tok = *ts;
-    if (inMacroBody) {
-      tok.isFromMacroBody = true;
-    }
-    line.push_back(tok);
-    lastTok = ts;
-    ++ts;
-  }
-  Tok eol;
-  eol.kind = TokenKind::T_EOF_SYMBOL;
-  eol.sourceFile = lastTok->sourceFile;
-  eol.offset = lastTok->offset + lastTok->length;
-  line.push_back(eol);
-  return line;
-}
-
 auto Preprocessor::Private::prepareConstantExpression(const Tok* ts,
                                                       const Tok* lineEnd)
     -> TokVector {
-  auto line = copyLine(ts, lineEnd);
   dependencies_.clear();
-  return expandTokens(line.data(), line.data() + line.size(), true);
+  if (ts == lineEnd) return {};
+
+  TokVector line(ts, lineEnd);
+  line.emplace_back();
+  auto expression = expandTokens(line.data(), line.data() + line.size(), true);
+  if (language_ == LanguageKind::kCXX) {
+    for (auto& token : expression) {
+      if (token.isNot(TokenKind::T_IDENTIFIER)) continue;
+      switch (auto kind = Lexer::classifyKeyword(getText(token), language_,
+                                                 TripleArch::kUnknown);
+              kind) {
+        case TokenKind::T_AND:
+        case TokenKind::T_AND_EQ:
+        case TokenKind::T_BITAND:
+        case TokenKind::T_BITOR:
+        case TokenKind::T_COMPL:
+        case TokenKind::T_NOT:
+        case TokenKind::T_NOT_EQ:
+        case TokenKind::T_OR:
+        case TokenKind::T_OR_EQ:
+        case TokenKind::T_XOR:
+        case TokenKind::T_XOR_EQ:
+          token.kind = kind;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return expression;
 }
 
 auto Preprocessor::Private::evaluateConstantExpression(const Tok*& ts,
                                                        const Tok* end) -> bool {
-  return conditionalExpression(ts, end).isTrue();
+  const auto value = conditionalExpression(ts, end, true);
+  if (ts != end) {
+    error(ts, "unexpected token in controlling constant expression");
+    return false;
+  }
+  return value.isTrue();
 }
 
 auto Preprocessor::Private::conditionalExpression(const Tok*& ts,
-                                                  const Tok* end)
+                                                  const Tok* end,
+                                                  bool evaluated)
     -> PreprocessingInteger {
-  if (ts >= end) return {};
-  const auto value = binaryExpression(ts, end);
+  const auto value = binaryExpression(ts, end, 0, evaluated);
   if (ts < end && ts->is(TokenKind::T_QUESTION)) {
+    const auto* question = ts++;
+    const auto iftrue =
+        conditionalExpression(ts, end, evaluated && value.isTrue());
+    if (ts == end || ts->isNot(TokenKind::T_COLON)) {
+      error(ts == end ? question : ts,
+            "expected ':' in controlling constant expression");
+      return {};
+    }
     ++ts;
-    const auto iftrue = conditionalExpression(ts, end);
-    if (ts < end && ts->is(TokenKind::T_COLON)) ++ts;
-    const auto iffalse = conditionalExpression(ts, end);
+    const auto iffalse =
+        conditionalExpression(ts, end, evaluated && !value.isTrue());
     auto selected = value.isTrue() ? iftrue : iffalse;
     selected.isUnsigned = resultIsUnsigned(iftrue, iffalse);
     return selected;
@@ -2028,7 +1962,7 @@ auto Preprocessor::Private::conditionalExpression(const Tok*& ts,
   return value;
 }
 
-static auto prec(const Tok* ts, const Tok* end) -> int {
+[[nodiscard]] static auto prec(const Tok* ts, const Tok* end) -> int {
   enum Prec {
     kLogicalOr,
     kLogicalAnd,
@@ -2078,53 +2012,51 @@ static auto prec(const Tok* ts, const Tok* end) -> int {
   }
 }
 
-auto Preprocessor::Private::binaryExpression(const Tok*& ts, const Tok* end)
+auto Preprocessor::Private::binaryExpression(const Tok*& ts, const Tok* end,
+                                             int minPrec, bool evaluated)
     -> PreprocessingInteger {
-  auto e = unaryExpression(ts, end);
-  return binaryExpressionHelper(ts, end, e, 0);
-}
-
-auto Preprocessor::Private::binaryExpressionHelper(const Tok*& ts,
-                                                   const Tok* end,
-                                                   PreprocessingInteger lhs,
-                                                   int minPrec)
-    -> PreprocessingInteger {
-  while (prec(ts, end) >= minPrec) {
-    const auto p = prec(ts, end);
-    const auto op = ts->kind;
-    ++ts;
-    auto rhs = unaryExpression(ts, end);
-    while (prec(ts, end) > p) {
-      rhs = binaryExpressionHelper(ts, end, rhs, prec(ts, end));
+  auto lhs = unaryExpression(ts, end, evaluated);
+  for (auto precedence = prec(ts, end); precedence >= minPrec;
+       precedence = prec(ts, end)) {
+    const auto* op = ts++;
+    auto evaluateRhs = evaluated;
+    if (op->is(TokenKind::T_AMP_AMP) && !lhs.isTrue()) evaluateRhs = false;
+    if (op->is(TokenKind::T_BAR_BAR) && lhs.isTrue()) evaluateRhs = false;
+    const auto rhs = binaryExpression(ts, end, precedence + 1, evaluateRhs);
+    if (evaluated &&
+        (op->is(TokenKind::T_SLASH) || op->is(TokenKind::T_PERCENT)) &&
+        !rhs.isTrue()) {
+      error(op, "division by zero in controlling constant expression");
     }
-    lhs = applyBinaryOperator(op, lhs, rhs);
+    lhs = applyBinaryOperator(op->kind, lhs, rhs);
   }
   return lhs;
 }
 
-auto Preprocessor::Private::unaryExpression(const Tok*& ts, const Tok* end)
+auto Preprocessor::Private::unaryExpression(const Tok*& ts, const Tok* end,
+                                            bool evaluated)
     -> PreprocessingInteger {
-  if (ts >= end) return {};
+  if (ts == end) return primaryExpression(ts, end, evaluated);
   if (ts->is(TokenKind::T_MINUS)) {
     ++ts;
-    auto operand = unaryExpression(ts, end);
+    auto operand = unaryExpression(ts, end, evaluated);
     return withSignedness(std::uintmax_t{0} - operand.bits, operand.isUnsigned);
   }
   if (ts->is(TokenKind::T_PLUS)) {
     ++ts;
-    return unaryExpression(ts, end);
+    return unaryExpression(ts, end, evaluated);
   }
   if (ts->is(TokenKind::T_TILDE)) {
     ++ts;
-    auto operand = unaryExpression(ts, end);
+    auto operand = unaryExpression(ts, end, evaluated);
     return withSignedness(~operand.bits, operand.isUnsigned);
   }
   if (ts->is(TokenKind::T_EXCLAIM)) {
     ++ts;
     return PreprocessingInteger::makeBoolean(
-        !unaryExpression(ts, end).isTrue());
+        !unaryExpression(ts, end, evaluated).isTrue());
   }
-  return primaryExpression(ts, end);
+  return primaryExpression(ts, end, evaluated);
 }
 
 auto Preprocessor::Private::isNonIntegralLiteral(TokenKind kind) -> bool {
@@ -2151,9 +2083,13 @@ void Preprocessor::Private::reportNonIntegralLiteral(const Tok& tk) const {
                          constantExpression));
 }
 
-auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
+auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end,
+                                              bool evaluated)
     -> PreprocessingInteger {
-  if (ts >= end) return {};
+  if (ts == end) {
+    error(ts - 1, "expected an operand in controlling constant expression");
+    return {};
+  }
   const auto& tk = *ts;
   auto text = getText(tk);
 
@@ -2178,8 +2114,13 @@ auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
     return {};
   } else if (tk.is(TokenKind::T_LPAREN)) {
     ++ts;
-    auto result = conditionalExpression(ts, end);
-    if (ts < end && ts->is(TokenKind::T_RPAREN)) ++ts;
+    auto result = conditionalExpression(ts, end, evaluated);
+    if (ts == end || ts->isNot(TokenKind::T_RPAREN)) {
+      error(ts == end ? &tk : ts,
+            "expected ')' in controlling constant expression");
+    } else {
+      ++ts;
+    }
     return result;
   } else if (tk.is(TokenKind::T_IDENTIFIER) && text == "true") {
     ++ts;
@@ -2197,6 +2138,9 @@ auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end)
   }
 
   ++ts;
+  if (tk.isNot(TokenKind::T_IDENTIFIER)) {
+    error(&tk, "expected an operand in controlling constant expression");
+  }
   return {};
 }
 
@@ -2236,7 +2180,6 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
                                            bool ignoreComma) -> ParsedArgs {
   ParsedArgs result;
   if (pos >= end || pos->isNot(TokenKind::T_LPAREN)) return result;
-  auto lparen = pos;
   ++pos;
 
   if (pos < end && pos->is(TokenKind::T_RPAREN) &&
@@ -2249,9 +2192,10 @@ auto Preprocessor::Private::parseArguments(const Tok* pos, const Tok* end,
 
   auto skipArg = [&](bool skipComma) -> const Tok* {
     int depth = 0;
-    while (pos < end) {
-      if (pos->bol && pos->is(TokenKind::T_HASH)) {
+    while (pos < end && pos->isNot(TokenKind::T_EOF_SYMBOL)) {
+      if (pos->bol && pos->is(TokenKind::T_HASH) && !pos->isFromMacroBody) {
         result.hasDirectives = true;
+        result.rest = pos;
         return pos;
       }
       if (pos->is(TokenKind::T_LPAREN)) {
@@ -2621,21 +2565,8 @@ auto Preprocessor::Private::expandMacro(Cursor& cursor, IdentEntry* entry)
     }
 
     auto operator()(const FunctionMacro&) -> bool {
-      for (;;) {
-        const Tok* peek = cursor.pos + 1;
-        while (peek < cursor.end && peek->is(TokenKind::T_IDENTIFIER) &&
-               peek->noexpand)
-          ++peek;
-        if (peek < cursor.end) {
-          if (peek->isNot(TokenKind::T_LPAREN)) return false;
-          return self.expandFunctionLikeMacro(cursor, macro, entry);
-        }
-        if (cursor.kind == Cursor::FileCursor && !cursor.lexDone &&
-            self.appendFileCursorTokens(cursor)) {
-          continue;
-        }
-        return self.expandFunctionLikeMacroAcrossBoundary(macro, entry);
-      }
+      if (!self.findMacroInvocation()) return false;
+      return self.expandFunctionLikeMacro(self.cursors_.back(), macro, entry);
     }
 
     auto operator()(const BuiltinObjectMacro& m) -> bool {
@@ -2658,31 +2589,24 @@ auto Preprocessor::Private::expandMacro(Cursor& cursor, IdentEntry* entry)
     }
 
     auto operator()(const BuiltinFunctionMacro& m) -> bool {
-      while (cursor.pos + 1 >= cursor.end &&
-             cursor.kind == Cursor::FileCursor && !cursor.lexDone &&
-             self.appendFileCursorTokens(cursor)) {
-      }
-      const Tok* peek = cursor.pos + 1;
-      if (peek >= cursor.end || peek->isNot(TokenKind::T_LPAREN)) return false;
-
-      ParsedArgs argsResult;
-      for (;;) {
-        argsResult = self.parseArguments(cursor.pos + 1, cursor.end, 0, true);
-        if (argsResult.closed) break;
-        if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
-            !self.appendFileCursorTokens(cursor)) {
-          break;
-        }
+      if (!self.findMacroInvocation()) return false;
+      const auto tk = self.cursors_.back().current();
+      const auto args = self.readMacroArguments(0, true);
+      auto& invocation = self.cursors_.back();
+      if (!args.closed) {
+        self.error(&tk, std::format("unterminated invocation of macro '{}'",
+                                    getMacroName(*macro)));
+        invocation.pos = args.rest;
+        return true;
       }
 
       MacroExpansionContext ctx{
-          .tok = &cursor.current(),
-          .pos = cursor.pos + 1,
-          .end = argsResult.rest ? argsResult.rest : cursor.end,
+          .tok = &invocation.current(),
+          .pos = invocation.pos + 1,
+          .end = args.rest,
       };
       auto expanded = m.expand(ctx);
-
-      cursor.pos = argsResult.rest ? argsResult.rest : cursor.end;
+      invocation.pos = args.rest;
 
       if (!expanded.empty()) {
         Cursor ec;
@@ -2748,217 +2672,199 @@ auto Preprocessor::Private::expandObjectLikeMacro(Cursor& cursor,
   return true;
 }
 
-void Preprocessor::Private::handleConditionalDirective(
-    PreprocessorDirectiveKind kind, const Tok* ts, const Tok* lineEnd) {
-  const auto [skipping, evaluating] = state();
+auto Preprocessor::Private::handleConditionalDirective(
+    ConditionalGroups& groups, PreprocessorDirectiveKind kind,
+    const Tok* keyword, const Tok* lineEnd) -> bool {
+  using enum PreprocessorDirectiveKind;
+  const auto* operand = keyword + 1;
+  const auto name = getText(*keyword);
+  const auto checkTrailing = [&](const Tok* pos) {
+    if (pos < lineEnd) {
+      warning(pos, std::format("extra tokens at end of #{} directive", name));
+    }
+  };
 
   switch (kind) {
-    case PreprocessorDirectiveKind::T_IF: {
-      if (skipping) {
-        pushState({true, false});
+    case T_IF:
+    case T_IFDEF:
+    case T_IFNDEF: {
+      const auto outerActive = !isSkipping(groups);
+      groups.push_back({
+          *keyword,
+          outerActive ? ConditionalBranch::kSeeking
+                      : ConditionalBranch::kSkipped,
+      });
+      if (!outerActive) return false;
+      break;
+    }
+
+    case T_ELIF:
+    case T_ELIFDEF:
+    case T_ELIFNDEF:
+    case T_ELSE: {
+      if (groups.empty()) {
+        error(keyword, std::format("#{} without #if", name));
+        return false;
+      }
+
+      auto& group = groups.back();
+      if (group.sawElse) {
+        error(keyword, std::format("#{} after #else", name));
+        group.branch = ConditionalBranch::kSkipped;
+        return false;
+      }
+
+      const auto seeking = group.branch == ConditionalBranch::kSeeking;
+      if (kind == T_ELSE) {
+        if (!isSkipping(std::span(groups).first(groups.size() - 1))) {
+          checkTrailing(operand);
+        }
+        group.sawElse = true;
+        group.branch =
+            seeking ? ConditionalBranch::kActive : ConditionalBranch::kSkipped;
+        return false;
+      }
+      if (!seeking) {
+        group.branch = ConditionalBranch::kSkipped;
+        return false;
+      }
+      break;
+    }
+
+    case T_ENDIF:
+      if (groups.empty()) {
+        error(keyword, "#endif without #if");
       } else {
-        auto expr = prepareConstantExpression(ts, lineEnd);
-        const Tok* ep = expr.data();
-        const Tok* ee = ep + expr.size();
-        auto value = evaluateConstantExpression(ep, ee);
-        if (value)
-          pushState({skipping, false});
-        else
-          pushState({true, !skipping});
+        groups.pop_back();
+        if (!isSkipping(groups)) checkTrailing(operand);
       }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_IFDEF: {
-      if (ts < lineEnd) {
-        auto value = isDefined(*ts);
-        if (value)
-          pushState({skipping, false});
-        else
-          pushState({true, !skipping});
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_IFNDEF: {
-      if (ts < lineEnd) {
-        auto value = !isDefined(*ts);
-        if (value)
-          pushState({skipping, false});
-        else
-          pushState({true, !skipping});
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ELIF: {
-      if (!evaluating) {
-        setState({true, false});
-      } else {
-        auto expr = prepareConstantExpression(ts, lineEnd);
-        const Tok* ep = expr.data();
-        const Tok* ee = ep + expr.size();
-        auto value = evaluateConstantExpression(ep, ee);
-        if (value)
-          setState({!evaluating, false});
-        else
-          setState({true, evaluating});
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ELIFDEF: {
-      if (!evaluating) {
-        setState({true, false});
-      } else if (ts < lineEnd) {
-        auto value = isDefined(*ts);
-        if (value)
-          setState({!evaluating, false});
-        else
-          setState({true, evaluating});
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ELIFNDEF: {
-      if (!evaluating) {
-        setState({true, false});
-      } else if (ts < lineEnd) {
-        auto value = isDefined(*ts);
-        if (!value)
-          setState({!evaluating, false});
-        else
-          setState({true, evaluating});
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ELSE: {
-      setState({!evaluating, false});
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ENDIF: {
-      popState();
-      break;
-    }
+      return false;
 
     default:
-      break;
+      return false;
+  }
+
+  if (kind == T_IF || kind == T_ELIF) return true;
+  if (operand == lineEnd) {
+    error(keyword, std::format("missing macro name after '#{}'", name));
+  } else if (operand->isNot(TokenKind::T_IDENTIFIER)) {
+    error(operand, "macro name must be an identifier");
+  } else {
+    checkTrailing(operand + 1);
+    const auto negate = kind == T_IFNDEF || kind == T_ELIFNDEF;
+    if (isDefined(*operand) != negate) {
+      groups.back().branch = ConditionalBranch::kActive;
+    }
+  }
+  return false;
+}
+
+void Preprocessor::Private::reportOpenConditionals(
+    const ConditionalGroups& groups) const {
+  for (auto group = groups.rbegin(); group != groups.rend(); ++group) {
+    error(&group->opening, "unterminated conditional directive");
   }
 }
 
-auto Preprocessor::Private::filterDirectivesInArgs(const Tok* lparen,
-                                                   const Tok* end)
+void Preprocessor::Private::selectConditionalBranch(ConditionalGroup& group,
+                                                    const TokVector& expression,
+                                                    const Tok& keyword) {
+  if (expression.empty()) {
+    error(&keyword, "expected a controlling constant expression");
+    return;
+  }
+
+  const Tok* pos = expression.data();
+  const Tok* end = pos + expression.size();
+  if (evaluateConstantExpression(pos, end)) {
+    group.branch = ConditionalBranch::kActive;
+  }
+}
+
+auto Preprocessor::Private::filterDirectivesInArgs(Cursor& cursor)
     -> FilteredArgs {
   FilteredArgs result;
-  if (lparen >= end || lparen->isNot(TokenKind::T_LPAREN)) return result;
+  auto& groups = cursor.conditionals;
 
-  // Save and isolate the condition stack
-  auto savedSkipping = std::exchange(skipping_, {false});
-  auto savedEvaluating = std::exchange(evaluating_, {true});
-
-  result.tokens.push_back(*lparen);
-  const Tok* pos = lparen + 1;
+  result.tokens.push_back(cursor.pos[1]);
+  auto pos = cursor.pos + 2;
   int parenDepth = 0;
 
-  auto findLineEnd = [&](const Tok* p) {
-    while (p < end && !p->bol && p->isNot(TokenKind::T_EOF_SYMBOL)) ++p;
-    return p;
-  };
-
-  while (pos < end) {
-    if (pos->is(TokenKind::T_RPAREN) && parenDepth == 0) {
-      result.tokens.push_back(*pos);
-      result.rest = pos + 1;
-      result.closed = true;
-      break;
+  for (;;) {
+    if (pos == cursor.end) {
+      const auto consumed = pos - cursor.pos;
+      if (!appendFileCursorTokens(cursor)) break;
+      pos = cursor.pos + consumed;
     }
+    if (pos->is(TokenKind::T_EOF_SYMBOL)) break;
 
-    if (pos->bol && pos->is(TokenKind::T_HASH)) {
+    if (pos->bol && pos->is(TokenKind::T_HASH) && !pos->isFromMacroBody) {
       ++pos;
+      if (pos == cursor.end || pos->bol) continue;
 
-      if (pos >= end || pos->bol || pos->isNot(TokenKind::T_IDENTIFIER)) {
-        pos = findLineEnd(pos);
-        continue;
+      const auto* keyword = pos;
+      skipLine(pos, cursor.end);
+      if (keyword->isNot(TokenKind::T_IDENTIFIER)) continue;
+
+      const auto text = getText(*keyword);
+      const auto kind = classifyDirective(text.data(), int(text.length()));
+      if (handleConditionalDirective(groups, kind, keyword, pos)) {
+        const auto expression = prepareConstantExpression(keyword + 1, pos);
+        selectConditionalBranch(groups.back(), expression, *keyword);
       }
-
-      auto text = getText(*pos);
-      auto kind =
-          classifyDirective(text.data(), static_cast<int>(text.length()));
-      ++pos;
-
-      auto lineEnd = findLineEnd(pos);
-      handleConditionalDirective(kind, pos, lineEnd);
-      pos = lineEnd;
       continue;
     }
 
-    if (std::get<0>(state())) {
+    if (isSkipping(groups)) {
       ++pos;
       continue;
+    }
+
+    result.tokens.push_back(*pos);
+    if (pos->is(TokenKind::T_RPAREN) && parenDepth == 0) {
+      ++pos;
+      break;
     }
 
     if (pos->is(TokenKind::T_LPAREN))
       ++parenDepth;
     else if (pos->is(TokenKind::T_RPAREN))
       --parenDepth;
-    result.tokens.push_back(*pos);
     ++pos;
   }
 
-  if (!result.rest) result.rest = pos;
-
-  // Restore the condition stack
-  skipping_ = std::move(savedSkipping);
-  evaluating_ = std::move(savedEvaluating);
-
+  result.rest = pos;
   return result;
 }
 
 auto Preprocessor::Private::expandFunctionLikeMacro(Cursor& cursor,
                                                     const Macro* m,
                                                     IdentEntry* entry) -> bool {
-  const auto macro = std::get_if<FunctionMacro>(m);
-  if (!macro) return false;
+  const auto* macro = std::get_if<FunctionMacro>(m);
 
-  auto cursorIndex = cursors_.size() - 1;
+  const auto tk = cursor.current();
+  auto argsResult = readMacroArguments(macro->formals.size(), macro->variadic);
 
-  auto tk = cursor.current();
-
-  ParsedArgs argsResult;
-  for (;;) {
-    argsResult = parseArguments(cursor.pos + 1, cursor.end,
-                                macro->formals.size(), macro->variadic);
-    if (argsResult.hasDirectives || argsResult.closed) break;
-    if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
-        !appendFileCursorTokens(cursor)) {
-      break;
-    }
-  }
-
+  const auto cursorIndex = cursors_.size() - 1;
+  auto& current = cursors_.back();
   FilteredArgs filteredArgs;
   const Tok* originalRest = nullptr;
 
   if (argsResult.hasDirectives) {
-    for (;;) {
-      filteredArgs = filterDirectivesInArgs(cursor.pos + 1, cursor.end);
-      if (filteredArgs.closed) break;
-      if (cursor.kind != Cursor::FileCursor || cursor.lexDone ||
-          !appendFileCursorTokens(cursor)) {
-        break;
-      }
-    }
+    filteredArgs = filterDirectivesInArgs(current);
     originalRest = filteredArgs.rest;
-    if (!filteredArgs.tokens.empty()) {
-      argsResult = parseArguments(
-          filteredArgs.tokens.data(),
-          filteredArgs.tokens.data() + filteredArgs.tokens.size(),
-          macro->formals.size(), macro->variadic);
-    }
+    argsResult =
+        parseArguments(filteredArgs.tokens.data(),
+                       filteredArgs.tokens.data() + filteredArgs.tokens.size(),
+                       macro->formals.size(), macro->variadic);
   }
 
-  if (!argsResult.rest) return false;
+  if (!argsResult.closed) {
+    error(&tk,
+          std::format("unterminated invocation of macro '{}'", macro->name));
+    current.pos = originalRest ? originalRest : argsResult.rest;
+    return true;
+  }
 
   auto actuals = std::move(argsResult.args);
   auto rest = originalRest ? originalRest : argsResult.rest;
@@ -3024,19 +2930,33 @@ auto Preprocessor::Private::expandFunctionLikeMacro(Cursor& cursor,
   return true;
 }
 
-auto Preprocessor::Private::expandFunctionLikeMacroAcrossBoundary(
-    const Macro* macro, IdentEntry* entry) -> bool {
-  if (!spliceAcrossCursorBoundary(true)) return false;
+auto Preprocessor::Private::findMacroInvocation() -> bool {
+  auto& cursor = cursors_.back();
+  while (cursor.pos + 1 == cursor.end && appendFileCursorTokens(cursor)) {
+  }
+  const auto* next = cursor.pos + 1;
+  if (next < cursor.end) return next->is(TokenKind::T_LPAREN);
+  return spliceAcrossCursorBoundary(true);
+}
 
-  auto& target = cursors_.back();
-
-  return expandFunctionLikeMacro(target, macro, entry);
+auto Preprocessor::Private::readMacroArguments(std::size_t formalCount,
+                                               bool variadic) -> ParsedArgs {
+  for (;;) {
+    auto& cursor = cursors_.back();
+    auto args =
+        parseArguments(cursor.pos + 1, cursor.end, formalCount, variadic);
+    if (args.hasDirectives || args.closed) return args;
+    if (appendFileCursorTokens(cursor)) continue;
+    if (spliceAcrossCursorBoundary(false)) continue;
+    return args;
+  }
 }
 
 auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
     -> bool {
   auto curIdx = cursors_.size() - 1;
   if (curIdx == 0) return false;  // no parent cursor
+  if (cursors_[curIdx].kind != Cursor::ExpansionCursor) return false;
 
   std::size_t parentIdx = curIdx - 1;
   const Tok* parentPeek = nullptr;
@@ -3048,14 +2968,9 @@ auto Preprocessor::Private::spliceAcrossCursorBoundary(bool requireLeftParen)
       refillFileCursor(ancestor, false);
     }
     parentPeek = ancestor.pos;
-    if (requireLeftParen) {
-      while (parentPeek < ancestor.end &&
-             parentPeek->is(TokenKind::T_IDENTIFIER) && parentPeek->noexpand) {
-        ++parentPeek;
-      }
-    }
     if (parentPeek < ancestor.end) break;
-    if (parentIdx == 0) return false;
+    if (parentIdx == 0 || ancestor.kind != Cursor::ExpansionCursor)
+      return false;
     --parentIdx;
   }
 
@@ -3106,7 +3021,7 @@ auto Preprocessor::Private::expandTokens(const Tok* begin, const Tok* end,
   auto baseDepth = cursors_.size();
 
   Cursor tempCursor;
-  tempCursor.kind = Cursor::ExpansionCursor;
+  tempCursor.kind = Cursor::TokenRangeCursor;
   tempCursor.begin = begin;
   tempCursor.end = end;
   tempCursor.pos = begin;
@@ -3148,7 +3063,7 @@ void Preprocessor::Private::expandOne(Cursor& cursor,
       if (entry->isPragmaOp && expandPragmaOperator(cursor, emitToken)) return;
       if (entry->macro && !entry->tainted && expandMacro(cursor, entry)) return;
     }
-    emitToken(tok, entry);
+    emitToken(cursor.current(), entry);
     cursor.advance();
     return;
   }
@@ -3225,12 +3140,12 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
   for (;;) {
     if (cursor.atEnd()) {
       if (cursor.lexDone) break;
-      refillFileCursor(cursor, std::get<0>(state()));
+      refillFileCursor(cursor, isSkipping(cursor.conditionals));
       if (cursor.atEnd()) break;
     }
     if (cursor.current().is(TokenKind::T_EOF_SYMBOL)) break;
 
-    const auto [skipping, evaluating] = state();
+    const auto skipping = isSkipping(cursor.conditionals);
 
     if (cursor.current().bol && cursor.current().is(TokenKind::T_HASH)) {
       if (source->guardState == SourceFile::HeaderGuardState::kClosed) {
@@ -3282,7 +3197,7 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
       std::optional<Tok> pragmaToken;
 
       auto parsedDirective =
-          parseDirective(source, directiveStart, lineEnd, pragmaToken);
+          parseDirective(cursor, directiveStart, lineEnd, pragmaToken);
 
       if (pragmaToken.has_value()) emitToken(*pragmaToken, nullptr);
 
@@ -3303,7 +3218,13 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
 
         return nextState;
       } else if (auto pif = std::get_if<ParsedIfDirective>(&parsedDirective)) {
-        continuation_ = std::move(pif->resume);
+        continuation_ =
+            [this,
+             pending = std::move(*pif)]() -> std::optional<PreprocessingState> {
+          selectConditionalBranch(cursors_.back().conditionals.back(),
+                                  pending.expression, pending.keyword);
+          return std::nullopt;
+        };
 
         cursors_.push_back(std::move(cursor));
 
@@ -3341,20 +3262,17 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
       while (!cursors_.empty()) {
         auto& cur = cursors_.back();
         if (cur.atEnd() && cur.kind == Cursor::FileCursor && !cur.lexDone) {
-          refillFileCursor(cur, std::get<0>(state()));
+          refillFileCursor(cur, isSkipping(cur.conditionals));
         }
         if (cur.atEnd() || cur.current().is(TokenKind::T_EOF_SYMBOL)) {
           auto id = cur.untaintOnPop;
           auto kind = cur.kind;
-          auto finishedFile = cur.sourceFile;
+          if (kind == Cursor::FileCursor) finishSourceFile(cur);
           auto owned = std::move(cur.ownedTokens);
           cursors_.pop_back();
           if (owned.capacity() > 0) releaseExpansionBuffer(std::move(owned));
           if (id) untaint(id);
-          if (kind == Cursor::FileCursor) {
-            finishSourceFile(finishedFile);
-            break;
-          }
+          if (kind == Cursor::FileCursor) break;
           continue;
         }
 
@@ -3363,7 +3281,7 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
           break;
         }
 
-        if (cur.kind == Cursor::FileCursor && std::get<0>(state())) {
+        if (cur.kind == Cursor::FileCursor && isSkipping(cur.conditionals)) {
           break;
         }
 
@@ -3398,20 +3316,18 @@ auto Preprocessor::Private::expand(const EmitToken& emitToken)
     }
   }
 
+  finishSourceFile(cursor);
   if (cursor.ownedTokens.capacity() > 0) {
     releaseExpansionBuffer(std::move(cursor.ownedTokens));
-  }
-  if ((cursor.atEnd() && cursor.lexDone) ||
-      (!cursor.atEnd() && cursor.current().is(TokenKind::T_EOF_SYMBOL))) {
-    finishSourceFile(source);
   }
 
   if (cursors_.empty()) return ProcessingComplete{};
   return CanContinuePreprocessing{};
 }
 
-void Preprocessor::Private::finishSourceFile(SourceFile* sourceFile) {
-  if (!sourceFile) return;
+void Preprocessor::Private::finishSourceFile(const Cursor& cursor) {
+  reportOpenConditionals(cursor.conditionals);
+  const auto* sourceFile = cursor.sourceFile;
   if (sourceFile->guardState == SourceFile::HeaderGuardState::kClosed &&
       !sourceFile->headerGuardName.empty()) {
     ifndefProtectedFiles_.insert_or_assign(sourceFile->identity,
@@ -3419,33 +3335,28 @@ void Preprocessor::Private::finishSourceFile(SourceFile* sourceFile) {
   }
 }
 
-auto Preprocessor::Private::parseDirective(SourceFile* source,
+auto Preprocessor::Private::parseDirective(Cursor& cursor,
                                            const Tok* directiveLine,
                                            const Tok* directiveEnd,
                                            std::optional<Tok>& pragmaToken)
     -> ParsedDirective {
-  auto ts = directiveLine + 1;
-  if (ts >= directiveEnd) return std::monostate{};
-
-  if (ts->isNot(TokenKind::T_IDENTIFIER)) return std::monostate{};
+  const auto* keyword = directiveLine + 1;
+  if (keyword >= directiveEnd) return std::monostate{};
+  const auto skipping = isSkipping(cursor.conditionals);
+  if (keyword->isNot(TokenKind::T_IDENTIFIER)) return std::monostate{};
 
   dependencies_.clear();
 
-  auto directiveText = getText(*ts);
+  const auto directiveText = getText(*keyword);
   const auto directiveKind =
       classifyDirective(directiveText.data(), int(directiveText.length()));
-
-  ++ts;
-
-  const auto [skipping, evaluating] = state();
+  const auto* ts = keyword + 1;
+  auto* source = cursor.sourceFile;
 
   if (source->guardState == SourceFile::HeaderGuardState::kStart) {
-    const bool hasExtra =
-        ts + 1 < directiveEnd && (ts + 1)->isNot(TokenKind::T_EOF_SYMBOL);
-    if (directiveKind == PreprocessorDirectiveKind::T_IFNDEF && !skipping &&
-        ts < directiveEnd && ts->is(TokenKind::T_IDENTIFIER) && !hasExtra) {
+    if (directiveKind == PreprocessorDirectiveKind::T_IFNDEF &&
+        directiveEnd - ts == 1 && ts->is(TokenKind::T_IDENTIFIER)) {
       source->headerGuardName = std::string(getText(*ts));
-      source->headerProtectionLevel = int(evaluating_.size());
       source->guardState = isDefined(*ts)
                                ? SourceFile::HeaderGuardState::kActive
                                : SourceFile::HeaderGuardState::kSawIfndef;
@@ -3460,13 +3371,22 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
     } else {
       source->guardState = SourceFile::HeaderGuardState::kDisqualified;
     }
-  } else if (source->guardState == SourceFile::HeaderGuardState::kActive) {
-    if ((directiveKind == PreprocessorDirectiveKind::T_ELSE ||
-         directiveKind == PreprocessorDirectiveKind::T_ELIF ||
-         directiveKind == PreprocessorDirectiveKind::T_ELIFDEF ||
-         directiveKind == PreprocessorDirectiveKind::T_ELIFNDEF) &&
-        int(evaluating_.size()) == source->headerProtectionLevel + 1) {
-      source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+  } else if (source->guardState == SourceFile::HeaderGuardState::kActive &&
+             cursor.conditionals.size() == 1) {
+    switch (directiveKind) {
+      case PreprocessorDirectiveKind::T_ELSE:
+      case PreprocessorDirectiveKind::T_ELIF:
+      case PreprocessorDirectiveKind::T_ELIFDEF:
+      case PreprocessorDirectiveKind::T_ELIFNDEF:
+        source->guardState = SourceFile::HeaderGuardState::kDisqualified;
+        break;
+      case PreprocessorDirectiveKind::T_ENDIF:
+        source->guardState = ts == directiveEnd
+                                 ? SourceFile::HeaderGuardState::kClosed
+                                 : SourceFile::HeaderGuardState::kDisqualified;
+        break;
+      default:
+        break;
     }
   }
 
@@ -3503,89 +3423,23 @@ auto Preprocessor::Private::parseDirective(SourceFile* source,
       break;
     }
 
+    case PreprocessorDirectiveKind::T_IF:
     case PreprocessorDirectiveKind::T_IFDEF:
     case PreprocessorDirectiveKind::T_IFNDEF:
+    case PreprocessorDirectiveKind::T_ELIF:
     case PreprocessorDirectiveKind::T_ELIFDEF:
     case PreprocessorDirectiveKind::T_ELIFNDEF:
-    case PreprocessorDirectiveKind::T_ELSE: {
-      handleConditionalDirective(directiveKind, ts, directiveEnd);
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_IF: {
-      if (skipping) {
-        pushState(std::tuple(true, false));
-      } else {
-        auto expression = prepareConstantExpression(ts, directiveEnd);
-
-        auto resume = [expression = std::move(expression), skipping,
-                       this]() mutable -> std::optional<PreprocessingState> {
-          const Tok* ep = expression.data();
-          const Tok* ee = ep + expression.size();
-          const auto value = evaluateConstantExpression(ep, ee);
-          if (value)
-            pushState(std::tuple(skipping, false));
-          else
-            pushState(std::tuple(true, !skipping));
-          return std::nullopt;
-        };
-
-        if (dependencies_.empty()) {
-          resume();
-        } else {
-          return ParsedIfDirective{.resume = std::move(resume)};
-        }
-      }
-      break;
-    }
-
-    case PreprocessorDirectiveKind::T_ELIF: {
-      if (!evaluating) {
-        setState(std::tuple(true, false));
-      } else {
-        auto expression = prepareConstantExpression(ts, directiveEnd);
-
-        auto resume = [expression = std::move(expression), evaluating,
-                       this]() mutable -> std::optional<PreprocessingState> {
-          const Tok* ep = expression.data();
-          const Tok* ee = ep + expression.size();
-          const auto value = evaluateConstantExpression(ep, ee);
-          if (value)
-            setState(std::tuple(!evaluating, false));
-          else
-            setState(std::tuple(true, evaluating));
-          return std::nullopt;
-        };
-
-        if (dependencies_.empty()) {
-          resume();
-        } else {
-          return ParsedIfDirective{.resume = std::move(resume)};
-        }
-      }
-      break;
-    }
-
+    case PreprocessorDirectiveKind::T_ELSE:
     case PreprocessorDirectiveKind::T_ENDIF: {
-      handleConditionalDirective(directiveKind, ts, directiveEnd);
-      if (evaluating_.empty()) {
-        error(directiveLine + 1, "unexpected '#endif'");
+      if (!handleConditionalDirective(cursor.conditionals, directiveKind,
+                                      keyword, directiveEnd)) {
+        break;
       }
-      if (source->guardState == SourceFile::HeaderGuardState::kActive &&
-          int(evaluating_.size()) == source->headerProtectionLevel) {
-        bool hasTrailingTokens = false;
-        for (auto p = ts; p < directiveEnd; ++p) {
-          if (p->is(TokenKind::T_EOF_SYMBOL)) break;
-          if (p->bol) break;
-          hasTrailingTokens = true;
-          break;
-        }
-        if (hasTrailingTokens) {
-          source->guardState = SourceFile::HeaderGuardState::kDisqualified;
-        } else {
-          source->guardState = SourceFile::HeaderGuardState::kClosed;
-        }
+      auto expression = prepareConstantExpression(ts, directiveEnd);
+      if (!dependencies_.empty()) {
+        return ParsedIfDirective{std::move(expression), *keyword};
       }
+      selectConditionalBranch(cursor.conditionals.back(), expression, *keyword);
       break;
     }
 
@@ -5025,8 +4879,6 @@ auto Preprocessor::canSnapshot() const -> bool {
 
 auto Preprocessor::snapshotBlocker() const -> std::string_view {
   if (!d->cursors_.empty()) return "a file or macro expansion is still open";
-  if (d->evaluating_.size() != 1) return "a conditional group is still open";
-  if (d->skipping_.size() != 1) return "a skipped group is still open";
   if (d->continuation_) return "a directive is waiting to be resumed";
   if (d->taintedCount_ > 0) return "a macro expansion is in progress";
   return {};
@@ -5102,7 +4954,6 @@ auto Preprocessor::snapshot() const -> PreprocessorSnapshot {
   for (const auto& sourceFile : d->sourceFiles_) {
     auto it = protectedFiles.find(sourceFile->identity);
     if (it == protectedFiles.end()) continue;
-    it->second.headerProtectionLevel = sourceFile->headerProtectionLevel;
     it->second.isSystemHeader = sourceFile->isSystemHeader;
   }
 

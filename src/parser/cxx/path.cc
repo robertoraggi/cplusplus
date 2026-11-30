@@ -35,8 +35,6 @@ auto working_directory() -> path {
 
 namespace {
 
-constexpr int kMaxSymbolicLinks = 32;
-
 [[nodiscard]] auto weaklyCanonical(const path& file) -> path {
   std::error_code ec;
   auto canonical = std::filesystem::weakly_canonical(file, ec);
@@ -58,28 +56,21 @@ auto FileIdentities::of(const std::string& fileName) -> const std::string& {
 }
 
 auto FileIdentities::resolve(const path& file) -> path {
-  auto normal = (file.is_absolute() ? file : working_directory() / file)
-                    .lexically_normal();
-  if constexpr (!kHasProcessWorkingDirectory) return normal;
+  const auto absolute = file.is_absolute() ? file : working_directory() / file;
+  if constexpr (!kHasProcessWorkingDirectory)
+    return absolute.lexically_normal();
 
-  for (int link = 0; link < kMaxSymbolicLinks; ++link) {
-    auto name = normal.filename();
-    if (name.empty() || normal.parent_path() == normal)
-      return weaklyCanonical(normal);
-
-    auto candidate = canonicalDirectory(normal.parent_path()) / name;
-
-    std::error_code ec;
-    if (!std::filesystem::is_symlink(candidate, ec)) return candidate;
-
-    auto target = std::filesystem::read_symlink(candidate, ec);
-    if (ec) return candidate;
-
-    normal = (target.is_absolute() ? target : candidate.parent_path() / target)
-                 .lexically_normal();
+  const auto name = absolute.filename();
+  if (name.empty() || name == "." || name == "..") {
+    return weaklyCanonical(absolute);
   }
 
-  return normal;
+  auto candidate = canonicalDirectory(absolute.parent_path()) / name;
+  std::error_code ec;
+  if (std::filesystem::is_symlink(candidate, ec)) {
+    return weaklyCanonical(candidate);
+  }
+  return candidate;
 }
 
 auto FileIdentities::canonicalDirectory(const path& directory) -> const path& {
@@ -89,7 +80,7 @@ auto FileIdentities::canonicalDirectory(const path& directory) -> const path& {
   auto parent = directory.parent_path();
   auto name = directory.filename();
   path canonical;
-  if (name.empty() || parent == directory) {
+  if (name.empty() || name == "." || name == ".." || parent == directory) {
     canonical = weaklyCanonical(directory);
   } else {
     auto candidate = canonicalDirectory(parent) / name;
