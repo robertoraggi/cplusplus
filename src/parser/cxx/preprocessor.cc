@@ -1807,6 +1807,12 @@ void Preprocessor::Private::refillFileCursor(Cursor& cursor, bool skipMode) {
     }
   }
 
+  if (skipMode && !cursor.lexer->keepComments()) {
+    cursor.lexer->nextDirective();
+    readFileChunk(cursor, takeFileToken(cursor));
+    return;
+  }
+
   while (readFileToken(cursor)) {
     const auto& lex = *cursor.lexer;
     if (!skipMode || lex.tokenKind() == TokenKind::T_EOF_SYMBOL ||
