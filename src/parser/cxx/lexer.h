@@ -54,6 +54,7 @@ class Lexer {
   }
 
   auto nextOnSameLine() -> bool;
+  auto nextDirective() -> TokenKind;
 
   [[nodiscard]] auto tokenKind() const -> TokenKind { return tokenKind_; }
 

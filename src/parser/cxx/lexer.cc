@@ -24,6 +24,8 @@
 #include <cxx/private/sve_types-priv.h>
 #include <cxx/private/utf8.h>
 
+#include <algorithm>
+
 namespace cxx {
 
 inline namespace {
@@ -284,6 +286,51 @@ auto Lexer::nextOnSameLine() -> bool {
   if (!skipSpaces(true)) return false;
   tokenKind_ = readTokenAfterSpaces();
   return true;
+}
+
+auto Lexer::nextDirective() -> TokenKind {
+  auto hasToken = skipSpaces();
+  while (hasToken) {
+    if (tokenStartOfLine_ && (LA() == '#' || LA() == '%')) {
+      tokenKind_ = readTokenAfterSpaces();
+      if (tokenKind_ == TokenKind::T_HASH) return tokenKind_;
+      hasToken = skipSpaces();
+      continue;
+    }
+
+    const auto special = std::find_if(pos_, end_, [](char ch) {
+      switch (ch) {
+        case '\n':
+        case '\r':
+        case '/':
+        case '\\':
+        case '"':
+        case '\'':
+          return true;
+        default:
+          return false;
+      }
+    });
+    if (special == end_ || *special == '\n' || *special == '\r' ||
+        (*special == '/' && special != pos_)) {
+      pos_ = special;
+      hasToken = skipSpaces();
+      continue;
+    }
+
+    for (auto start = special; start != pos_; --start) {
+      if (is_space(start[-1])) {
+        pos_ = start;
+        currentChar_ = peekNext(pos_, end_);
+        break;
+      }
+    }
+    do {
+      (void)readTokenAfterSpaces();
+      hasToken = skipSpaces();
+    } while (hasToken && !tokenStartOfLine_ && pos_ <= special);
+  }
+  return next();
 }
 
 auto Lexer::readToken() -> TokenKind {
