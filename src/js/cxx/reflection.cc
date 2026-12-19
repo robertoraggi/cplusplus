@@ -735,7 +735,7 @@ constexpr int LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
 
 constexpr int TemplateParametersSymbolSlotBase =
-    FunctionParametersSymbolSlotBase + 1;
+    FunctionParametersSymbolSlotBase + 2;
 
 constexpr int BlockSymbolSlotBase = TemplateParametersSymbolSlotBase + 1;
 
@@ -8446,6 +8446,11 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::FunctionParametersSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->cvQualifiers());
+    }
+    case FunctionParametersSymbolSlotBase + 1: {
+      auto self = static_cast<const ::cxx::FunctionParametersSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->declaresImplicitObjectMemberFunction());
     }
     case TemplateParametersSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::TemplateParametersSymbol*>(

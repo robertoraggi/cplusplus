@@ -2671,9 +2671,11 @@ auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
   auto classSymbol = symbol_cast<ClassSymbol>(functionScope);
   if (!classSymbol) return nullptr;
 
-  if (declarator)
+  if (declarator) {
+    if (!declarator->declaresImplicitObjectMemberFunction()) return nullptr;
     return control()->getPointerType(
         traits.add_cv(classSymbol->type(), declarator->cvQualifiers()));
+  }
 
   auto field = unit_->defaultMemberInitializerField();
   if (!field || field->parent() != classSymbol) return nullptr;

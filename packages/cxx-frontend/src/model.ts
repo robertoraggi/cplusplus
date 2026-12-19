@@ -1182,7 +1182,7 @@ const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
-const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 1;
+const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 2;
 const BlockSymbolSlotBase = TemplateParametersSymbolSlotBase + 1;
 const TypeAliasSymbolSlotBase = BlockSymbolSlotBase + 2;
 const VariableSymbolSlotBase = TypeAliasSymbolSlotBase + 18;
@@ -10796,6 +10796,11 @@ export class FunctionParametersSymbol extends ScopeSymbol {
     return cvQualifiersNames[
       cxx.readSymbol(this.handle, FunctionParametersSymbolSlotBase + 0)
     ]!;
+  }
+  get declaresImplicitObjectMemberFunction(): boolean {
+    return (
+      cxx.readSymbol(this.handle, FunctionParametersSymbolSlotBase + 1) !== 0
+    );
   }
 }
 /** @category Symbols */

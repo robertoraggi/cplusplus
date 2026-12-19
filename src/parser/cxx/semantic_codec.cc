@@ -2859,6 +2859,8 @@ void SemanticEncoder::writeSymbolFunctionParametersSymbol(
   writeSymbolScopeSymbol(out, self);
   // ::cxx::FunctionParametersSymbol::cvQualifiers_
   out.varU32(static_cast<std::uint32_t>(self->cvQualifiers()));
+  // ::cxx::FunctionParametersSymbol::declaresImplicitObjectMemberFunction_
+  out.boolean(self->declaresImplicitObjectMemberFunction());
 }
 
 void SemanticEncoder::writeSymbolTemplateParametersSymbol(
@@ -11404,6 +11406,9 @@ void SemanticDecoder::readSymbolFunctionParametersSymbol(
   ::cxx::CvQualifiers value1 =
       static_cast<::cxx::CvQualifiers>(readEnum(in, 4));
   self->setCvQualifiers(std::move(value1));
+  // ::cxx::FunctionParametersSymbol::declaresImplicitObjectMemberFunction_
+  bool value2 = in.boolean();
+  self->setDeclaresImplicitObjectMemberFunction(std::move(value2));
 }
 
 void SemanticDecoder::readSymbolTemplateParametersSymbol(

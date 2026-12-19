@@ -295,9 +295,11 @@ auto ASTRewriter::parameterDeclarationClause(ParameterDeclarationClauseAST* ast)
 
   binder().bind(copy);
 
-  if (ast->functionParametersSymbol)
-    copy->functionParametersSymbol->setCvQualifiers(
-        ast->functionParametersSymbol->cvQualifiers());
+  if (auto parameters = ast->functionParametersSymbol) {
+    copy->functionParametersSymbol->setCvQualifiers(parameters->cvQualifiers());
+    copy->functionParametersSymbol->setDeclaresImplicitObjectMemberFunction(
+        parameters->declaresImplicitObjectMemberFunction());
+  }
 
   auto _ = Binder::ScopeGuard(&binder_);
 

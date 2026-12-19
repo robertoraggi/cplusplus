@@ -356,6 +356,8 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
     {"::cxx::EnumeratorSymbol", "value_", FieldPersistence::kPersisted, ""},
     {"::cxx::FunctionParametersSymbol", "cvQualifiers_",
      FieldPersistence::kPersisted, ""},
+    {"::cxx::FunctionParametersSymbol", "declaresImplicitObjectMemberFunction_",
+     FieldPersistence::kPersisted, ""},
     {"::cxx::TemplateParametersSymbol", "isExplicitTemplateSpecialization_",
      FieldPersistence::kPersisted, ""},
     {"::cxx::BlockSymbol", "isOutermostBlockScope_",
