@@ -1779,6 +1779,7 @@ void Codegen::pushCleanupEntry(CleanupScope& scope, CleanupScope::Entry entry) {
 
 void Codegen::pushCleanup() {
   auto& scope = cleanupStack_.emplace_back();
+  scope.version = nextCleanupSequence_++;
   if (auto observer = options_.sourceObserver)
     scope.sourceScope = observer->beginLifetime();
 }
@@ -1833,6 +1834,7 @@ void Codegen::resolveCleanupGotos() {
 void Codegen::pushFullExpressionCleanup() {
   auto& scope = cleanupStack_.emplace_back();
   scope.isFullExpression = true;
+  scope.version = nextCleanupSequence_++;
   if (auto observer = options_.sourceObserver)
     scope.sourceScope = observer->beginLifetime();
   scope.region = emitter_.beginCleanupRegion();
@@ -1876,10 +1878,31 @@ void Codegen::removeCleanup(ir::ValueRef address,
     for (auto it = scope.entries.end(); it != scope.entries.begin();) {
       --it;
       if (it->address != address || it->destructor != destructor) continue;
-      scope.entries.erase(it);
+      eraseCleanupEntry(scope, it);
       return;
     }
   }
+}
+
+void Codegen::eraseCleanupEntry(
+    CleanupScope& scope, std::vector<CleanupScope::Entry>::iterator entry) {
+  if (std::next(entry) != scope.entries.end())
+    scope.version = nextCleanupSequence_++;
+  scope.entries.erase(entry);
+}
+
+void Codegen::insertCleanupEntry(CleanupScope& scope,
+                                 CleanupScope::Entry entry) {
+  auto position = std::ranges::upper_bound(scope.entries, entry.sequence, {},
+                                           &CleanupScope::Entry::sequence);
+  if (position != scope.entries.end()) scope.version = nextCleanupSequence_++;
+  scope.entries.insert(position, std::move(entry));
+}
+
+auto Codegen::hasCleanups() const -> bool {
+  return std::ranges::any_of(cleanupStack_, [](const CleanupScope& scope) {
+    return !scope.entries.empty();
+  });
 }
 
 auto Codegen::cleanupFunction(const CleanupCallee& callee) -> ir::FunctionRef {
@@ -1899,14 +1922,13 @@ void Codegen::emitCleanupDestructorCall(SourceLocation loc,
   if (!parameters.empty()) arguments.push_back(address);
   arguments.insert(arguments.end(), cleanup.additionalArguments.begin(),
                    cleanup.additionalArguments.end());
-  (void)emitCallWithUnwind(
-      loc,
-      {.callee = functionName(destructor),
-       .arguments = arguments,
-       .results = results,
-       .parameters = cleanup.parameters,
-       .variadicCalleeType = cleanup.variadicCalleeType},
-      isNonThrowingCall(cleanup.destructor.function, nullptr));
+  (void)emitCallWithUnwind(loc,
+                           {.callee = functionName(destructor),
+                            .arguments = arguments,
+                            .results = results,
+                            .parameters = cleanup.parameters,
+                            .variadicCalleeType = cleanup.variadicCalleeType},
+                           isNonThrowingCleanup(cleanup.destructor));
 }
 
 void Codegen::emitCleanupCall(SourceLocation loc,
@@ -1918,7 +1940,7 @@ void Codegen::emitCleanupCall(SourceLocation loc,
                              ? SyntheticSourceContext::ArrayCleanup
                              : SyntheticSourceContext::Destructor};
   const auto terminatesOnException =
-      exceptional && !isNonThrowingCall(cleanup.destructor.function, nullptr);
+      exceptional && !isNonThrowingCleanup(cleanup.destructor);
   if (cleanup.elementCount <= 1 && !cleanup.initializedCount) {
     removeCleanup(cleanup.address, cleanup.destructor);
     if (terminatesOnException)
@@ -1945,6 +1967,7 @@ void Codegen::emitCleanupCall(SourceLocation loc,
     });
     if (entry == scope.entries.end()) continue;
     entry->initializedCount = count;
+    scope.version = nextCleanupSequence_++;
     break;
   }
   auto condition = newBlock();
@@ -2214,12 +2237,11 @@ void Codegen::addTemporaryCleanup(ir::ValueRef address, const Type* type) {
 void Codegen::cancelCleanup(ir::ValueRef address) {
   if (!address) return;
 
-  for (auto i = cleanupStack_.size(); i > 0; --i) {
-    auto& entries = cleanupStack_[i - 1].entries;
-    auto found =
-        std::ranges::find(entries, address, &CleanupScope::Entry::address);
-    if (found == entries.end()) continue;
-    entries.erase(found);
+  for (auto& scope : std::views::reverse(cleanupStack_)) {
+    auto found = std::ranges::find(scope.entries, address,
+                                   &CleanupScope::Entry::address);
+    if (found == scope.entries.end()) continue;
+    eraseCleanupEntry(scope, found);
     return;
   }
 }
@@ -2594,12 +2616,13 @@ void Codegen::LifetimeExtension::extend(ExpressionAST* expression,
 void Codegen::LifetimeExtension::relocateCleanup(ir::ValueRef address) {
   if (!targetScope_ || !address) return;
   for (auto i = gen_.cleanupStack_.size(); i > *targetScope_ + 1; --i) {
-    auto& entries = gen_.cleanupStack_[i - 1].entries;
-    auto found =
-        std::ranges::find(entries, address, &CleanupScope::Entry::address);
-    if (found == entries.end()) continue;
-    gen_.cleanupStack_[*targetScope_].entries.push_back(std::move(*found));
-    entries.erase(found);
+    auto& scope = gen_.cleanupStack_[i - 1];
+    auto found = std::ranges::find(scope.entries, address,
+                                   &CleanupScope::Entry::address);
+    if (found == scope.entries.end()) continue;
+    gen_.insertCleanupEntry(gen_.cleanupStack_[*targetScope_],
+                            std::move(*found));
+    gen_.eraseCleanupEntry(scope, found);
     return;
   }
 }

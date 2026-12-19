@@ -45,7 +45,7 @@ export type TokenIndex = number;
 
 /** @category Backend Enumerations */
 export type InsertionPointKind =
-  "BlockStart" | "BlockEnd" | "ModuleStart" | "ModuleEnd";
+  "BlockStart" | "AfterAllocations" | "BlockEnd" | "ModuleStart" | "ModuleEnd";
 
 /** @category Backend Enumerations */
 export type InitializerKind =

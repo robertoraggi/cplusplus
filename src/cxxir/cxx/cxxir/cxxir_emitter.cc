@@ -2324,10 +2324,8 @@ auto CxxIREmitter::allocate(SourceLocation loc, TypeRef type, ValueRef size,
   auto saved = p.point;
   if (auto block = insertionBlock(); block && p.block(block).function) {
     auto entry = p.function(p.block(block).function).blocks.front();
-    setInsertionBlockStart(entry);
-    while (p.point.next != p.point.operations->end() &&
-           p.point.next->allocation)
-      ++p.point.next;
+    setInsertionPoint(
+        {.kind = InsertionPoint::Kind::AfterAllocations, .block = entry});
   }
   auto value = p.one(loc, "cxx.alloca", type, {}, {}, attrs);
   std::prev(p.point.next)->allocation = true;
@@ -2544,11 +2542,15 @@ void CxxIREmitter::setInsertionPoint(InsertionPoint point) {
   bool module = point.kind == InsertionPoint::Kind::ModuleStart ||
                 point.kind == InsertionPoint::Kind::ModuleEnd;
   bool start = point.kind == InsertionPoint::Kind::ModuleStart ||
-               point.kind == InsertionPoint::Kind::BlockStart;
+               point.kind == InsertionPoint::Kind::BlockStart ||
+               point.kind == InsertionPoint::Kind::AfterAllocations;
   auto& operations =
       module ? p.module().operations : p.block(point.block).operations;
   p.point = {&operations, start ? operations.begin() : operations.end(),
              module ? BlockRef{} : point.block};
+  if (point.kind != InsertionPoint::Kind::AfterAllocations) return;
+  while (p.point.next != operations.end() && p.point.next->allocation)
+    ++p.point.next;
 }
 
 auto CxxIREmitter::insertionBlock() -> BlockRef { return priv_->point.block; }
