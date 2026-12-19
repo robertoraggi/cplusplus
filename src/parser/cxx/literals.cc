@@ -88,6 +88,15 @@ struct StringLiteralParser {
       StringLiteralEncoding encoding = StringLiteralEncoding::kNone)
       : text(text), diagnostics(diagnostics), encoding(encoding) {}
 
+  [[nodiscard]] static auto encodingFromPrefix(std::string_view prefix)
+      -> StringLiteralEncoding {
+    if (prefix == "u8") return StringLiteralEncoding::kUtf8;
+    if (prefix == "u") return StringLiteralEncoding::kUtf16;
+    if (prefix == "U") return StringLiteralEncoding::kUtf32;
+    if (prefix == "L") return StringLiteralEncoding::kWide;
+    return StringLiteralEncoding::kNone;
+  }
+
   [[nodiscard]] auto LA(int n = 0) -> int {
     auto p = pos + n;
     if (p < 0 || p >= text.size()) return 0;
@@ -123,7 +132,7 @@ struct StringLiteralParser {
   }
 
   void parseSimpleHexadecimalEscapeSequence() {
-    int x = 0;
+    std::uint32_t x = 0;
     while (isHexDigit(LA())) {
       x = x * 16 + hexDigitValue(LA());
       consume();
@@ -188,7 +197,7 @@ struct StringLiteralParser {
     return parseUniversalCharacterName4() || parseUniversalCharacterName8();
   }
 
-  void emitCodeUnit(int x) {
+  void emitCodeUnit(std::uint32_t x) {
     switch (encoding) {
       case StringLiteralEncoding::kNone:
       case StringLiteralEncoding::kUtf8:
@@ -406,8 +415,9 @@ struct StringLiteralParser {
 
         if (parseEscapeSequence()) continue;
 
-        value += ch;
-        consume();
+        auto cursor = text.begin() + pos;
+        emitCodePoint(utf8::next(cursor, text.end()));
+        pos = static_cast<int>(cursor - text.begin());
       }
     }
   }
@@ -1113,13 +1123,31 @@ auto StringLiteral::charCount() const -> std::size_t {
 auto CharLiteral::Components::from(std::string_view text,
                                    DiagnosticsClient* diagnostics)
     -> Components {
-  StringLiteralParser<std::string> parser(text, diagnostics);
+  Components components;
+  components.prefix = text.substr(0, text.find('\''));
+  const auto encoding =
+      StringLiteralParser<std::string>::encodingFromPrefix(components.prefix);
 
+  StringLiteralParser<std::string> parser(text, diagnostics, encoding);
   parser.parseCharLiteral();
 
-  Components components;
-  components.prefix = text.substr(0, text.find_first_of('\''));
-  components.value = !parser.value.empty() ? parser.value[0] : 0;
+  if (!parser.value.empty()) {
+    if (encoding == StringLiteralEncoding::kNone) {
+      components.value = parser.value.front();
+    } else {
+      std::uint32_t codeUnit = 0;
+      std::size_t width = 4;
+      if (encoding == StringLiteralEncoding::kUtf8) width = 1;
+      if (encoding == StringLiteralEncoding::kUtf16) width = 2;
+      for (std::size_t index = 0; index < width && index < parser.value.size();
+           ++index) {
+        codeUnit |= static_cast<std::uint32_t>(
+                        static_cast<unsigned char>(parser.value[index]))
+                    << (8 * index);
+      }
+      components.value = static_cast<int>(codeUnit);
+    }
+  }
 
   if (auto closingQuote = text.find_last_of('\'');
       closingQuote != std::string_view::npos) {
@@ -1130,12 +1158,8 @@ auto CharLiteral::Components::from(std::string_view text,
 }
 
 auto CharLiteral::encoding() const -> StringLiteralEncoding {
-  const auto prefix = components_.prefix;
-  if (prefix == "u8") return StringLiteralEncoding::kUtf8;
-  if (prefix == "u") return StringLiteralEncoding::kUtf16;
-  if (prefix == "U") return StringLiteralEncoding::kUtf32;
-  if (prefix == "L") return StringLiteralEncoding::kWide;
-  return StringLiteralEncoding::kNone;
+  return StringLiteralParser<std::string>::encodingFromPrefix(
+      components_.prefix);
 }
 
 void CharLiteral::initialize() const {
