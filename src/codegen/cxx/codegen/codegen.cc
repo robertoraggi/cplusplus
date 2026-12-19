@@ -4564,32 +4564,11 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
     emitter_.globalConstructor(loc, func);
   }
 
-  auto functionBodyGuard = ir::FunctionBodyGuard{emitter_, func};
+  auto scope = FunctionEmissionScope{*this, func};
 
   auto guardBlock = emitter_.createBlock(func);
-  auto entryBlock = guarded ? emitter_.createBlock(func) : guardBlock;
-  auto exitBlock = emitter_.createBlock(func);
-
-  ir::ValueRef exitValue;
-  std::unordered_map<Symbol*, ir::ValueRef> locals;
-  std::vector<CleanupScope> cleanupStack;
-  std::vector<ExceptionScope> exceptionScopes;
-  std::vector<CleanupLabel> cleanupLabels;
-  std::vector<CleanupGoto> cleanupGotos;
-  FunctionSymbol* functionSymbol = nullptr;
-  ir::ValueRef thisValue;
-
-  std::swap(function_, func);
-  std::swap(entryBlock_, entryBlock);
-  std::swap(exitBlock_, exitBlock);
-  std::swap(exitValue_, exitValue);
-  std::swap(locals_, locals);
-  std::swap(cleanupStack_, cleanupStack);
-  std::swap(exceptionScopes_, exceptionScopes);
-  std::swap(cleanupLabels_, cleanupLabels);
-  std::swap(cleanupGotos_, cleanupGotos);
-  std::swap(currentFunctionSymbol_, functionSymbol);
-  std::swap(thisValue_, thisValue);
+  entryBlock_ = guarded ? emitter_.createBlock(func) : guardBlock;
+  exitBlock_ = emitter_.createBlock(func);
 
   if (guarded) {
     emitter_.setInsertionBlock(guardBlock);
@@ -4636,18 +4615,6 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
 
   resolveCleanupGotos();
   emitter_.resolveFunctionControlFlow(function_);
-
-  std::swap(function_, func);
-  std::swap(entryBlock_, entryBlock);
-  std::swap(exitBlock_, exitBlock);
-  std::swap(exitValue_, exitValue);
-  std::swap(locals_, locals);
-  std::swap(cleanupStack_, cleanupStack);
-  std::swap(exceptionScopes_, exceptionScopes);
-  std::swap(cleanupLabels_, cleanupLabels);
-  std::swap(cleanupGotos_, cleanupGotos);
-  std::swap(currentFunctionSymbol_, functionSymbol);
-  std::swap(thisValue_, thisValue);
 }
 
 auto Codegen::emitTodoStmt(SourceLocation location, std::string_view message)
@@ -4987,8 +4954,7 @@ void Codegen::emitCtorVtableInit(FunctionSymbol* functionSymbol,
   auto i8Type = emitter_.integerType(8);
   auto i8PtrType = emitter_.pointerType(i8Type);
   auto addressPointType = emitter_.pointerType(i8PtrType);
-  auto activeVTT = structorVTTValue_;
-  if (!activeVTT) activeVTT = vttParameter(functionSymbol);
+  auto activeVTT = vttParameter(functionSymbol);
   const auto usesVTT = activeVTT && requiresVTT(classSymbol) &&
                        !functionSymbol->isStructorVariant();
 
@@ -5406,43 +5372,28 @@ void Codegen::emitGlobalVarDtorRegistration(Symbol* symbol, const Type* type,
                             .type = funcType,
                             .linkage = ir::Linkage::Internal});
 
-  auto functionBodyGuard = ir::FunctionBodyGuard{emitter_, thunkFunc};
+  {
+    auto scope = FunctionEmissionScope{*this, thunkFunc};
 
-  auto entryBlock = emitter_.createBlock(thunkFunc);
-  auto object = emitter_.addBlockParameter(entryBlock, i8PtrType, loc);
-  emitter_.setInsertionBlock(entryBlock);
+    entryBlock_ = emitter_.createBlock(thunkFunc);
+    auto object = emitter_.addBlockParameter(entryBlock_, i8PtrType, loc);
+    emitter_.setInsertionBlock(entryBlock_);
 
-  auto enclosingFunction = std::exchange(function_, thunkFunc);
-  auto enclosingEntry = std::exchange(entryBlock_, entryBlock);
-  auto enclosingExit = std::exchange(exitBlock_, ir::BlockRef{});
-  auto enclosingCleanups = std::exchange(cleanupStack_, {});
-  auto enclosingExceptions = std::exchange(exceptionScopes_, {});
-  auto enclosingLabels = std::exchange(cleanupLabels_, {});
-  auto enclosingGotos = std::exchange(cleanupGotos_, {});
-  auto enclosingSymbol = std::exchange(currentFunctionSymbol_, nullptr);
+    auto ptrType = emitter_.pointerType(convertType(type));
+    auto addr = threadLocal ? emitter_.bitcast(loc, ptrType, object)
+                            : emitter_.addressOfSymbol(
+                                  loc, ptrType, this->globalName(global));
 
-  auto ptrType = emitter_.pointerType(convertType(type));
-  auto addr = threadLocal ? emitter_.bitcast(loc, ptrType, object)
-                          : emitter_.addressOfSymbol(loc, ptrType,
-                                                     this->globalName(global));
+    if (traits.is_array(type)) {
+      auto count =
+          arrayElementCount(loc, type, convertType(control()->getSizeType()));
+      emitArrayDestruction(loc, addr, traits.remove_all_extents(type), count);
+    } else {
+      (void)emitCall(symbol->location(), dtor, {addr}, {});
+    }
 
-  if (traits.is_array(type)) {
-    auto count =
-        arrayElementCount(loc, type, convertType(control()->getSizeType()));
-    emitArrayDestruction(loc, addr, traits.remove_all_extents(type), count);
-  } else {
-    (void)emitCall(symbol->location(), dtor, {addr}, {});
+    emitter_.ret(loc, {});
   }
-
-  emitter_.ret(loc, {});
-  function_ = enclosingFunction;
-  entryBlock_ = enclosingEntry;
-  exitBlock_ = enclosingExit;
-  cleanupStack_ = std::move(enclosingCleanups);
-  exceptionScopes_ = std::move(enclosingExceptions);
-  cleanupLabels_ = std::move(enclosingLabels);
-  cleanupGotos_ = std::move(enclosingGotos);
-  currentFunctionSymbol_ = enclosingSymbol;
 
   emitter_.setModuleInsertionPoint(false);
 

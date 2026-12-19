@@ -5976,7 +5976,7 @@ auto Codegen::baseStructorVTTArgument(SourceLocation loc,
   if (!currentClass) return {};
   currentClass = currentClass->resolvedDefinition();
 
-  if (targetClass == currentClass && !structorVTTValue_ && entryBlock_ &&
+  if (targetClass == currentClass && entryBlock_ &&
       emitter_.blockParameterCount(entryBlock_) == 1)
     return vttAddress(loc, currentClass, 0);
 
@@ -5997,8 +5997,7 @@ auto Codegen::baseStructorVTTArgument(SourceLocation loc,
     return vttAddress(loc, currentClass, index);
   }
 
-  auto currentVTT = structorVTTValue_;
-  if (!currentVTT) currentVTT = vttParameter(currentFunctionSymbol_);
+  auto currentVTT = vttParameter(currentFunctionSymbol_);
   if (!currentVTT) return {};
 
   if (targetClass == currentClass) return currentVTT;
