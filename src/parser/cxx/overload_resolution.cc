@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <format>
+#include <memory_resource>
 #include <span>
 
 namespace cxx {
@@ -991,9 +992,10 @@ auto OverloadResolution::commonEnumerationType(const Type* left,
   return nullptr;
 }
 
-auto OverloadResolution::builtinBinaryOperatorParameterType(
-    TokenKind op, const Type* leftType, const Type* rightType) -> const Type* {
-  if (!leftType || !rightType) return nullptr;
+auto OverloadResolution::builtinBinaryOperatorParameterTypes(
+    TokenKind op, const Type* leftType, const Type* rightType)
+    -> std::vector<const Type*> {
+  if (!leftType || !rightType) return {};
 
   const auto isComparison = [op] {
     switch (op) {
@@ -1026,24 +1028,41 @@ auto OverloadResolution::builtinBinaryOperatorParameterType(
     }
   }();
 
-  if (!isComparison && !isArithmetic) return nullptr;
+  if (!isComparison && !isArithmetic) return {};
 
   auto left = traits.remove_cvref(leftType);
   auto right = traits.remove_cvref(rightType);
 
   if (isComparison) {
+    auto leftTypes = builtinPointerOperandTypes(left, false);
+    auto rightTypes = builtinPointerOperandTypes(right, false);
+    auto types = leftTypes;
+    for (auto pointer : rightTypes) {
+      if (!std::ranges::contains(types, pointer)) types.push_back(pointer);
+    }
+    for (auto lhs : leftTypes) {
+      for (auto rhs : rightTypes) {
+        auto composite = stdconv_.compositePointerType(lhs, rhs);
+        if (composite && !std::ranges::contains(types, composite))
+          types.push_back(composite);
+      }
+    }
+    if (op == TokenKind::T_LESS_EQUAL_GREATER) {
+      std::erase_if(types, [&](const Type* pointer) {
+        return !traits.is_object_pointer(pointer);
+      });
+    }
     if (auto enumeration = commonEnumerationType(left, right))
-      return enumeration;
+      types.push_back(enumeration);
+    if (!types.empty()) return types;
   }
 
-  const auto isArithmeticOperand = [&](const Type* type) {
-    return traits.is_arithmetic(type) ||
-           (traits.is_enum(type) && !traits.is_scoped_enum(type));
-  };
+  if (!traits.is_arithmetic_or_unscoped_enum(left) ||
+      !traits.is_arithmetic_or_unscoped_enum(right))
+    return {};
 
-  if (!isArithmeticOperand(left) || !isArithmeticOperand(right)) return nullptr;
-
-  return stdconv_.commonArithmeticType(left, right);
+  if (auto common = stdconv_.commonArithmeticType(left, right)) return {common};
+  return {};
 }
 
 auto OverloadResolution::builtinUnaryOperatorParameterTypes(
@@ -1140,8 +1159,8 @@ auto OverloadResolution::resolveBinaryOperator(
     TokenKind op, const std::vector<BinaryOperatorCandidate>& candidates,
     const Type* leftType, const Type* rightType, bool* ambiguous,
     ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-    ImplicitConversionSequence* builtinConversion) -> FunctionSymbol* {
-  if (builtinConversion) *builtinConversion = {};
+    BuiltinOperatorConversions* builtinConversions) -> FunctionSymbol* {
+  if (builtinConversions) *builtinConversions = {};
   if (ambiguous) *ambiguous = false;
 
   struct ViableCandidate {
@@ -1312,11 +1331,10 @@ auto OverloadResolution::resolveBinaryOperator(
     }
   }
 
-  if (viable.empty()) return nullptr;
-
   if (rightExpr) {
-    if (auto parameterType =
-            builtinBinaryOperatorParameterType(op, leftType, rightType)) {
+    auto parameters =
+        builtinBinaryOperatorParameterTypes(op, leftType, rightType);
+    for (auto parameterType : parameters) {
       const Type* builtinParams[] = {parameterType, parameterType};
       if (!hasMatchingNonMemberCandidate(traits, candidates, builtinParams)) {
         auto left = stdconv_.computeConversionSequence(leftExpr, parameterType);
@@ -1326,7 +1344,50 @@ auto OverloadResolution::resolveBinaryOperator(
           viable.push_back({nullptr, left, right, nullptr, false, false});
       }
     }
+
+    const auto admitsArithmeticOperand = [&](const Type* operand) {
+      return traits.is_class_or_union(operand) ||
+             traits.is_arithmetic_or_unscoped_enum(operand);
+    };
+    if (std::ranges::any_of(parameters,
+                            [&](const Type* parameter) {
+                              return traits.is_pointer(parameter);
+                            }) &&
+        admitsArithmeticOperand(leftType) &&
+        admitsArithmeticOperand(rightType)) {
+      struct ArithmeticConversion {
+        const Type* type;
+        ImplicitConversionSequence conversion;
+      };
+      std::pmr::vector<ArithmeticConversion> left{control_->scratchMemory()};
+      std::pmr::vector<ArithmeticConversion> right{control_->scratchMemory()};
+      const auto isThreeWay = op == TokenKind::T_LESS_EQUAL_GREATER;
+      for (auto type : traits.arithmetic_types()) {
+        if (!isThreeWay && traits.is_integral(type) &&
+            traits.promoted_integer_type(type) != type)
+          continue;
+        if (auto conversion =
+                stdconv_.computeConversionSequence(leftExpr, type))
+          left.push_back({type, std::move(conversion)});
+        if (auto conversion =
+                stdconv_.computeConversionSequence(rightExpr, type))
+          right.push_back({type, std::move(conversion)});
+      }
+      for (const auto& lhs : left) {
+        for (const auto& rhs : right) {
+          if (isThreeWay && lhs.type != rhs.type &&
+              (!traits.is_floating_point(lhs.type) ||
+               !traits.is_floating_point(rhs.type)))
+            continue;
+          const Type* builtinParams[] = {lhs.type, rhs.type};
+          if (!hasMatchingNonMemberCandidate(traits, candidates, builtinParams))
+            viable.push_back({nullptr, lhs.conversion, rhs.conversion});
+        }
+      }
+    }
   }
+
+  if (viable.empty()) return nullptr;
 
   auto best = &viable[0];
   bool foundEquivalent = false;
@@ -1379,11 +1440,16 @@ auto OverloadResolution::resolveBinaryOperator(
   }
 
   if (!best->symbol) {
-    if (best->left.form == ConversionSequenceForm::kAmbiguous) {
+    if (best->left.form == ConversionSequenceForm::kAmbiguous ||
+        (best->right &&
+         best->right->form == ConversionSequenceForm::kAmbiguous)) {
       if (ambiguous) *ambiguous = true;
       return nullptr;
     }
-    if (builtinConversion) *builtinConversion = best->left;
+    if (builtinConversions) {
+      builtinConversions->left = std::move(best->left);
+      if (best->right) builtinConversions->right = std::move(*best->right);
+    }
     return nullptr;
   }
 
@@ -1458,7 +1524,8 @@ auto OverloadResolution::isExcludedCandidate(FunctionSymbol* function) const
   return function->canonical() == excludedCandidate_->canonical();
 }
 
-auto OverloadResolution::builtinSubscriptPointerTypes(const Type* type)
+auto OverloadResolution::builtinPointerOperandTypes(const Type* type,
+                                                    bool objectPointersOnly)
     -> std::vector<const Type*> {
   std::vector<const Type*> targets{traits.remove_cvref(type)};
   if (auto cls = type_cast<ClassType>(targets.front())) {
@@ -1476,7 +1543,11 @@ auto OverloadResolution::builtinSubscriptPointerTypes(const Type* type)
       target = traits.add_pointer(traits.get_element_type(target));
     if (!traits.is_pointer(target)) continue;
     auto element = traits.get_element_type(target);
-    if (!traits.is_object(element)) continue;
+    if (!traits.is_object(element)) {
+      if (!objectPointersOnly && !std::ranges::contains(pointers, target))
+        pointers.push_back(target);
+      continue;
+    }
     for (auto cv : {CvQualifiers::kNone, CvQualifiers::kConst,
                     CvQualifiers::kVolatile, CvQualifiers::kConstVolatile}) {
       auto pointer = traits.add_pointer(traits.add_cv(element, cv));
@@ -1531,7 +1602,7 @@ auto OverloadResolution::subscriptCandidates(
   for (auto reversed : {false, true}) {
     auto pointerOperand = reversed ? index : object;
     for (auto pointerType :
-         builtinSubscriptPointerTypes(pointerOperand->type)) {
+         builtinPointerOperandTypes(pointerOperand->type, true)) {
       auto objectType = reversed ? differenceType : pointerType;
       auto indexType = reversed ? pointerType : differenceType;
       auto left = stdconv_.computeConversionSequence(object, objectType);
@@ -1550,7 +1621,7 @@ auto OverloadResolution::subscriptCandidates(
 auto OverloadResolution::lookupOperator(
     ScopeSymbol* scope, const Type* type, TokenKind op, const Type* rightType,
     ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-    ImplicitConversionSequence* builtinConversion) -> FunctionSymbol* {
+    BuiltinOperatorConversions* builtinConversions) -> FunctionSymbol* {
   lastLookupAmbiguous_ = false;
   lastOperatorRewritten_ = false;
   lastOperatorReversed_ = false;
@@ -1660,7 +1731,7 @@ auto OverloadResolution::lookupOperator(
   bool ambiguous = false;
   auto selected =
       resolveBinaryOperator(op, candidates, type, rightType, &ambiguous,
-                            leftExpr, rightExpr, builtinConversion);
+                            leftExpr, rightExpr, builtinConversions);
   lastLookupAmbiguous_ = ambiguous;
   return selected;
 }

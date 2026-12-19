@@ -1219,9 +1219,12 @@ auto StandardConversion::compositePointerType(ExpressionAST*& expr,
   if (isNullPointerConstant(expr)) return other->type;
   if (isNullPointerConstant(other)) return expr->type;
 
-  auto left = expr->type;
-  auto right = other->type;
+  return compositePointerType(expr->type, other->type);
+}
 
+auto StandardConversion::compositePointerType(const Type* left,
+                                              const Type* right)
+    -> const Type* {
   if (auto type = compositeVoidPointerType(left, right)) return type;
 
   normalizeCompositePointerClass(left, right);

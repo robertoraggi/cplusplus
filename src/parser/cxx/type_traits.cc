@@ -1713,6 +1713,11 @@ auto TypeTraits::is_pointer(const Type* type) const -> bool {
   return type && visit(IsPointer{}, type);
 }
 
+auto TypeTraits::is_object_pointer(const Type* type) const -> bool {
+  auto pointer = unqualified_cast<PointerType>(type);
+  return pointer && !is_function(pointer->elementType());
+}
+
 auto TypeTraits::is_vector(const Type* type) const -> bool {
   return type && visit(IsVector{}, type);
 }
