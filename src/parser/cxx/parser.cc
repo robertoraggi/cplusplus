@@ -14374,7 +14374,7 @@ void Parser::check_mem_initializers(FunctionDefinitionAST* ast) {
 
 void Parser::check_function_body(FunctionSymbol* functionSymbol,
                                  FunctionBodyAST* functionBody) {
-  checkDiscardedValueWarnings(unit_, functionBody);
+  checkFunctionBody(unit_, functionBody);
   binder_.checkLocalClassMember(functionSymbol, functionBody);
 
   if (binder_.inTemplate()) return;

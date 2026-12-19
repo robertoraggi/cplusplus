@@ -27,8 +27,7 @@ namespace cxx {
 
 class TranslationUnit;
 
-void checkDiscardedValueWarnings(TranslationUnit* unit,
-                                 FunctionBodyAST* functionBody);
+void checkFunctionBody(TranslationUnit* unit, FunctionBodyAST* functionBody);
 
 void checkReturnPathWarnings(TranslationUnit* unit, FunctionSymbol* function,
                              FunctionBodyAST* functionBody);
