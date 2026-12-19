@@ -175,6 +175,7 @@ struct [[nodiscard]] Binder::DeclareFunction {
   void checkConstructor();
   void recordFriendship(
       std::optional<NamedTemplateSpecialization> namedSpecialization);
+  void checkFriendTargetScope();
 
   void inheritAbiTags(FunctionSymbol* canonical);
   void checkDeclSpecifiers();
@@ -184,6 +185,8 @@ struct [[nodiscard]] Binder::DeclareFunction {
   void checkExternalLinkageSpec();
   [[nodiscard]] auto declaredLanguageLinkage() const
       -> std::optional<LanguageKind>;
+  void checkExplicitSpecialization(
+      const std::optional<NamedTemplateSpecialization>& specialization);
 
   void attachFunctionParameters();
   [[nodiscard]] auto declarationsInHostScope() const
@@ -296,6 +299,8 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
     return functionSymbol;
   }
 
+  checkExplicitSpecialization(namedSpecialization);
+
   if (definesTemplatedClassMemberOutOfClass()) {
     binder.rejectDefaultTemplateArguments(
         decl.specs.templateHead,
@@ -318,6 +323,7 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
                        functionSymbol->location());
   }
 
+  if (!namedSpecialization) checkFriendTargetScope();
   recordFriendship(std::move(namedSpecialization));
 
   return functionSymbol;
@@ -343,6 +349,49 @@ void Binder::DeclareFunction::recordFriendship(
   }
 
   functionSymbol->canonical()->addBefriendingClass(befriendingClass);
+}
+
+void Binder::DeclareFunction::checkFriendTargetScope() {
+  if (!decl.specs.isFriend) return;
+  auto befriendingClass = binder.classBeingDefined();
+  if (!befriendingClass) return;
+
+  auto enclosingScope = befriendingClass->parent();
+  while (enclosingScope && enclosingScope->isClass())
+    enclosingScope = enclosingScope->parent();
+  auto innermostBlock = symbol_cast<BlockSymbol>(enclosingScope);
+
+  const auto qualified =
+      decl.declaratorId && decl.declaratorId->nestedNameSpecifier;
+
+  if (decl.isFunctionDefinition && (innermostBlock || qualified)) {
+    if (binder.unit_->isInstantiatingTemplate()) return;
+    binder.error(decl.location(),
+                 "a function may be defined in a friend declaration of a class "
+                 "only if the class is a non-local class and the function name "
+                 "is unqualified");
+    return;
+  }
+
+  if (!innermostBlock || qualified) return;
+  if (isEnclosedInDependentTemplate(binder.unit_, befriendingClass, true))
+    return;
+
+  auto canonical = functionSymbol->canonical();
+  auto inhabitsInnermostBlock = [canonical](Symbol* candidate) {
+    if (auto local = symbol_cast<UsingDeclarationSymbol>(candidate))
+      candidate = local->target();
+    auto function = symbol_cast<FunctionSymbol>(candidate);
+    return function && function->canonical() == canonical;
+  };
+  if (std::ranges::any_of(innermostBlock->find(functionSymbol->name()),
+                          inhabitsInnermostBlock))
+    return;
+
+  binder.error(decl.location(),
+               "a friend declaration contained by a block scope shall "
+               "correspond to a declaration that inhabits the innermost block "
+               "scope");
 }
 
 auto Binder::DeclareFunction::withPrimaryExceptionSpecification(
@@ -1055,6 +1104,23 @@ void Binder::DeclareFunction::checkExplicitObjectParameter() {
   }
 }
 
+void Binder::DeclareFunction::checkExplicitSpecialization(
+    const std::optional<NamedTemplateSpecialization>& specialization) {
+  if (specialization || decl.specs.isFriend) return;
+  if (!isExplicitSpecializationHead() || binder.inExplicitInstantiation())
+    return;
+  if (isDependent(binder.unit_, functionSymbol->type())) return;
+  auto enclosingClass = symbol_cast<ClassSymbol>(declaringScopeForFunction());
+  if (TemplateEquivalence{binder.unit_}
+          .specializesMemberOfImplicitInstantiation(enclosingClass,
+                                                    decl.specs.templateHead))
+    return;
+  binder.error(decl.location(),
+               std::format("explicit specialization of '{}' does not refer to "
+                           "a function template specialization",
+                           to_diag_string(templateName())));
+}
+
 void Binder::DeclareFunction::checkExternalLinkageSpec() {
   if (binder.isC()) {
     functionSymbol->setLanguageLinkage(LanguageKind::kC);
@@ -1083,6 +1149,9 @@ auto Binder::DeclareFunction::isDeclaredInItsClassDefinition() const -> bool {
 
 void Binder::DeclareFunction::checkFunctionSpecifiers() {
   if (binder.unit_->isInstantiatingTemplate()) return;
+
+  binder.checkSpecifierPlacement(decl.specs, functionSymbol, false,
+                                 decl.location());
 
   if (decl.specs.isVirtual && !declaresNonStaticMemberFunction()) {
     binder.error(decl.location(),

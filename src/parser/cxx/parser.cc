@@ -140,20 +140,6 @@ void appendAttributes(List<AttributeSpecifierAST*>*& attributeList,
   while (*tail) tail = &(*tail)->next;
   *tail = attributes;
 }
-
-[[nodiscard]] auto namesUnqualifiedIdentifier(
-    NestedNameSpecifierAST* nestedNameSpecifier,
-    UnqualifiedIdAST* unqualifiedId) -> bool {
-  if (nestedNameSpecifier) return false;
-  return ast_cast<NameIdAST>(unqualifiedId) != nullptr;
-}
-
-[[nodiscard]] auto declaratorBindsName(const Decl& decl) -> bool {
-  if (decl.specs.isFriend) return false;
-  if (decl.getNestedNameSpecifier()) return false;
-  if (!decl.declaratorId) return decl.isBitField();
-  return !ast_cast<SimpleTemplateIdAST>(decl.declaratorId->unqualifiedId);
-}
 }  // namespace
 
 struct [[nodiscard]] Parser::BacktrackPoint {
@@ -470,6 +456,22 @@ struct Parser::UnevaluatedOperandGuard {
   }
 
   ~UnevaluatedOperandGuard() { --parser->unevaluatedOperandDepth_; }
+};
+
+struct Parser::EnclosingStatementGuard {
+  Parser* parser;
+  EnclosingStatements saved;
+
+  explicit EnclosingStatementGuard(Parser* parser)
+      : parser(parser),
+        saved(std::exchange(parser->enclosingStatements_, {})) {}
+
+  EnclosingStatementGuard(Parser* parser, bool EnclosingStatements::* statement)
+      : parser(parser), saved(parser->enclosingStatements_) {
+    parser->enclosingStatements_.*statement = true;
+  }
+
+  ~EnclosingStatementGuard() { parser->enclosingStatements_ = saved; }
 };
 
 struct Parser::ParameterClauseGuard {
@@ -1641,7 +1643,8 @@ auto Parser::parse_id_expression(IdExpressionAST*& yyast,
       nestedNameSpecifier, NestedNameSpecifierContext::kNonDeclarative);
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      nestedNameSpecifier && match(TokenKind::T_TEMPLATE, templateLoc);
 
   const auto inRequiresClause = ctx == IdExpressionContext::kRequiresClause;
 
@@ -1711,6 +1714,9 @@ auto Parser::parse_unqualified_id(UnqualifiedIdAST*& yyast,
                                   MemberAccess memberAccess) -> bool {
   if (isCxx()) {
     if (SourceLocation tildeLoc; match(TokenKind::T_TILDE, tildeLoc)) {
+      if (isTemplateIntroduced)
+        parse_error(tildeLoc, "'template' cannot precede '~'");
+
       if (DecltypeSpecifierAST* decltypeSpecifier = nullptr;
           parse_decltype_specifier(decltypeSpecifier)) {
         auto decltypeName = DecltypeIdAST::create(pool_);
@@ -1754,6 +1760,9 @@ auto Parser::parse_unqualified_id(UnqualifiedIdAST*& yyast,
       lookat_template_id())
     return true;
 
+  if (isTemplateIntroduced && memberAccess.isMember)
+    parse_error("expected a template argument list");
+
   if (LiteralOperatorIdAST* literalOperatorName = nullptr;
       parse_literal_operator_id(literalOperatorName)) {
     yyast = literalOperatorName;
@@ -1784,7 +1793,10 @@ void Parser::parse_optional_nested_name_specifier(
     NestedNameSpecifierAST*& yyast, NestedNameSpecifierContext ctx,
     MemberAccess memberAccess) {
   if (!isCxx()) return;
-  if (!lookat_nested_name_specifier_start()) return;
+  const auto startsTemplateMemberName =
+      memberAccess.isMember && lookat(TokenKind::T_TEMPLATE);
+  if (!startsTemplateMemberName && !lookat_nested_name_specifier_start())
+    return;
 
   LookaheadParser lookahead(this);
   if (!parse_nested_name_specifier(yyast, ctx, memberAccess)) return;
@@ -1794,7 +1806,6 @@ void Parser::parse_optional_nested_name_specifier(
 auto Parser::lookat_nested_name_specifier_start() -> bool {
   if (lookat(TokenKind::T_COLON_COLON)) return true;
   if (lookat(TokenKind::T_DECLTYPE)) return true;
-  if (lookat(TokenKind::T_TEMPLATE)) return true;
   if (lookat(TokenKind::T_IDENTIFIER, TokenKind::T_COLON_COLON)) return true;
   if (lookat_pack_index_type()) return true;
   return lookat(TokenKind::T_IDENTIFIER, TokenKind::T_LESS);
@@ -1944,14 +1955,18 @@ struct IsReferencingTemplateParameter {
 auto Parser::parse_template_nested_name_specifier(
     NestedNameSpecifierAST*& yyast, NestedNameSpecifierContext ctx, int depth,
     MemberAccess memberAccess) -> bool {
-  if (!lookat(TokenKind::T_TEMPLATE) &&
+  const auto admitsTemplateKeyword = yyast || memberAccess.isMember;
+  const auto startsWithTemplateKeyword =
+      admitsTemplateKeyword && lookat(TokenKind::T_TEMPLATE);
+  if (!startsWithTemplateKeyword &&
       !lookat(TokenKind::T_IDENTIFIER, TokenKind::T_LESS))
     return false;
 
   LookaheadParser lookahead{this};
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      admitsTemplateKeyword && match(TokenKind::T_TEMPLATE, templateLoc);
 
   SimpleTemplateIdAST* templateId = nullptr;
   auto lookup = yyast ? MemberAccess{} : memberAccess;
@@ -2219,6 +2234,7 @@ void Parser::parse_lambda_body(LambdaExpressionAST* ast,
   }
 
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
+  EnclosingStatementGuard enclosing{this};
   if (!parse_compound_statement(yyast, /*attributes=*/nullptr,
                                 /*skip=*/false)) {
     parse_error("expected a compound statement");
@@ -4741,6 +4757,9 @@ auto Parser::parse_case_statement(StatementAST*& yyast, bool isSubstatement)
 
   if (!match(TokenKind::T_CASE, caseLoc)) return false;
 
+  if (!enclosingStatements_.admits(TokenKind::T_CASE))
+    parse_error(caseLoc, "'case' label outside a switch statement");
+
   ExpressionAST* expression = nullptr;
   std::optional<ConstValue> value;
 
@@ -4795,6 +4814,9 @@ auto Parser::parse_default_statement(StatementAST*& yyast, bool isSubstatement)
   SourceLocation defaultLoc;
 
   if (!match(TokenKind::T_DEFAULT, defaultLoc)) return false;
+
+  if (!enclosingStatements_.admits(TokenKind::T_DEFAULT))
+    parse_error(defaultLoc, "'default' label outside a switch statement");
 
   SourceLocation colonLoc;
 
@@ -5072,6 +5094,8 @@ auto Parser::parse_switch_statement(StatementAST*& yyast,
 
   expect(TokenKind::T_RPAREN, ast->rparenLoc);
 
+  EnclosingStatementGuard enclosing{this,
+                                    &EnclosingStatements::switchStatement};
   parse_statement(ast->statement, /*isSubstatement=*/true);
 
   return true;
@@ -5104,6 +5128,7 @@ auto Parser::parse_while_statement(StatementAST*& yyast,
 
   expect(TokenKind::T_RPAREN, ast->rparenLoc);
 
+  EnclosingStatementGuard enclosing{this, &EnclosingStatements::iteration};
   parse_statement(ast->statement, /*isSubstatement=*/true);
 
   return true;
@@ -5129,6 +5154,7 @@ auto Parser::parse_do_statement(StatementAST*& yyast,
   ast->attributeList = attributes;
   ast->doLoc = doLoc;
 
+  EnclosingStatementGuard enclosing{this, &EnclosingStatements::iteration};
   parse_statement(ast->statement, /*isSubstatement=*/true);
 
   expect(TokenKind::T_WHILE, ast->whileLoc);
@@ -5204,6 +5230,7 @@ auto Parser::parse_for_statement(StatementAST*& yyast,
 
     expect(TokenKind::T_RPAREN, ast->rparenLoc);
 
+    EnclosingStatementGuard enclosing{this, &EnclosingStatements::iteration};
     parse_statement(ast->statement, /*isSubstatement=*/true);
 
     binder_.finishForRangeStatement(ast);
@@ -5232,6 +5259,7 @@ auto Parser::parse_for_statement(StatementAST*& yyast,
     expect(TokenKind::T_RPAREN, ast->rparenLoc);
   }
 
+  EnclosingStatementGuard enclosing{this, &EnclosingStatements::iteration};
   parse_statement(ast->statement, /*isSubstatement=*/true);
 
   return true;
@@ -5298,6 +5326,9 @@ auto Parser::parse_break_statement(StatementAST*& yyast,
 
   if (!match(TokenKind::T_BREAK, breakLoc)) return false;
 
+  if (!enclosingStatements_.admits(TokenKind::T_BREAK))
+    parse_error(breakLoc, "'break' outside an iteration or switch statement");
+
   auto ast = BreakStatementAST::create(pool_);
   yyast = ast;
 
@@ -5315,6 +5346,9 @@ auto Parser::parse_continue_statement(StatementAST*& yyast,
   SourceLocation continueLoc;
 
   if (!match(TokenKind::T_CONTINUE, continueLoc)) return false;
+
+  if (!enclosingStatements_.admits(TokenKind::T_CONTINUE))
+    parse_error(continueLoc, "'continue' outside an iteration statement");
 
   auto ast = ContinueStatementAST::create(pool_);
   yyast = ast;
@@ -5436,7 +5470,6 @@ auto Parser::parse_maybe_module() -> bool {
 auto Parser::parse_template_declaration_body(
     DeclarationAST*& yyast, TemplateDeclarationAST* templateHead) -> bool {
   if (parse_deduction_guide(yyast, templateHead)) return true;
-  if (parse_export_declaration(yyast, templateHead)) return true;
   if (parse_opaque_enum_declaration(yyast, templateHead)) return true;
   if (parse_alias_declaration(yyast, templateHead)) return true;
   return parse_simple_declaration(yyast, BindingContext::kTemplate,
@@ -6921,7 +6954,8 @@ auto Parser::parse_named_type_specifier(SpecifierAST*& yyast, DeclSpecs& specs,
       nestedNameSpecifier, NestedNameSpecifierContext::kNonDeclarative);
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      nestedNameSpecifier && match(TokenKind::T_TEMPLATE, templateLoc);
 
   if (!lookat(TokenKind::T_IDENTIFIER)) return false;
 
@@ -7643,7 +7677,8 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
       nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      nestedNameSpecifier && match(TokenKind::T_TEMPLATE, templateLoc);
 
   if (!lookat(TokenKind::T_IDENTIFIER)) return false;
 
@@ -8342,7 +8377,8 @@ auto Parser::parse_declarator_id(CoreDeclaratorAST*& yyast, Decl& decl,
       nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      nestedNameSpecifier && match(TokenKind::T_TEMPLATE, templateLoc);
 
   check_type_traits();
 
@@ -8948,6 +8984,7 @@ auto Parser::lookat_function_body() -> bool {
 
 auto Parser::parse_function_body(FunctionBodyAST*& yyast) -> bool {
   AccessCheckScopeGuard accessCheckScope{this, scope()};
+  EnclosingStatementGuard enclosing{this};
   Binder::FunctionBodyGuard functionBody{&binder_, scope()};
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
   if (lookat(TokenKind::T_SEMICOLON)) return false;
@@ -10444,9 +10481,7 @@ auto Parser::parse_module_partition(ModulePartitionAST*& yyast) -> bool {
   return true;
 }
 
-auto Parser::parse_export_declaration(DeclarationAST*& yyast,
-                                      TemplateDeclarationAST* templateHead)
-    -> bool {
+auto Parser::parse_export_declaration(DeclarationAST*& yyast) -> bool {
   SourceLocation exportLoc;
 
   if (!match(TokenKind::T_EXPORT, exportLoc)) return false;
@@ -11482,7 +11517,8 @@ auto Parser::parse_class_or_decltype(
   }
 
   SourceLocation templateLoc;
-  const auto isTemplateIntroduced = match(TokenKind::T_TEMPLATE, templateLoc);
+  const auto isTemplateIntroduced =
+      nestedNameSpecifier && match(TokenKind::T_TEMPLATE, templateLoc);
 
   UnqualifiedIdAST* unqualifiedName = nullptr;
   if (!parse_type_name(unqualifiedName, nestedNameSpecifier,
@@ -13556,15 +13592,20 @@ void Parser::checkTemplateParameterRebinding(Symbol* declared) {
 
 void Parser::checkTemplateParameterRebinding(const Decl& decl,
                                              Symbol* declared) {
-  if (!declaratorBindsName(decl)) return;
+  if (decl.specs.isFriend) return;
+  if (decl.getNestedNameSpecifier()) return;
+  if (!decl.declaratorId && !decl.isBitField()) return;
+  if (decl.declaratorId &&
+      ast_cast<SimpleTemplateIdAST>(decl.declaratorId->unqualifiedId))
+    return;
   checkTemplateParameterRebinding(declared);
 }
 
 void Parser::checkTagNameBinding(NestedNameSpecifierAST* nestedNameSpecifier,
                                  UnqualifiedIdAST* unqualifiedId,
                                  Symbol* declared) {
-  if (!declared) return;
-  if (!namesUnqualifiedIdentifier(nestedNameSpecifier, unqualifiedId)) return;
+  if (!declared || nestedNameSpecifier) return;
+  if (!ast_cast<NameIdAST>(unqualifiedId)) return;
   checkTemplateParameterRebinding(
       declared->name(), unqualifiedId->firstSourceLocation(), declared);
 }
@@ -13645,6 +13686,7 @@ void Parser::completeFunctionDefinition(FunctionDefinitionAST* ast) {
   if (!statement || !statement->lbraceLoc) return;
 
   auto _ = RestoredScopeChain{this, ast->symbol};
+  EnclosingStatementGuard enclosing{this};
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
 
   for (auto member : ast->symbol->members()) {

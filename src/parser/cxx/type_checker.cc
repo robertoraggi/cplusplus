@@ -463,7 +463,7 @@ struct TypeChecker::Visitor {
   void setNamedSymbolResult(ExpressionAST* ast, Symbol* symbol);
 
   [[nodiscard]] auto explicit_template_arguments(ExpressionAST* base)
-      -> List<TemplateArgumentAST*>*;
+      -> std::optional<List<TemplateArgumentAST*>*>;
 
   [[nodiscard]] auto enclosing_function() -> FunctionSymbol*;
 
@@ -527,7 +527,7 @@ struct TypeChecker::Visitor {
     auto thisExpr = ThisExpressionAST::create(arena());
     thisExpr->thisLoc = loc;
     thisExpr->valueCategory = ValueCategory::kPrValue;
-    operator()(thisExpr);
+    thisExpr->type = Binder{check.unit_}.enclosingThisType(check.scope_);
     auto pointerType = unqualified_cast<PointerType>(thisExpr->type);
     if (!pointerType) return nullptr;
     return make_dereference(thisExpr, pointerType->elementType());
@@ -569,6 +569,7 @@ struct TypeChecker::Visitor {
                                                Symbol* function) -> bool;
 
   [[nodiscard]] auto checkIdExpressionAccessible(IdExpressionAST* ast) -> bool;
+  [[nodiscard]] auto checkTemplateKeywordName(IdExpressionAST* ast) -> bool;
   [[nodiscard]] auto checkNamedMemberAccessible(IdExpressionAST* ast,
                                                 Symbol* member) -> bool;
   [[nodiscard]] auto checkMemberPointerAccessible(IdExpressionAST* ast) -> bool;
@@ -1002,6 +1003,8 @@ void TypeChecker::Visitor::operator()(ObjectLiteralExpressionAST* ast) {
 void TypeChecker::Visitor::operator()(ThisExpressionAST* ast) {
   Binder binder{check.unit_};
   ast->type = binder.enclosingThisType(check.scope_);
+  if (ast->type) return;
+  error(ast->thisLoc, "'this' outside an implicit object member function");
 }
 
 void TypeChecker::Visitor::operator()(PackIndexExpressionAST* ast) {
@@ -1149,6 +1152,7 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
     IdExpressionAST* ast, FieldSymbol* field) -> bool {
   if (!check.unit_->isPotentiallyEvaluated()) return true;
   if (check.unit_->isInstantiatedUse()) return true;
+  if (field->capturedEntity()) return true;
   if (ast->nestedNameSpecifier &&
       check.expressionPosition_ == ExpressionPosition::kAddressOfOperand)
     return true;
@@ -1225,6 +1229,7 @@ void TypeChecker::Visitor::operator()(IdExpressionAST* ast) {
   }
 
   if (!checkIdExpressionAccessible(ast)) return;
+  if (!checkTemplateKeywordName(ast)) return;
 
   if (auto usingDecl = symbol_cast<UsingDeclarationSymbol>(ast->symbol)) {
     if (usingDecl->target()) {
@@ -1652,7 +1657,7 @@ auto TypeChecker::Visitor::base_symbol(ExpressionAST* base) -> Symbol* {
 }
 
 auto TypeChecker::Visitor::explicit_template_arguments(ExpressionAST* base)
-    -> List<TemplateArgumentAST*>* {
+    -> std::optional<List<TemplateArgumentAST*>*> {
   base = stripParentheses(base);
   auto unqualifiedId = [&]() -> UnqualifiedIdAST* {
     if (auto id = ast_cast<IdExpressionAST>(base)) return id->unqualifiedId;
@@ -1661,6 +1666,8 @@ auto TypeChecker::Visitor::explicit_template_arguments(ExpressionAST* base)
     return nullptr;
   }();
 
+  if (!name_cast<TemplateId>(get_name(control(), unqualifiedId)))
+    return std::nullopt;
   return get_template_arguments(unqualifiedId);
 }
 
@@ -1693,7 +1700,7 @@ struct TypeChecker::Visitor::CallCandidateSelection {
   int argCount = 0;
   bool hasDependentTemplateCandidate = false;
   ExpressionAST* impliedObjectArgument = nullptr;
-  List<TemplateArgumentAST*>* explicitTemplateArguments = nullptr;
+  std::optional<List<TemplateArgumentAST*>*> explicitTemplateArguments;
 
   void setArguments(List<ExpressionAST*>* argumentList) {
     arguments = argumentList;
@@ -1850,7 +1857,8 @@ auto TypeChecker::Visitor::CallCandidateSelection::instantiateCandidate(
 
   DeductionFailure failure;
   auto deducedArgs = visitor.deduceTemplateArguments(
-      function, arguments, explicitTemplateArguments, &failure);
+      function, arguments, explicitTemplateArguments.value_or(nullptr),
+      &failure);
   if (!deducedArgs.has_value()) {
     rejectDeductionFailure(function, failure);
     return false;
@@ -1938,7 +1946,7 @@ auto TypeChecker::Visitor::CallCandidateSelection::buildCandidate(
 
   const bool templateCandidate = function->isTemplatePattern();
 
-  if (explicitTemplateArguments && !templateCandidate) {
+  if (explicitTemplateArguments.has_value() && !templateCandidate) {
     reject(function, "not a function template");
     return std::nullopt;
   }
@@ -9902,6 +9910,18 @@ auto TypeChecker::Visitor::checkExpressionAccessible(ExpressionAST* callee,
   if (!idExpression) return true;
 
   return checkNamedMemberAccessible(idExpression, function);
+}
+
+auto TypeChecker::Visitor::checkTemplateKeywordName(IdExpressionAST* ast)
+    -> bool {
+  if (!ast->isTemplateIntroduced) return true;
+  if (name_cast<TemplateId>(get_name(control(), ast->unqualifiedId)))
+    return true;
+  if (traits.is_class_template(ast->symbol)) return true;
+  if (traits.is_alias_template(ast->symbol)) return true;
+  error(get_name_location(ast), "expected a template argument list");
+  ast->type = nullptr;
+  return false;
 }
 
 auto TypeChecker::Visitor::checkIdExpressionAccessible(IdExpressionAST* ast)

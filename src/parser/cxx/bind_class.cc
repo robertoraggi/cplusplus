@@ -193,6 +193,16 @@ void Binder::bindClassSpecializationDeclaration(ElaboratedTypeSpecifierAST* ast,
   declSpecs.setType(specialization->type());
 }
 
+void Binder::checkMemberClassSpecialization(
+    ClassSymbol* declared, TemplateDeclarationAST* templateHead,
+    SourceLocation location) {
+  if (!isExplicitSpecializationHead(templateHead)) return;
+  if (declared && declared->instantiationPattern()) return;
+  error(location,
+        "an explicit specialization shall specialize a class template or a "
+        "member class of a class template");
+}
+
 auto Binder::specializeMemberClassTemplate(ClassSymbol* declared,
                                            TemplateDeclarationAST* templateHead,
                                            SourceLocation location)
@@ -415,6 +425,8 @@ void Binder::BindClass::bind() {
   auto classSymbol = findExistingClass(name);
   if (classSymbol && redeclaresOtherEntity(classSymbol, location))
     classSymbol = nullptr;
+  binder.checkMemberClassSpecialization(classSymbol, declSpecs.templateHead,
+                                        location);
   classSymbol = binder.specializeMemberClassTemplate(
       classSymbol, declSpecs.templateHead, location);
 
