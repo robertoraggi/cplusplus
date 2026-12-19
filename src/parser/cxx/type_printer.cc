@@ -354,8 +354,6 @@ class TypePrinter {
     }
     auto ptrTy = type_cast<PointerType>(type->elementType());
     if (ptrTy && (!alias_ || ptrTy != alias_->type())) {
-      accept(ptrTy->elementType());
-
       std::string op = "*";
 
       if (type->isConst()) {
@@ -371,6 +369,7 @@ class TypePrinter {
       }
 
       ptrOps_ = op + ptrOps_;
+      accept(ptrTy->elementType());
 
       return;
     }
