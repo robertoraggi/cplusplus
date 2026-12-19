@@ -24,7 +24,9 @@
 #include <cxx/binder.h>
 #include <cxx/codegen/codegen.h>
 #include <cxx/control.h>
+#include <cxx/external_name_encoder.h>
 #include <cxx/memory_layout.h>
+#include <cxx/names.h>
 #include <cxx/preprocessor.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
@@ -65,6 +67,7 @@ struct ForEachExternalDefinition final : ASTVisitor {
 struct Codegen::UnitVisitor {
   Codegen& gen;
   std::vector<Symbol*> globalDefinitions;
+  std::unordered_set<std::string_view> functionAliasees;
 
   auto operator()(TranslationUnitAST* ast) -> UnitResult;
   auto operator()(ModuleUnitAST* ast) -> UnitResult;
@@ -178,11 +181,25 @@ struct Codegen::UnitVisitor {
   void visitFunctionAliases(ScopeSymbol* scope) {
     for (auto member : views::members(scope)) {
       for (auto function : views::declared_functions{member}) {
-        if (attributeArgument(function->canonical()->attributes(),
-                              AttributeKind::kAlias))
+        if (auto target = attributeArgument(function->canonical()->attributes(),
+                                            AttributeKind::kAlias)) {
+          functionAliasees.insert(target->name());
           (void)gen.findOrCreateFunction(function);
+        }
       }
     }
+  }
+
+  [[nodiscard]] auto requiresFunctionDefinition(FunctionSymbol* symbol)
+      -> bool {
+    auto function = gen.emittedFunctionSymbol(symbol);
+    if (function->isUsed() || function->aliasName()) return true;
+    if (!gen.hasVagueFunctionEmission(function) &&
+        !gen.hasInternalLinkage(function))
+      return true;
+    return !functionAliasees.empty() &&
+           functionAliasees.contains(
+               ExternalNameEncoder{gen.unit_}.encode(function));
   }
 };
 
@@ -227,10 +244,8 @@ auto Codegen::UnitVisitor::operator()(TranslationUnitAST* ast) -> UnitResult {
 
   forEachExternalDefinition.functionCallback =
       [&](FunctionDefinitionAST* function) {
-        if (!function->symbol->canonical()->isUsed() &&
-            gen.hasVagueFunctionEmission(function->symbol))
-          return;
-        (void)gen.declaration(function);
+        if (requiresFunctionDefinition(function->symbol))
+          (void)gen.declaration(function);
       };
 
   for (auto node : ListView{ast->declarationList}) {
