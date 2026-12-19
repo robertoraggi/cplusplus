@@ -1665,17 +1665,36 @@ auto ExternalNameEncoder::encodeLambdaSignature(FunctionSymbol* callOperator)
   return signature;
 }
 
-void ExternalNameEncoder::encodeLambdaSig(FunctionSymbol* callOperator) {
-  if (auto declaration = callOperator->templateDeclaration()) {
-    for (auto parameter : ListView{declaration->templateParameterList}) {
-      if (is_synthesized_template_parameter(parameter)) continue;
-      encodeTemplateParameterDeclaration(parameter, parameter);
-    }
-    encodeRequiresClause(declaration->requiresClause);
-  }
+auto ExternalNameEncoder::encodeLambdaSignature(LambdaSymbol* lambda)
+    -> std::string {
+  auto expression = lambda->declaration();
+  std::string signature;
+  std::swap(signature, out_);
+  encodeLambdaSig(expression ? expression->templateParameterList : nullptr,
+                  expression ? expression->templateRequiresClause : nullptr,
+                  lambda->type());
+  std::swap(signature, out_);
+  return signature;
+}
 
-  if (auto callOperatorType = type_cast<FunctionType>(callOperator->type()))
-    encodeBareFunctionType(callOperatorType, false);
+void ExternalNameEncoder::encodeLambdaSig(FunctionSymbol* callOperator) {
+  auto declaration = callOperator->templateDeclaration();
+  encodeLambdaSig(declaration ? declaration->templateParameterList : nullptr,
+                  declaration ? declaration->requiresClause : nullptr,
+                  callOperator->type());
+}
+
+void ExternalNameEncoder::encodeLambdaSig(
+    List<TemplateParameterAST*>* templateParameters,
+    RequiresClauseAST* requiresClause, const Type* functionType) {
+  for (auto parameter : ListView{templateParameters}) {
+    if (is_synthesized_template_parameter(parameter)) continue;
+    encodeTemplateParameterDeclaration(parameter, parameter);
+  }
+  encodeRequiresClause(requiresClause);
+
+  if (auto type = type_cast<FunctionType>(functionType))
+    encodeBareFunctionType(type, false);
 }
 
 void ExternalNameEncoder::encodeTemplateParameterDeclaration(

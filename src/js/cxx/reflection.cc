@@ -732,7 +732,7 @@ constexpr int OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
 
 constexpr int LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 
-constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 12;
+constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
 
 constexpr int TemplateParametersSymbolSlotBase =
     FunctionParametersSymbolSlotBase + 1;
@@ -747,7 +747,7 @@ constexpr int FieldSymbolSlotBase = VariableSymbolSlotBase + 39;
 
 constexpr int ParameterSymbolSlotBase = FieldSymbolSlotBase + 29;
 
-constexpr int ParameterPackSymbolSlotBase = ParameterSymbolSlotBase + 9;
+constexpr int ParameterPackSymbolSlotBase = ParameterSymbolSlotBase + 10;
 
 constexpr int TypeParameterSymbolSlotBase = ParameterPackSymbolSlotBase + 1;
 
@@ -7847,8 +7847,7 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
     case ClassSymbolSlotBase + 66: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->closureInitializerOwner())));
+      return static_cast<double>(self->isLocalClass());
     }
     case ClassSymbolSlotBase + 67: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
@@ -8429,6 +8428,18 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
     case LambdaSymbolSlotBase + 11: {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->initializerOwner())));
+    }
+    case LambdaSymbolSlotBase + 12: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->manglingContext())));
+    }
+    case LambdaSymbolSlotBase + 13: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->isThisOdrUsable());
     }
     case FunctionParametersSymbolSlotBase + 0: {
@@ -8865,6 +8876,11 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::ParameterSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->hasImmediateEscalatingDefaultArgument());
+    }
+    case ParameterSymbolSlotBase + 9: {
+      auto self = static_cast<const ::cxx::ParameterSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->hasIllFormedDefaultArgument());
     }
     case TypeParameterSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::TypeParameterSymbol*>(

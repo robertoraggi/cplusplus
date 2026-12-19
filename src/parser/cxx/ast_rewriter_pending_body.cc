@@ -897,6 +897,8 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
     parameter->setDefaultArgument(requireDefaultArgument(unit, source));
     parameter->setImmediateEscalatingDefaultArgument(
         source->hasImmediateEscalatingDefaultArgument());
+    parameter->setIllFormedDefaultArgument(
+        source->hasIllFormedDefaultArgument());
     return parameter->defaultArgument();
   }
 
@@ -932,6 +934,7 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
   if (!instance->expression) return nullptr;
 
   parameter->setDefaultArgument(instance->expression);
+  rewriter.binder_.checkDefaultArgument(parameter);
   return instance->expression;
 }
 

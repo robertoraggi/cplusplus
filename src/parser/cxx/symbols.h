@@ -1627,9 +1627,7 @@ class ClassSymbol final : public ScopeSymbol,
   [[nodiscard]] auto functionCallOperator() const -> FunctionSymbol*;
 
   [[nodiscard]] auto closureLambda() const -> LambdaSymbol*;
-
-  [[nodiscard]] auto closureInitializerOwner() const -> Symbol*;
-  void setClosureInitializerOwner(Symbol* owner);
+  [[nodiscard]] auto isLocalClass() const -> bool;
 
   [[nodiscard]] auto definingPattern() const -> ClassSymbol*;
   [[nodiscard]] auto instantiationTemplate() const -> ClassSymbol*;
@@ -1659,7 +1657,6 @@ class ClassSymbol final : public ScopeSymbol,
   std::uint32_t knownPropertyValues_ = 0;
   FunctionSymbol* selectedDestructor_ = nullptr;
   FieldSymbol* capturedThisField_ = nullptr;
-  Symbol* closureInitializerOwner_ = nullptr;
   int sizeInBytes_ = 0;
   int alignment_ = 0;
   int explicitAlignment_ = 0;
@@ -2154,6 +2151,13 @@ class LambdaSymbol final : public ScopeSymbol {
   [[nodiscard]] auto thisType() const -> const Type* { return thisType_; }
   void setThisType(const Type* type) { thisType_ = type; }
 
+  [[nodiscard]] auto initializerOwner() const -> Symbol* {
+    return initializerOwner_;
+  }
+  void setInitializerOwner(Symbol* owner) { initializerOwner_ = owner; }
+
+  [[nodiscard]] auto manglingContext() const -> Symbol*;
+
   [[nodiscard]] auto isThisOdrUsable() const -> bool;
   void setThisOdrUsable(bool isThisOdrUsable);
 
@@ -2163,6 +2167,7 @@ class LambdaSymbol final : public ScopeSymbol {
   LambdaSymbol* enclosingLambda_ = nullptr;
   FunctionSymbol* containingFunction_ = nullptr;
   const Type* thisType_ = nullptr;
+  Symbol* initializerOwner_ = nullptr;
 
   union {
     std::uint32_t flags_{};
@@ -2531,6 +2536,13 @@ class ParameterSymbol final : public Symbol {
     hasImmediateEscalatingDefaultArgument_ = value;
   }
 
+  [[nodiscard]] auto hasIllFormedDefaultArgument() const -> bool {
+    return hasIllFormedDefaultArgument_;
+  }
+  void setIllFormedDefaultArgument(bool value) {
+    hasIllFormedDefaultArgument_ = value;
+  }
+
  private:
   ParameterDeclarationAST* declaration_ = nullptr;
   ExpressionAST* defaultArgument_ = nullptr;
@@ -2540,6 +2552,7 @@ class ParameterSymbol final : public Symbol {
   bool isExplicitObject_ = false;
   bool isParameterPack_ = false;
   bool hasImmediateEscalatingDefaultArgument_ = false;
+  bool hasIllFormedDefaultArgument_ = false;
 };
 
 class ParameterPackSymbol final : public Symbol {

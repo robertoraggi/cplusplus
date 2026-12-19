@@ -1181,14 +1181,14 @@ const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
-const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 12;
+const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
 const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 1;
 const BlockSymbolSlotBase = TemplateParametersSymbolSlotBase + 1;
 const TypeAliasSymbolSlotBase = BlockSymbolSlotBase + 2;
 const VariableSymbolSlotBase = TypeAliasSymbolSlotBase + 18;
 const FieldSymbolSlotBase = VariableSymbolSlotBase + 39;
 const ParameterSymbolSlotBase = FieldSymbolSlotBase + 29;
-const ParameterPackSymbolSlotBase = ParameterSymbolSlotBase + 9;
+const ParameterPackSymbolSlotBase = ParameterSymbolSlotBase + 10;
 const TypeParameterSymbolSlotBase = ParameterPackSymbolSlotBase + 1;
 const NonTypeParameterSymbolSlotBase = TypeParameterSymbolSlotBase + 1;
 const TemplateTypeParameterSymbolSlotBase = NonTypeParameterSymbolSlotBase + 5;
@@ -10088,11 +10088,8 @@ export class ClassSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
-  get closureInitializerOwner(): Symbol | undefined {
-    return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 66),
-      this.modelOwner,
-    );
+  get isLocalClass(): boolean {
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 66) !== 0;
   }
   get definingPattern(): ClassSymbol | undefined {
     return symbolOf(
@@ -10777,8 +10774,20 @@ export class LambdaSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
+  get initializerOwner(): Symbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 11),
+      this.modelOwner,
+    );
+  }
+  get manglingContext(): Symbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 12),
+      this.modelOwner,
+    );
+  }
   get isThisOdrUsable(): boolean {
-    return cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 11) !== 0;
+    return cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 13) !== 0;
   }
 }
 /** @category Symbols */
@@ -11280,6 +11289,9 @@ export class ParameterSymbol extends Symbol {
   }
   get hasImmediateEscalatingDefaultArgument(): boolean {
     return cxx.readSymbol(this.handle, ParameterSymbolSlotBase + 8) !== 0;
+  }
+  get hasIllFormedDefaultArgument(): boolean {
+    return cxx.readSymbol(this.handle, ParameterSymbolSlotBase + 9) !== 0;
   }
 }
 /** @category Symbols */

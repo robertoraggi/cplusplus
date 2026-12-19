@@ -121,7 +121,24 @@ struct Binder::NextDiscriminator {
     return localEntityNumber(symbol, DiscriminatorSequence::kLocalVariable);
   }
 
+  [[nodiscard]] auto operator()(LambdaSymbol* lambda) const -> int {
+    auto context = lambda->manglingContext();
+    if (!context || isTemplatedContext(context)) return 0;
+    return binder.nextDiscriminator(
+        {.context = context,
+         .sequence = DiscriminatorSequence::kClosureType,
+         .signature =
+             ExternalNameEncoder{binder.unit_}.encodeLambdaSignature(lambda)});
+  }
+
   [[nodiscard]] auto operator()(Symbol*) const -> int { return 0; }
+
+  [[nodiscard]] auto isTemplatedContext(Symbol* context) const -> bool {
+    auto scope = symbol_cast<ScopeSymbol>(context);
+    if (!scope) scope = context->parent();
+    return isEnclosedInDependentTemplate(binder.unit_, scope,
+                                         /*stopAtConcreteSpecialization=*/true);
+  }
 
   [[nodiscard]] auto closureNumber(ClassSymbol* closure) const -> int {
     if (auto context = closure_mangling_context(closure)) {
@@ -201,7 +218,27 @@ struct LambdaOfScope {
   }
 };
 
+struct LambdaOfParameter {
+  [[nodiscard]] auto operator()(ParameterSymbol* parameter) const
+      -> LambdaSymbol* {
+    auto parameters = parameter->parent();
+    if (!parameters || !parameters->parent()) return nullptr;
+    return visit(LambdaOfScope{}, parameters->parent());
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> LambdaSymbol* {
+    return nullptr;
+  }
+};
+
 }  // namespace
+
+auto Binder::writtenDefaultArgumentOwner(Symbol* parameter) -> Symbol* {
+  if (!parameter) return nullptr;
+  auto lambda = visit(LambdaOfParameter{}, parameter);
+  if (!lambda) return parameter;
+  return lambda->initializerOwner();
+}
 
 Binder::InitializerGuard::InitializerGuard(Binder* binder, Symbol* owner)
     : binder_(binder),
@@ -559,6 +596,10 @@ void Binder::inheritDefaultArgument(ParameterSymbol* target,
                         [target](bool value) {
                           target->setImmediateEscalatingDefaultArgument(value);
                         });
+    setSpeculativeValue(
+        target->hasIllFormedDefaultArgument(),
+        source->hasIllFormedDefaultArgument(),
+        [target](bool value) { target->setIllFormedDefaultArgument(value); });
     return;
   }
 }
@@ -2513,6 +2554,9 @@ void Binder::recordLambdaContext(LambdaSymbol* lambda) {
   if (functionScope)
     lambda->setEnclosingLambda(visit(LambdaOfScope{}, functionScope));
   lambda->setContainingFunction(functionWhoseBodyContains(context));
+  if (initializerOwner_ &&
+      closure_declaring_scope(context) == initializerScope_)
+    lambda->setInitializerOwner(initializerOwner_);
   lambda->setThisType(enclosingThisType(context));
   lambda->setThisOdrUsable(isThisOdrUsable(context));
 }
@@ -2708,6 +2752,7 @@ struct OdrUsedLocalFinder : ASTVisitor {
 
   std::vector<IdExpressionAST*> uses;
   std::vector<IdExpressionAST*> deferredUses;
+  std::vector<IdExpressionAST*> captureUses;
 
   [[nodiscard]] auto preVisit(AST* ast) -> bool override {
     if (isTypeDependentExpression(ast)) dependentExpressions_.push_back(ast);
@@ -2784,7 +2829,12 @@ struct OdrUsedLocalFinder : ASTVisitor {
       dependentExpressions_.swap(enclosingExpressions);
       return;
     }
-    for (auto capture : ListView{ast->captureList}) accept(capture);
+    for (auto capture : ListView{ast->captureList}) {
+      const auto mark = uses.size();
+      accept(capture);
+      if (is_init_capture(capture)) continue;
+      captureUses.insert(captureUses.end(), uses.begin() + mark, uses.end());
+    }
   }
 
   void visit(SizeofExpressionAST*) override {}
@@ -2794,6 +2844,7 @@ struct OdrUsedLocalFinder : ASTVisitor {
   void visit(DecltypeSpecifierAST*) override {}
   void visit(RequiresExpressionAST*) override {}
   void visit(ReflectExpressionAST*) override {}
+  void visit(DefaultInitializerExpressionAST*) override {}
 
  private:
   void visitTemplateUse(UnqualifiedIdAST* id, Symbol* symbol) {
@@ -3709,6 +3760,53 @@ void Binder::bindLambdaIntroducer(LambdaExpressionAST* ast) {
   bindSimpleCaptures(ast);
 }
 
+auto Binder::localEntityName(Symbol* entity) -> std::string {
+  if (auto field = symbol_cast<FieldSymbol>(entity)) {
+    if (auto captured = field->capturedEntity()) entity = captured;
+  }
+  return to_string(entity->name());
+}
+
+void Binder::checkDefaultArgument(ParameterSymbol* parameter) {
+  if (!parameter || !parameter->defaultArgument() || inTemplate()) return;
+  auto parameterScope = parameter->parent();
+
+  TypeChecker check{unit_};
+  check.setScope(parameterScope);
+  check.setReportErrors(reportErrors_);
+  auto initializer = check.check_default_argument(parameter);
+
+  OdrUsedLocalFinder finder{unit_, nullptr, false, false};
+  finder.accept(initializer ? initializer : parameter->defaultArgument());
+
+  for (auto use : finder.uses) {
+    auto entity = use->symbol;
+    if (!isCapturableLocalEntity(entity)) continue;
+    if (entity->parent() != parameterScope &&
+        entity->hasEnclosingSymbol(parameterScope))
+      continue;
+
+    auto name = localEntityName(entity);
+    if (std::ranges::contains(finder.captureUses, use)) {
+      error(get_name_location(use),
+            std::format("a lambda-expression appearing in a default argument "
+                        "cannot capture '{}'",
+                        name));
+    } else if (symbol_cast<ParameterSymbol>(entity) ||
+               symbol_cast<ParameterPackSymbol>(entity)) {
+      error(get_name_location(use),
+            std::format("parameter '{}' appears as a potentially-evaluated "
+                        "expression in a default argument",
+                        name));
+    } else if (initializer) {
+      error(get_name_location(use),
+            std::format("local entity '{}' is not odr-usable in a default "
+                        "argument",
+                        name));
+    }
+  }
+}
+
 void Binder::bindSimpleCaptures(LambdaExpressionAST* ast) {
   auto ar = unit_->arena();
   for (auto captureNode : ListView{ast->captureList}) {
@@ -3964,12 +4062,12 @@ void Binder::complete(LambdaExpressionAST* ast) {
     ast->symbol->addSymbol(
         ast->parameterDeclarationClause->functionParametersSymbol);
 
+  if (isCxx() && inDependentContext) assignDiscriminator(ast->symbol);
+
   if (isCxx() && !inDependentContext) {
     auto closureScope = closure_declaring_scope(parentScope);
     auto classSymbol =
         control()->newClassSymbol(closureScope, ast->lbracketLoc);
-    if (initializerOwner_ && closureScope == initializerScope_)
-      classSymbol->setClosureInitializerOwner(initializerOwner_);
 
     auto operatorCallName = control()->getOperatorId(TokenKind::T_LPAREN);
     auto operatorFunc = declareClosureMemberFunction(

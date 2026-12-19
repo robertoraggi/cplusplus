@@ -4992,7 +4992,8 @@ class SwappableTypes {
     }
     TypeChecker check{unit_};
     check.setScope(unit_->globalScope());
-    check.append_default_arguments(function, &call->expressionList, {});
+    if (!check.append_default_arguments(function, &call->expressionList, {}))
+      return {};
     ExpressionAST* expression = call;
     check.check(&expression);
     if (!expression->type) return {};

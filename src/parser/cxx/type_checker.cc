@@ -814,11 +814,15 @@ struct TypeChecker::Visitor {
 
   void check_static_assert(StaticAssertDeclarationAST* ast);
 
-  void appendDefaultArguments(CallExpressionAST* ast, FunctionSymbol* func,
-                              int argCount, int totalParams) {
-    if (argCount >= totalParams) return;
-    check.append_default_arguments(func, &ast->expressionList,
-                                   ast->firstSourceLocation());
+  [[nodiscard]] auto appendDefaultArguments(CallExpressionAST* ast,
+                                            FunctionSymbol* func, int argCount,
+                                            int totalParams) -> bool {
+    if (argCount >= totalParams) return true;
+    if (check.append_default_arguments(func, &ast->expressionList,
+                                       ast->firstSourceLocation()))
+      return true;
+    ast->type = nullptr;
+    return false;
   }
 
   auto deduceTemplateArguments(
@@ -1487,13 +1491,19 @@ auto TypeChecker::Visitor::check_subscript_operator(SubscriptExpressionAST* ast)
   if (function->hasExplicitObjectParameter()) {
     auto args = make_list_node(arena(), ast->baseExpression);
     args->next = ast->expressionList;
-    check.append_default_arguments(function, &args, ast->lbracketLoc);
+    if (!check.append_default_arguments(function, &args, ast->lbracketLoc)) {
+      ast->type = nullptr;
+      return true;
+    }
     check_function_arguments(args, ast->lbracketLoc, type, function);
     ast->baseExpression = args->value;
     ast->expressionList = args->next;
   } else {
-    check.append_default_arguments(function, &ast->expressionList,
-                                   ast->lbracketLoc);
+    if (!check.append_default_arguments(function, &ast->expressionList,
+                                        ast->lbracketLoc)) {
+      ast->type = nullptr;
+      return true;
+    }
     check_function_arguments(ast->expressionList, ast->lbracketLoc, type,
                              function);
   }
@@ -2134,7 +2144,6 @@ auto TypeChecker::Visitor::ResolveCallOverload::applySelection(
   if (function->hasExplicitObjectParameter()) {
     ast->expressionList = visitor.with_implied_object_argument(
         impliedObjectArgument, ast->expressionList);
-    ++argCount;
   }
 
   if (function->isSpecialization()) {
@@ -2143,15 +2152,8 @@ auto TypeChecker::Visitor::ResolveCallOverload::applySelection(
         ast->baseExpression->firstSourceLocation());
   }
 
-  auto selectedFunctionType = visitor.named_symbol_type(function);
-  ast->baseExpression->type = selectedFunctionType;
+  ast->baseExpression->type = visitor.named_symbol_type(function);
   visitor.set_base_symbol(ast->baseExpression, function);
-
-  if (auto selectedType = type_cast<FunctionType>(selectedFunctionType)) {
-    const auto totalParams =
-        static_cast<int>(selectedType->parameterTypes().size());
-    visitor.appendDefaultArguments(ast, function, argCount, totalParams);
-  }
 
   int argumentIndex = 0;
   for (auto it = ast->expressionList;
@@ -2556,7 +2558,11 @@ auto TypeChecker::Visitor::ResolveCallOperator::applySelection(
 
   const auto totalParams =
       static_cast<int>(functionType->parameterTypes().size());
-  visitor.appendDefaultArguments(ast, operatorFunction, argCount, totalParams);
+  if (!visitor.appendDefaultArguments(ast, operatorFunction, argCount,
+                                      totalParams)) {
+    diagnosed = true;
+    return nullptr;
+  }
 
   visitor.adjust_member_operator_object_argument(operatorFunction,
                                                  ast->baseExpression);
@@ -2668,6 +2674,7 @@ void TypeChecker::Visitor::check_function_arguments(
     ++argc;
 
     if (in_template() && !targetType) continue;
+    if (isUntypedAfterError(it->value)) continue;
 
     if (!traits.is_reference(targetType) && !is_dependent_type(targetType))
       check.checkPotentiallyInvokedDestructor(targetType,
@@ -3908,7 +3915,7 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
                         to_diag_string(functionType, "",
                                        check.diagnosticPrintOptions())));
     }
-    appendDefaultArguments(ast, funcSym, argCount, totalParams);
+    if (!appendDefaultArguments(ast, funcSym, argCount, totalParams)) return;
   } else if (argCount < totalParams && !is_dependent_type(functionType)) {
     error(ast->firstSourceLocation(),
           std::format("too few arguments for function of type '{}'",
@@ -6503,7 +6510,8 @@ auto TypeChecker::Visitor::ResolveAllocationFunction::applySelection(
     return nullptr;
 
   auto argumentList = arguments;
-  check.append_default_arguments(function, &argumentList, ast->newLoc);
+  if (!check.append_default_arguments(function, &argumentList, ast->newLoc))
+    return nullptr;
   if (auto functionType = type_cast<FunctionType>(function->type()))
     visitor.check_function_arguments(argumentList, ast->newLoc, functionType);
 
@@ -8667,7 +8675,8 @@ struct TypeChecker::CheckMemInitializers {
   [[nodiscard]] auto makeDefaultArgumentList(FunctionSymbol* ctor)
       -> List<ExpressionAST*>* {
     List<ExpressionAST*>* list = nullptr;
-    check.append_default_arguments(ctor, &list, functionSymbol->location());
+    (void)check.append_default_arguments(ctor, &list,
+                                         functionSymbol->location());
     return list;
   }
 
@@ -8872,8 +8881,8 @@ void TypeChecker::CheckMemInitializers::completeResolvedConstructorCall(
 
   if (args.size() < parameters.size()) {
     if (auto tail = memInitializerListSlot(memInit))
-      check.append_default_arguments(memInit->constructor, tail,
-                                     memInit->firstSourceLocation());
+      (void)check.append_default_arguments(memInit->constructor, tail,
+                                           memInit->firstSourceLocation());
   }
 }
 
@@ -10823,15 +10832,15 @@ auto TypeChecker::checkImplicitConversion(ExpressionAST* expr,
   return stdconv.computeConversionSequence(expr, targetType);
 }
 
-void TypeChecker::append_default_arguments(FunctionSymbol* function,
+auto TypeChecker::append_default_arguments(FunctionSymbol* function,
                                            List<ExpressionAST*>** list,
-                                           SourceLocation location) {
-  if (!list) return;
+                                           SourceLocation location) -> bool {
+  if (!list) return true;
 
   StandardConversion stdconv(unit_, unit_->language() == LanguageKind::kC);
   stdconv.setAccessingScope(scope_);
   stdconv.setTypeChecker(this);
-  stdconv.appendDefaultArguments(function, list, location);
+  return stdconv.appendDefaultArguments(function, list, location);
 }
 
 void TypeChecker::initializeBracedArgument(ExpressionAST*& argument,
