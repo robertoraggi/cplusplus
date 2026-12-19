@@ -8652,14 +8652,14 @@ struct TypeChecker::CheckMemInitializers {
   void requireMemInitializerDefinitions();
 
   void buildCanonicalOrder();
+  void appendVirtualBaseInitializers();
   void appendBaseClassInitializers();
+  void appendDefaultInitializedBase(Symbol* subobject, ClassSymbol* baseClass);
   void appendFieldInitializers();
   void appendFieldInitializers(ClassSymbol* owner);
   void appendAnonymousMemberInitializers(FieldSymbol* field);
   void appendVariantMemberInitializers(ClassSymbol* unionSymbol);
-  void checkUninitializedVirtualBases();
   void warnOnDeclarationOrder();
-  void propagateVirtualBaseInitializers();
 
   void append(MemInitializerAST* node) {
     canonicalPos[node] = position++;
@@ -8670,6 +8670,15 @@ struct TypeChecker::CheckMemInitializers {
   [[nodiscard]] auto take(Symbol* member) -> MemInitializerAST* {
     for (auto& node : written) {
       if (node && node->symbol == member) return std::exchange(node, nullptr);
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] auto takeVirtualBase(ClassSymbol* virtualBase)
+      -> MemInitializerAST* {
+    for (auto& node : written) {
+      if (node && designatedVirtualBase(node) == virtualBase)
+        return std::exchange(node, nullptr);
     }
     return nullptr;
   }
@@ -8801,26 +8810,20 @@ void TypeChecker::CheckMemInitializers::operator()() {
   for (auto memInit : ListView{initializers})
     foldImmediateConstruction(memInit);
 
-  if (delegatingInit) {
-    if (initializers->next) {
-      check.error(
-          delegatingInit->firstSourceLocation(),
-          "an initializer for a delegating constructor must appear alone");
-    }
-    functionSymbol->setConstructorInitializers(initializers);
-    Binder{unit}.synthesizeCompleteObjectCtor(functionSymbol);
-    requireMemInitializerDefinitions();
-    return;
+  if (delegatingInit && initializers->next) {
+    check.error(
+        delegatingInit->firstSourceLocation(),
+        "an initializer for a delegating constructor must appear alone");
   }
 
-  buildCanonicalOrder();
+  if (!delegatingInit) {
+    buildCanonicalOrder();
+    initializers = newList;
+    warnOnDeclarationOrder();
+  }
 
-  initializers = newList;
   functionSymbol->setConstructorInitializers(initializers);
-
-  warnOnDeclarationOrder();
-
-  propagateVirtualBaseInitializers();
+  Binder{unit}.synthesizeCompleteObjectCtor(functionSymbol);
 
   requireMemInitializerDefinitions();
 }
@@ -8890,15 +8893,6 @@ void TypeChecker::CheckMemInitializers::completeResolvedConstructorCall(
 
 void TypeChecker::CheckMemInitializers::requireMemInitializerDefinitions() {
   for (auto memInit : ListView{initializers}) {
-    ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
-  }
-  if (delegatingInit) return;
-  auto variant = functionSymbol->completeObjectVariant();
-  if (!variant && functionSymbol->canonical())
-    variant = functionSymbol->canonical()->completeObjectVariant();
-  if (!variant) return;
-  for (auto memInit : ListView{ctor_initializers(variant)}) {
-    if (memInit->symbol == classSymbol) continue;
     ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
   }
 }
@@ -9259,19 +9253,30 @@ void TypeChecker::CheckMemInitializers::buildCanonicalOrder() {
 
   writtenOrder = written;
 
-  for (auto& node : written) {
-    if (node && designatedVirtualBase(node))
-      append(std::exchange(node, nullptr));
-  }
+  appendVirtualBaseInitializers();
 
   appendBaseClassInitializers();
-
-  checkUninitializedVirtualBases();
 
   appendFieldInitializers();
 
   for (auto& node : written) {
     if (node) append(std::exchange(node, nullptr));
+  }
+}
+
+void TypeChecker::CheckMemInitializers::appendVirtualBaseInitializers() {
+  for (auto virtualBase : potentially_constructed_virtual_bases(classSymbol)) {
+    if (auto node = takeVirtualBase(virtualBase)) {
+      append(node);
+      continue;
+    }
+
+    appendDefaultInitializedBase(virtualBase, virtualBase);
+  }
+
+  for (auto& node : written) {
+    if (node && designatedVirtualBase(node))
+      append(std::exchange(node, nullptr));
   }
 }
 
@@ -9287,39 +9292,26 @@ void TypeChecker::CheckMemInitializers::appendBaseClassInitializers() {
     auto baseClassSymbol = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClassSymbol) continue;
 
-    if (requiresExplicitInitializer(baseClassSymbol->type())) {
-      reportMissingInitializer("base class",
-                               to_diag_string(baseClassSymbol->type(), "",
-                                              check.diagnosticPrintOptions()));
-      continue;
-    }
-
-    auto defaultCtor = resolveDefaultConstructor(baseClassSymbol);
-    if (!defaultCtor) continue;
-
-    append(ParenMemInitializerAST::create(
-        pool, /*nestedNameSpecifier=*/nullptr, /*unqualifiedId=*/nullptr,
-        makeDefaultArgumentList(defaultCtor), /*symbol=*/base,
-        /*constructor=*/defaultCtor, {}));
+    appendDefaultInitializedBase(base, baseClassSymbol);
   }
 }
 
-void TypeChecker::CheckMemInitializers::checkUninitializedVirtualBases() {
-  auto layout = classSymbol->layout();
-  if (!layout || classSymbol->isAbstract()) return;
-
-  for (auto vbase : layout->virtualBases()) {
-    auto definition = vbase->resolvedDefinition();
-    const bool designated = std::ranges::any_of(
-        ListView{initializers}, [&](MemInitializerAST* node) {
-          return designatedVirtualBase(node) == definition;
-        });
-    if (designated) continue;
-    if (!requiresExplicitInitializer(vbase->type())) continue;
+void TypeChecker::CheckMemInitializers::appendDefaultInitializedBase(
+    Symbol* subobject, ClassSymbol* baseClass) {
+  if (requiresExplicitInitializer(baseClass->type())) {
     reportMissingInitializer(
         "base class",
-        to_diag_string(vbase->type(), "", check.diagnosticPrintOptions()));
+        to_diag_string(baseClass->type(), "", check.diagnosticPrintOptions()));
+    return;
   }
+
+  auto defaultCtor = resolveDefaultConstructor(baseClass);
+  if (!defaultCtor) return;
+
+  append(ParenMemInitializerAST::create(
+      pool, /*nestedNameSpecifier=*/nullptr, /*unqualifiedId=*/nullptr,
+      makeDefaultArgumentList(defaultCtor), /*symbol=*/subobject,
+      /*constructor=*/defaultCtor, {}));
 }
 
 void TypeChecker::CheckMemInitializers::appendFieldInitializers() {
@@ -9425,34 +9417,6 @@ void TypeChecker::CheckMemInitializers::warnOnDeclarationOrder() {
       break;
     }
     lastPosition = it->second;
-  }
-}
-
-void TypeChecker::CheckMemInitializers::propagateVirtualBaseInitializers() {
-  auto variant = functionSymbol->completeObjectVariant();
-  if (!variant && functionSymbol->canonical())
-    variant = functionSymbol->canonical()->completeObjectVariant();
-  if (!variant || !variant->declaration()) return;
-
-  if (!ctor_initializers(variant)) return;
-
-  for (auto memInit : ListView{initializers}) {
-    auto vbase = designatedVirtualBase(memInit);
-    if (!vbase) continue;
-
-    for (auto node : ListView{ctor_initializers(variant)}) {
-      auto placeholder = ast_cast<ParenMemInitializerAST>(node);
-      if (!placeholder || placeholder->symbol != vbase) continue;
-
-      placeholder->constructor = memInit->constructor;
-      placeholder->expressionList = nullptr;
-      placeholder->initialization.expression =
-          memInit->initialization.expression;
-      if (!placeholder->initialization.expression)
-        placeholder->initialization.expression =
-            memInitializerClause(pool, memInit);
-      break;
-    }
   }
 }
 

@@ -1448,7 +1448,7 @@ class Codegen {
                                       FunctionSymbol* function);
   void emitSubobjectConstruction(SourceLocation loc, ir::ValueRef address,
                                  const ClassSubobjectShape& shape,
-                                 bool completeObject,
+                                 bool completeObject, bool virtualBase,
                                  const std::function<void(ir::ValueRef)>& body);
   [[nodiscard]] auto beginArrayConstruction(SourceLocation loc,
                                             ir::ValueRef address,

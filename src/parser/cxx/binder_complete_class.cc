@@ -315,6 +315,10 @@ struct [[nodiscard]] Binder::CompleteClass {
   auto makeThisExpr() -> ExpressionAST*;
   [[nodiscard]] auto makeSelfExpr() -> ExpressionAST*;
   [[nodiscard]] auto assignedObject(FunctionSymbol* fn) -> ExpressionAST*;
+  [[nodiscard]] auto copiedBaseInitializer(Symbol* subobject,
+                                           ClassSymbol* baseClass,
+                                           ParameterSymbol* source, bool isMove)
+      -> MemInitializerAST*;
   [[nodiscard]] auto copiedMemberSource(FieldSymbol* field,
                                         ParameterSymbol* source, bool isMove)
       -> ExpressionAST*;
@@ -346,7 +350,6 @@ struct [[nodiscard]] Binder::CompleteClass {
                                                 bool isMove) const
       -> FunctionSymbol*;
   void synthesizeCompleteObjectCtor(FunctionSymbol* ctor);
-  void synthesizeDelegatingCompleteObjectCtor(FunctionSymbol* ctor);
   void synthesizeCompleteObjectDtor(FunctionSymbol* dtor);
   void synthesizeDeletingDtor(FunctionSymbol* dtor);
 
@@ -415,11 +418,11 @@ void Binder::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
   if (!ctor || !ctor->isConstructor()) return;
   if (unit_->typeTraits().is_deleted_function(ctor)) return;
   if (!type_cast<FunctionType>(ctor->type())) return;
-  if (ctor->completeObjectVariant() && !ctor->delegatingConstructor()) return;
 
   auto classSymbol = symbol_cast<ClassSymbol>(ctor->parent());
   if (!classSymbol) return;
   classSymbol = classSymbol->resolvedDefinition();
+  if (classSymbol->isAbstract()) return;
 
   auto layout = classSymbol->layout();
   if (!layout || layout->virtualBases().empty()) return;
@@ -476,13 +479,6 @@ void Binder::CompleteClass::defineDefaultedFunction(FunctionSymbol* fn) {
   }
 
   auto canon = fn->canonical();
-  if (fn->isConstructor()) {
-    if (classSymbol->isCopyConstructor(canon) ||
-        classSymbol->isMoveConstructor(canon))
-      fn->setCompleteObjectVariant(nullptr);
-    binder.synthesizeCompleteObjectCtor(fn);
-  }
-
   if (classSymbol->isUnion() && !classSymbol->isDefaultConstructor(canon))
     return;
 
@@ -2414,11 +2410,8 @@ void Binder::CompleteClass::synthesizeStructorVariants() {
 
   if (hasVirtualBases) {
     for (auto ctor : classSymbol->declaredConstructors()) {
-      if (ctor->completeObjectVariant()) continue;
-      if (ctor->hasDeferredDeletion() || ctor->isDeleted()) continue;
-      if (ctor->templateDeclaration()) continue;
-      if (!type_cast<FunctionType>(ctor->type())) continue;
-      synthesizeCompleteObjectCtor(ctor);
+      if (ctor->hasDeferredDeletion() || ctor->templateDeclaration()) continue;
+      binder.synthesizeCompleteObjectCtor(ctor);
     }
   }
 
@@ -2672,129 +2665,24 @@ auto Binder::CompleteClass::selectSubobjectConstructor(ClassSymbol* subobject,
   return traits.select_constructor(subobject, {});
 }
 
-void Binder::CompleteClass::synthesizeDelegatingCompleteObjectCtor(
-    FunctionSymbol* ctor) {
-  auto definition = ast_cast<FunctionDefinitionAST>(ctor->declaration());
-  if (!definition || !definition->functionBody) return;
-
-  if (auto variant = ctor->completeObjectVariant()) {
-    auto variantDefinition =
-        ast_cast<FunctionDefinitionAST>(variant->declaration());
-    if (variantDefinition &&
-        variantDefinition->functionBody == definition->functionBody)
-      return;
-  }
-
-  auto target = ctor->delegatingConstructor();
-  binder.synthesizeCompleteObjectCtor(target);
-
-  auto variant = newStructorVariant(ctor);
-  binder.attachSynthesizedBody(variant, makeCtorNameId(),
-                               definition->functionBody);
-  variant->setConstructorInitializers(ctor_initializers(ctor));
-  ctor->setCompleteObjectVariant(variant);
-  if (auto canonical = ctor->canonical(); canonical && canonical != ctor)
-    canonical->setCompleteObjectVariant(variant);
-}
-
 void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
-  if (ctor->delegatingConstructor()) {
-    synthesizeDelegatingCompleteObjectCtor(ctor);
-    return;
-  }
-
-  auto layout = classSymbol->layout();
-  auto traits = binder.traits;
-
-  bool isCopy = false;
-  bool isMove = false;
-  ParameterSymbol* sourceParam = nullptr;
-
-  auto variant = newStructorVariant(ctor);
-
-  auto range =
-      views::members(variant->functionParameters()) | views::parameters;
-
-  std::vector params(std::ranges::begin(range), std::ranges::end(range));
-
-  const bool defaultedDefinition =
-      ctor->isDefaulted() ||
-      (ctor->declaration() &&
-       ast_cast<DefaultFunctionBodyAST>(ctor->declaration()->functionBody));
-
-  if (defaultedDefinition && params.size() == 1) {
-    auto paramType = params[0]->type();
-    if (auto ref = type_cast<LvalueReferenceType>(paramType)) {
-      if (traits.remove_cv(ref->elementType()) == classSymbol->type()) {
-        isCopy = true;
-        sourceParam = params[0];
-      }
-    } else if (auto rref = type_cast<RvalueReferenceType>(paramType)) {
-      if (traits.remove_cv(rref->elementType()) == classSymbol->type()) {
-        isMove = true;
-        sourceParam = params[0];
-      }
-    }
-  }
-
-  List<MemInitializerAST*>* memInits = nullptr;
-  auto memInitsTail = &memInits;
-
-  for (auto vbase : potentially_constructed_virtual_bases(classSymbol)) {
-    auto vbaseCtor =
-        selectSubobjectConstructor(vbase, vbase->type(), isCopy, isMove);
-
-    auto init = ParenMemInitializerAST::create(pool);
-    if (auto id = name_cast<Identifier>(vbase->name()))
-      init->unqualifiedId = NameIdAST::create(pool, id);
-    init->symbol = vbase;
-    init->constructor = vbaseCtor;
-
-    if (sourceParam) {
-      auto cast = ImplicitCastExpressionAST::create(pool);
-      cast->castKind = ImplicitCastKind::kDerivedToBaseConversion;
-      cast->expression = makeParamRef(sourceParam);
-      cast->type =
-          isCopy ? control()->getQualType(vbase->type(), CvQualifiers::kConst)
-                 : vbase->type();
-      cast->valueCategory =
-          isMove ? ValueCategory::kXValue : ValueCategory::kLValue;
-      init->expressionList = make_list_node<ExpressionAST>(pool, cast);
-    } else if (vbaseCtor) {
-      TypeChecker check{binder.unit_};
-      check.setScope(ctor);
-      (void)check.append_default_arguments(vbaseCtor, &init->expressionList,
-                                           ctor->location());
-    }
-
-    *memInitsTail = make_list_node<MemInitializerAST>(pool, init);
-    memInitsTail = &(*memInitsTail)->next;
-  }
-
-  auto delegate = ParenMemInitializerAST::create(pool);
-  delegate->unqualifiedId = makeCtorNameId();
-  delegate->symbol = classSymbol;
-  delegate->constructor = ctor;
-
-  List<ExpressionAST*>* args = nullptr;
-  auto argsTail = &args;
-  for (auto param : params) {
-    *argsTail =
-        make_list_node<ExpressionAST>(pool, makeForwardedParamRef(param));
-    argsTail = &(*argsTail)->next;
-  }
-  delegate->expressionList = args;
-
-  *memInitsTail = make_list_node<MemInitializerAST>(pool, delegate);
-
-  auto body = CompoundStatementFunctionBodyAST::create(pool);
-  body->memInitializerList = memInits;
-  body->statement = CompoundStatementAST::create(pool);
-
-  binder.attachSynthesizedBody(variant, makeCtorNameId(), body);
-  ctor->setCompleteObjectVariant(variant);
-  if (auto canonical = ctor->canonical(); canonical && canonical != ctor)
+  auto canonical = ctor->canonical();
+  auto variant = canonical->completeObjectVariant();
+  if (!variant) {
+    variant = newStructorVariant(ctor);
     canonical->setCompleteObjectVariant(variant);
+  }
+  ctor->setCompleteObjectVariant(variant);
+
+  auto initializers = ctor->constructorInitializers();
+  if (!initializers) return;
+
+  if (auto target = ctor->delegatingConstructor())
+    binder.synthesizeCompleteObjectCtor(target);
+
+  binder.attachSynthesizedBody(variant, makeCtorNameId(),
+                               ctor->declaration()->functionBody);
+  variant->setConstructorInitializers(*initializers);
 }
 
 void Binder::CompleteClass::synthesizeCompleteObjectDtor(FunctionSymbol* dtor) {
@@ -3037,26 +2925,14 @@ void Binder::CompleteClass::synthesizeCopyMoveCtorBody(FunctionSymbol* fn,
     tail = &(*tail)->next;
   };
 
+  for (auto virtualBase : potentially_constructed_virtual_bases(classSymbol))
+    append(copiedBaseInitializer(virtualBase, virtualBase, param, isMove));
+
   for (auto base : classSymbol->baseClasses()) {
     if (base->isVirtual()) continue;
     auto baseSym = resolved_base_class(base);
     if (!baseSym) continue;
-
-    auto init = ParenMemInitializerAST::create(pool);
-    if (auto id = name_cast<Identifier>(baseSym->name()))
-      init->unqualifiedId = NameIdAST::create(pool, id);
-    init->symbol = base;
-
-    auto cast = ImplicitCastExpressionAST::create(pool);
-    cast->castKind = ImplicitCastKind::kDerivedToBaseConversion;
-    cast->expression = makeParamRef(param);
-    cast->type =
-        isMove ? baseSym->type()
-               : control()->getQualType(baseSym->type(), CvQualifiers::kConst);
-    cast->valueCategory =
-        isMove ? ValueCategory::kXValue : ValueCategory::kLValue;
-    init->expressionList = make_list_node<ExpressionAST>(pool, cast);
-    append(init);
+    append(copiedBaseInitializer(base, baseSym, param, isMove));
   }
 
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
@@ -3079,6 +2955,28 @@ void Binder::CompleteClass::synthesizeCopyMoveCtorBody(FunctionSymbol* fn,
   check.setScope(fn);
   check.setReportErrors(false);
   check.check_mem_initializers(body, ArrayCopyPolicy::kElementwiseCopyAllowed);
+}
+
+auto Binder::CompleteClass::copiedBaseInitializer(Symbol* subobject,
+                                                  ClassSymbol* baseClass,
+                                                  ParameterSymbol* source,
+                                                  bool isMove)
+    -> MemInitializerAST* {
+  auto init = ParenMemInitializerAST::create(pool);
+  if (auto id = name_cast<Identifier>(baseClass->name()))
+    init->unqualifiedId = NameIdAST::create(pool, id);
+  init->symbol = subobject;
+
+  auto cast = ImplicitCastExpressionAST::create(pool);
+  cast->castKind = ImplicitCastKind::kDerivedToBaseConversion;
+  cast->expression = makeParamRef(source);
+  cast->type =
+      isMove ? baseClass->type()
+             : control()->getQualType(baseClass->type(), CvQualifiers::kConst);
+  cast->valueCategory =
+      isMove ? ValueCategory::kXValue : ValueCategory::kLValue;
+  init->expressionList = make_list_node<ExpressionAST>(pool, cast);
+  return init;
 }
 
 auto Binder::CompleteClass::copiedMemberSource(FieldSymbol* field,

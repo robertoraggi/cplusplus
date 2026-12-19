@@ -20,9 +20,9 @@ struct Abstract : virtual Shared {
 Abstract::Abstract() {}
 Abstract::~Abstract() {}
 
-// C1-LABEL: define {{.*}}void @_ZN8AbstractC1Ev(
-// C1-NOT: @_ZN6Shared{{C|D}}
-// C1: ret void
+// C1-NOT: @_ZN8AbstractC1Ev
+// C1: define {{.*}}void @_ZN8AbstractC2Ev(
+// C1-NOT: @_ZN8AbstractC1Ev
 
 // C2-LABEL: define {{.*}}void @_ZN8AbstractC2Ev(
 // C2-NOT: @_ZN6Shared{{C|D}}

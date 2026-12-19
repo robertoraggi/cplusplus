@@ -1313,7 +1313,7 @@ auto ExternalNameEncoder::encode(Symbol* symbol) -> std::string {
                                ? StructorVariant::Deleting
                                : StructorVariant::Complete;
         functionSymbol = principal;
-      } else if (functionSymbol->completeObjectVariant()) {
+      } else if (isBaseObjectStructor(functionSymbol)) {
         structorVariant_ = StructorVariant::Base;
       }
     }
@@ -1450,6 +1450,13 @@ auto ExternalNameEncoder::encodeTypeInfo(const Type* type) -> std::string {
 
 auto ExternalNameEncoder::encodeTypeInfoName(const Type* type) -> std::string {
   return std::format("_ZTS{}", encode(type));
+}
+
+auto ExternalNameEncoder::isBaseObjectStructor(FunctionSymbol* function) const
+    -> bool {
+  if (!function->isStructor()) return false;
+  auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
+  return classSymbol && classSymbol->hasVirtualBaseSubobjects();
 }
 
 auto ExternalNameEncoder::needsInternalLinkageMarker(Symbol* symbol) const

@@ -1298,7 +1298,7 @@ auto required_parameter_count(FunctionSymbol* function, int parameterCount)
 }
 
 auto is_potentially_overlapping_subobject(Symbol* symbol) -> bool {
-  if (symbol_cast<BaseClassSymbol>(symbol)) return true;
+  if (is_base_class_subobject(symbol)) return true;
   auto field = symbol_cast<FieldSymbol>(symbol);
   return field && field->isNoUniqueAddress();
 }
