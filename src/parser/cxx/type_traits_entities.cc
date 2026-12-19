@@ -501,6 +501,14 @@ auto TypeTraits::is_redundant_static_data_member_redeclaration(
   return member && member->isConstexpr();
 }
 
+auto TypeTraits::is_constexpr_static_data_member_redeclaration(
+    Symbol* symbol) const -> bool {
+  auto variable = symbol_cast<VariableSymbol>(symbol);
+  if (!variable || !symbol_cast<ClassSymbol>(variable->parent())) return false;
+  if (variable->isConstexpr()) return true;
+  return is_redundant_static_data_member_redeclaration(variable);
+}
+
 auto TypeTraits::is_bit_field(Symbol* symbol) const -> bool {
   auto field = symbol_cast<FieldSymbol>(symbol);
   return field && field->isBitField();
