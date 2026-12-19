@@ -1484,18 +1484,6 @@ namespace {
   llvm::report_fatal_error("invalid linkage kind");
 }
 
-[[nodiscard]] auto toMlir(Visibility visibility) -> mlir::cxx::Visibility {
-  switch (visibility) {
-    case Visibility::Default:
-      return mlir::cxx::Visibility::Default;
-    case Visibility::Hidden:
-      return mlir::cxx::Visibility::Hidden;
-    case Visibility::Protected:
-      return mlir::cxx::Visibility::Protected;
-  }
-  llvm::report_fatal_error("invalid visibility");
-}
-
 [[nodiscard]] auto toMlir(InlineKind kind) -> mlir::cxx::InlineKind {
   switch (kind) {
     case InlineKind::Default:
@@ -1552,6 +1540,21 @@ auto MlirEmitter::findFunction(std::string_view name) -> FunctionRef {
 auto MlirEmitter::declareFunction(SourceLocation loc, const FunctionInfo& info)
     -> FunctionRef {
   return declareFunction(getLocation(loc), info);
+}
+
+auto MlirEmitter::visibilityAttr(Visibility visibility)
+    -> mlir::cxx::VisibilityAttr {
+  switch (visibility) {
+    case Visibility::Default:
+      return {};
+    case Visibility::Hidden:
+      return mlir::cxx::VisibilityAttr::get(context(),
+                                            mlir::cxx::Visibility::Hidden);
+    case Visibility::Protected:
+      return mlir::cxx::VisibilityAttr::get(context(),
+                                            mlir::cxx::Visibility::Protected);
+  }
+  llvm::report_fatal_error("invalid visibility");
 }
 
 auto MlirEmitter::parameterAbiAttrs(std::span<const ParameterAbi> parameters,
@@ -1611,12 +1614,9 @@ auto MlirEmitter::declareFunction(mlir::Location loc, const FunctionInfo& info)
       info.inlineKind == InlineKind::Default
           ? mlir::cxx::InlineKindAttr{}
           : mlir::cxx::InlineKindAttr::get(context, toMlir(info.inlineKind)),
-      info.visibility == Visibility::Default
-          ? mlir::cxx::VisibilityAttr{}
-          : mlir::cxx::VisibilityAttr::get(context, toMlir(info.visibility)),
-      optionalString(info.aliasee), optionalString(info.importModule),
-      optionalString(info.importName), optionalString(info.exportName),
-      info.isUsed,
+      visibilityAttr(info.visibility), optionalString(info.aliasee),
+      optionalString(info.importModule), optionalString(info.importName),
+      optionalString(info.exportName), info.isUsed,
       parameterAbiAttrs(info.parameters, functionType.getInputs().size()),
       parameterAbiAttrs(std::array{info.resultAbi},
                         functionType.getResults().size()),
@@ -1705,7 +1705,8 @@ auto MlirEmitter::declareGlobal(SourceLocation loc, const GlobalInfo& info)
                            : builder_.getStringAttr(mlir::StringRef{
                                  info.section.data(), info.section.size()}),
       info.addressSpace ? builder_.getI32IntegerAttr(*info.addressSpace)
-                        : mlir::IntegerAttr{});
+                        : mlir::IntegerAttr{},
+      visibilityAttr(info.visibility));
   registerSymbol(global);
   return wrap(global);
 }

@@ -1398,6 +1398,11 @@ auto MemoryLayout::arrayCookieHasElementSize() const -> bool {
   return false;
 }
 
+auto MemoryLayout::requiresUniqueTypeInfo() const -> bool {
+  if (!isDarwin()) return true;
+  return !isAArch64();
+}
+
 auto MemoryLayout::defaultNewAlignment() const -> std::size_t {
   return defaultNewAlignment_;
 }

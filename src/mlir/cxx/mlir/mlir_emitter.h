@@ -370,6 +370,9 @@ class MlirEmitter final : public Emitter {
   [[nodiscard]] auto parameterAbiAttrs(std::span<const ParameterAbi> parameters,
                                        std::size_t count) -> mlir::ArrayAttr;
 
+  [[nodiscard]] auto visibilityAttr(Visibility visibility)
+      -> mlir::cxx::VisibilityAttr;
+
   [[nodiscard]] auto declareFunction(SourceLocation loc,
                                      const FunctionInfo& info)
       -> FunctionRef override;

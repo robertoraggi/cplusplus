@@ -972,6 +972,8 @@ class GlobalOpLowering : public OpConversionPattern<cxx::GlobalOp> {
     globalOp.setThreadLocal_(op.getThreadLocal_());
 #endif
     if (auto section = op.getSection()) globalOp.setSection(*section);
+    if (auto visibility = op.getVisibility_())
+      globalOp.setVisibility_(convertVisibility(*visibility));
 
     if (hasRegionInit) {
       auto& llvmRegion = globalOp.getInitializerRegion();
