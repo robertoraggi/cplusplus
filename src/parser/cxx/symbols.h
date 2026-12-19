@@ -2195,8 +2195,16 @@ class FunctionParametersSymbol final : public ScopeSymbol {
   }
   void setCvQualifiers(CvQualifiers value) { cvQualifiers_ = value; }
 
+  [[nodiscard]] auto declaresImplicitObjectMemberFunction() const -> bool {
+    return declaresImplicitObjectMemberFunction_;
+  }
+  void setDeclaresImplicitObjectMemberFunction(bool value) {
+    declaresImplicitObjectMemberFunction_ = value;
+  }
+
  private:
   CvQualifiers cvQualifiers_ = CvQualifiers::kNone;
+  bool declaresImplicitObjectMemberFunction_ = false;
 };
 
 class TemplateParametersSymbol final : public ScopeSymbol {

@@ -21,6 +21,7 @@
 #include <cxx/access_control.h>
 #include <cxx/ast.h>
 #include <cxx/ast_rewriter.h>
+#include <cxx/ast_visitor.h>
 #include <cxx/binder.h>
 #include <cxx/control.h>
 #include <cxx/decl.h>
@@ -67,6 +68,14 @@ struct NamesDeducedTemplateSpecialization {
   }
   [[nodiscard]] auto operator()(OperatorFunctionTemplateIdAST*) const -> bool {
     return false;
+  }
+};
+
+struct ThisExpressionFinder : ASTVisitor {
+  std::vector<SourceLocation> locations;
+
+  void visit(ThisExpressionAST* ast) override {
+    locations.push_back(ast->thisLoc);
   }
 };
 
@@ -205,6 +214,13 @@ struct [[nodiscard]] Binder::DeclareFunction {
       -> std::vector<FunctionSymbol*>;
   void checkExplicitObjectParameter();
   void checkDestructorParameters();
+  [[nodiscard]] auto declaresStaticMemberFunction(
+      const std::optional<NamedTemplateSpecialization>& specialization) const
+      -> bool;
+  [[nodiscard]] auto declaratorAssumesImplicitObjectMemberFunction() const
+      -> bool;
+  void checkThisInStaticMemberFunction(
+      const std::optional<NamedTemplateSpecialization>& specialization);
   [[nodiscard]] auto declaresClassMember() const -> bool;
   void mergeExplicitMemberSpecialization(FunctionSymbol* canonical);
   void mergeRedeclaration();
@@ -278,9 +294,13 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
 
   // An explicit instantiation cannot introduce an overload.
   if (binder.inExplicitInstantiation()) {
-    if (instantiateMemberExplicitly()) return functionSymbol;
+    if (instantiateMemberExplicitly()) {
+      checkThisInStaticMemberFunction(std::nullopt);
+      return functionSymbol;
+    }
     if (auto specialization = namedTemplateSpecialization()) {
       instantiateExplicitly(*specialization);
+      checkThisInStaticMemberFunction(specialization);
     } else {
       binder.error(decl.location(),
                    std::format("explicit instantiation of '{}' does not refer "
@@ -318,6 +338,8 @@ auto Binder::DeclareFunction::declare() -> FunctionSymbol* {
   if (namedSpecialization && !decl.specs.isFriend) {
     registerExplicitSpecialization(*namedSpecialization);
   }
+
+  checkThisInStaticMemberFunction(namedSpecialization);
 
   if (originalScope->isBlock() && targetScope != originalScope) {
     if (functionSymbol->canonical() == functionSymbol)
@@ -1105,6 +1127,39 @@ void Binder::DeclareFunction::checkExplicitObjectParameter() {
                  "a member function with an explicit object parameter cannot "
                  "have a ref-qualifier");
   }
+}
+
+auto Binder::DeclareFunction::declaresStaticMemberFunction(
+    const std::optional<NamedTemplateSpecialization>& specialization) const
+    -> bool {
+  if (functionSymbol->isStatic() || functionSymbol->canonical()->isStatic())
+    return true;
+  return specialization && specialization->primary->isStatic();
+}
+
+auto Binder::DeclareFunction::declaratorAssumesImplicitObjectMemberFunction()
+    const -> bool {
+  if (!functionDeclarator) return false;
+  auto clause = functionDeclarator->parameterDeclarationClause;
+  if (!clause || !clause->functionParametersSymbol) return false;
+  return clause->functionParametersSymbol
+      ->declaresImplicitObjectMemberFunction();
+}
+
+void Binder::DeclareFunction::checkThisInStaticMemberFunction(
+    const std::optional<NamedTemplateSpecialization>& specialization) {
+  if (!declaresStaticMemberFunction(specialization)) return;
+  if (!declaratorAssumesImplicitObjectMemberFunction()) return;
+  ThisExpressionFinder finder;
+  finder.accept(functionDeclarator->exceptionSpecifier);
+  finder.accept(functionDeclarator->trailingReturnType);
+  for (auto attribute : ListView{functionDeclarator->attributeList})
+    finder.accept(attribute);
+  finder.accept(decl.trailingRequiresClause);
+  for (auto location : finder.locations)
+    binder.error(location,
+                 "'this' cannot appear within the declaration of a static "
+                 "member function");
 }
 
 void Binder::DeclareFunction::checkExplicitSpecialization(

@@ -752,6 +752,9 @@ class Parser final {
   [[nodiscard]] static auto declaresFunctionChunk(
       DeclaratorKind declaratorKind, CoreDeclaratorAST* coreDeclarator,
       List<DeclaratorChunkAST*>* precedingChunks) -> bool;
+  [[nodiscard]] static auto declaresImplicitObjectMemberFunction(
+      const Decl& decl, bool declaresFunction,
+      ParameterDeclarationClauseAST* clause) -> bool;
   [[nodiscard]] auto parse_function_declarator(
       FunctionDeclaratorChunkAST*& yyast, const Decl& decl,
       DeclaratorKind declaratorKind, bool declaresFunction) -> bool;

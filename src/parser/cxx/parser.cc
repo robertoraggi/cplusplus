@@ -8343,6 +8343,13 @@ auto Parser::parse_function_declarator(FunctionDeclaratorChunkAST*& yyast,
                                 [parameters](CvQualifiers value) {
                                   parameters->setCvQualifiers(value);
                                 });
+    binder_.setSpeculativeValue(
+        parameters->declaresImplicitObjectMemberFunction(),
+        declaresImplicitObjectMemberFunction(decl, declaresFunction,
+                                             ast->parameterDeclarationClause),
+        [parameters](bool value) {
+          parameters->setDeclaresImplicitObjectMemberFunction(value);
+        });
     setScope(parameters);
   }
 
@@ -8368,6 +8375,14 @@ auto Parser::parse_function_declarator(FunctionDeclaratorChunkAST*& yyast,
                                          AllowedAttributes::kAll);
 
   return true;
+}
+
+auto Parser::declaresImplicitObjectMemberFunction(
+    const Decl& decl, bool declaresFunction,
+    ParameterDeclarationClauseAST* clause) -> bool {
+  if (!declaresFunction) return false;
+  if (decl.specs.isStatic || decl.specs.isFriend) return false;
+  return !declaresExplicitObjectParameter(clause);
 }
 
 auto Parser::parse_cv_qualifier_seq(List<SpecifierAST*>*& yyast,
