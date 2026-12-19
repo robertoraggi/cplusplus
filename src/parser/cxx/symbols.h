@@ -238,10 +238,16 @@ void rebuild_specialization_index(Symbol* symbol);
     TranslationUnit* unit, Symbol* variable) -> bool;
 
 [[nodiscard]] auto is_explicit_instantiation_declaration_only(
+    TranslationUnit* unit, FunctionSymbol* function) -> bool;
+
+[[nodiscard]] auto is_explicit_instantiation_declaration_only(
     TranslationUnit* unit, Symbol* variable) -> bool;
 
 [[nodiscard]] auto prior_explicit_instantiation_definition(
     TranslationUnit* unit, Symbol* subject) -> Symbol*;
+
+[[nodiscard]] auto is_declared_specialization(TranslationUnit* unit,
+                                              FunctionSymbol* function) -> bool;
 
 [[nodiscard]] auto is_declared_specialization(TranslationUnit* unit,
                                               Symbol* variable) -> bool;
