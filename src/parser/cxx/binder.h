@@ -483,6 +483,7 @@ class Binder {
   void bind(BaseSpecifierAST* ast, Symbol* resolvedType = nullptr);
 
   void checkBaseClass(BaseSpecifierAST* ast, ClassSymbol* baseClass);
+  void checkConstantTemplateParameterType(NonTypeTemplateParameterAST* ast);
 
   void declareBaseClass(BaseSpecifierAST* ast, Symbol* symbol);
 

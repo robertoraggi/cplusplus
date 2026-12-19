@@ -4327,6 +4327,11 @@ auto TypeTraits::is_structural(const Type* type) -> bool {
   return StructuralTypes{*this}.test(type);
 }
 
+auto TypeTraits::is_permitted_constant_template_parameter_type(const Type* type)
+    -> bool {
+  return is_structural(type);
+}
+
 auto TypeTraits::converted_pack_index(ExpressionAST* index)
     -> std::optional<std::size_t> {
   StandardConversion conversions{unit_};

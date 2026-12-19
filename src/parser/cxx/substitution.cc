@@ -1294,6 +1294,9 @@ auto Substitution::normalizeNonTypeArgument(
 
   normalized.type = targetType;
 
+  if (rejectsConstantTemplateParameterType(parameter, normalized))
+    return nullptr;
+
   convertNonTypeArgument(normalized, targetType);
   if (hadError_) return nullptr;
 
@@ -1364,6 +1367,28 @@ auto Substitution::initializeTemplateParameterObject(
   if (!value || !equivalent_values(*value, argument)) return nullptr;
   if (!traits.is_constant_template_argument(*value, type)) return nullptr;
   return unit->control()->getTemplateParameterObject(type, *value);
+}
+
+auto Substitution::rejectsConstantTemplateParameterType(
+    NonTypeTemplateParameterAST* parameter,
+    const NonTypeArgumentValue& argument) -> bool {
+  auto declaredType =
+      parameter->declaration ? parameter->declaration->type : nullptr;
+  if (!declaredType || !argument.type) return false;
+  if (!isDependent(unit_, declaredType) &&
+      !containsPlaceholderType(declaredType))
+    return false;
+  if (isDependent(unit_, argument.type)) return false;
+  if (unit_->typeTraits().is_permitted_constant_template_parameter_type(
+          argument.type))
+    return false;
+  auto location = argument.initializer
+                      ? argument.initializer->firstSourceLocation()
+                      : parameter->firstSourceLocation();
+  error(location, std::format("type '{}' is not permitted for a constant "
+                              "template parameter",
+                              to_diag_string(argument.type)));
+  return true;
 }
 
 auto Substitution::valueDependsOnParameterType(ExpressionAST* expression) const
