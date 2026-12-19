@@ -6025,13 +6025,8 @@ auto Parser::parse_simple_declaration(DeclarationAST*& yyast,
 
   if (!lookat_decl_specifiers()) return false;
 
-  if (ctx == BindingContext::kLinkage) {
-    specs.isExtern = true;
-    auto specifier = ExternSpecifierAST::create(pool_);
-    auto node = make_list_node<SpecifierAST>(pool_, specifier);
-    node->next = declSpecifierList;
-    declSpecifierList = node;
-  }
+  if (ctx == BindingContext::kLinkage)
+    specs.isDirectlyInLinkageSpecification = true;
 
   attributes = specs.attributeList;
 

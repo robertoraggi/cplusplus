@@ -772,6 +772,10 @@ auto DeclSpecs::makeComplexType(const Type* type) const -> const Type* {
   return control()->getComplexType(type);
 }
 
+auto DeclSpecs::isTreatedAsExtern() const -> bool {
+  return isExtern || isDirectlyInLinkageSpecification;
+}
+
 auto DeclSpecs::hasTypeOrSizeSpecifier() const -> bool {
   if (hasTypeSpecifier()) return true;
   if (isShort || isLong) return true;
