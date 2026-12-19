@@ -279,6 +279,8 @@ auto Codegen::symbolLinkage(Symbol* symbol) const -> ir::Linkage {
   if (options_.runsAlwaysInliner && hasInlineOnlyDefinition(symbol))
     return ir::Linkage::AvailableExternally;
   if (hasVagueEmission(symbol)) return ir::Linkage::LinkOnceODR;
+  if (traits.is_constexpr_static_data_member_redeclaration(symbol))
+    return ir::Linkage::WeakODR;
   return ir::Linkage::External;
 }
 
@@ -3894,8 +3896,9 @@ auto Codegen::findOrCreateGlobal(Symbol* symbol)
       needsRegionInit = true;
   }
 
-  if (isExternalOnly && linkageAttr == ir::Linkage::Weak) {
-    linkageAttr = ir::Linkage::ExternalWeak;
+  if (isExternalOnly) {
+    linkageAttr = linkageAttr == ir::Linkage::Weak ? ir::Linkage::ExternalWeak
+                                                   : ir::Linkage::External;
   }
 
   if (!initializer && !isExternalOnly && !needsRegionInit) {
@@ -5366,6 +5369,7 @@ auto Codegen::findOrCreateDsoHandle(SourceLocation loc) -> ir::GlobalRef {
       loc, {.name = name,
             .type = i8Type,
             .linkage = linkageAttr,
+            .visibility = ir::Visibility::Hidden,
             .isConstant = /*isConstant=*/false,
             .alignment =
                 static_cast<std::uint64_t>(alignmentAttr.integer.toUIntMax()),
