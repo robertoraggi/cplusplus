@@ -3758,6 +3758,7 @@ auto Binder::initCapture(LambdaCaptureAST* captureNode)
 void Binder::bindLambdaIntroducer(LambdaExpressionAST* ast) {
   declareInitCapturesInLambdaScope(ast);
   bindSimpleCaptures(ast);
+  checkCapturesOutsideBlockScope(ast);
 }
 
 auto Binder::localEntityName(Symbol* entity) -> std::string {
@@ -3804,6 +3805,66 @@ void Binder::checkDefaultArgument(ParameterSymbol* parameter) {
                         "argument",
                         name));
     }
+  }
+}
+
+void Binder::checkLocalClassMember(Symbol* member, AST* region) {
+  if (!member || !region || inTemplate()) return;
+  auto localClass = symbol_cast<ClassSymbol>(member->parent());
+  if (!localClass || localClass->isClosureType()) return;
+  if (!localClass->isLocalClass()) return;
+
+  auto owner = symbol_cast<FieldSymbol>(member) ? localClass : member;
+  OdrUsedLocalFinder finder{unit_, symbol_cast<FunctionSymbol>(member), false,
+                            false};
+  finder.accept(region);
+
+  std::vector<Symbol*> reported;
+  for (auto use : finder.uses) {
+    auto entity = use->symbol;
+    if (!isCapturableLocalEntity(entity)) continue;
+    if (entity->hasEnclosingSymbol(owner)) continue;
+    if (std::ranges::contains(reported, entity)) continue;
+    reported.push_back(entity);
+    error(get_name_location(use),
+          std::format("local entity '{}' of an enclosing function is not "
+                      "odr-usable in a local class",
+                      localEntityName(entity)));
+  }
+}
+
+auto Binder::isLookedThroughForCaptures(ScopeSymbol* scope) -> bool {
+  if (symbol_cast<FunctionParametersSymbol>(scope)) return true;
+  return symbol_cast<LambdaSymbol>(scope) != nullptr;
+}
+
+auto Binder::permitsCaptureDefault(LambdaSymbol* lambda) const -> bool {
+  auto scope = lambda->parent();
+  for (; scope; scope = scope->parent()) {
+    if (scope == functionBodyScope_) return true;
+    if (symbol_cast<BlockSymbol>(scope)) return true;
+    if (!isLookedThroughForCaptures(scope)) break;
+  }
+  auto field = symbol_cast<FieldSymbol>(lambda->initializerOwner());
+  if (!field || field->isStatic()) return false;
+  return scope == field->parent();
+}
+
+void Binder::checkCapturesOutsideBlockScope(LambdaExpressionAST* ast) {
+  if (unit_->isInstantiatingTemplate()) return;
+  if (!ast->symbol || permitsCaptureDefault(ast->symbol)) return;
+
+  if (ast->captureDefaultLoc) {
+    error(ast->captureDefaultLoc,
+          "a lambda-expression whose innermost enclosing scope is not a block "
+          "scope cannot have a capture-default");
+  }
+
+  for (auto captureNode : ListView{ast->captureList}) {
+    if (is_init_capture(captureNode)) continue;
+    error(captureNode->firstSourceLocation(),
+          "a lambda-expression whose innermost enclosing scope is not a block "
+          "scope cannot have a simple-capture");
   }
 }
 
@@ -4098,6 +4159,7 @@ void Binder::complete(LambdaExpressionAST* ast) {
     classSymbol->setDeclaration(ast);
     ast->symbol->setClosureType(classSymbol);
     assignDiscriminator(classSymbol);
+    checkTrailingRequiresClauseIsTemplated(operatorFunc, nullptr);
     classSymbol->setHasLambdaCapture(ast->captureDefault !=
                                          TokenKind::T_EOF_SYMBOL ||
                                      ast->captureList != nullptr);
