@@ -2173,11 +2173,12 @@ void Codegen::emitArrayDestruction(SourceLocation loc, ir::ValueRef address,
 
 void Codegen::emitSubobjectConstruction(
     SourceLocation loc, ir::ValueRef address, const ClassSubobjectShape& shape,
-    bool completeObject, const std::function<void(ir::ValueRef)>& body) {
+    bool completeObject, bool virtualBase,
+    const std::function<void(ir::ValueRef)>& body) {
   if (!unit_->config().exceptionsEnabled || shape.elementCount == 1 ||
       traits.has_trivial_destructor(shape.elementType)) {
     forEachSubobjectElement(loc, address, shape, false, body);
-    addSubobjectCleanup(loc, address, shape, completeObject);
+    addSubobjectCleanup(loc, address, shape, completeObject, true, virtualBase);
     return;
   }
   auto count = beginConstructionRange(loc, address, shape, completeObject);
@@ -2345,6 +2346,8 @@ auto Codegen::subobjectType(Symbol* subobject) const -> const Type* {
   if (auto field = symbol_cast<FieldSymbol>(subobject)) return field->type();
   if (auto base = symbol_cast<BaseClassSymbol>(subobject))
     return base->symbol() ? base->symbol()->type() : nullptr;
+  if (auto classSymbol = symbol_cast<ClassSymbol>(subobject))
+    return classSymbol->type();
   return nullptr;
 }
 
@@ -2380,15 +2383,17 @@ auto Codegen::subobjectIndex(ClassSymbol* classSymbol, Symbol* subobject) const
 auto Codegen::subobjectAddress(SourceLocation loc, ir::ValueRef objectPtr,
                                ClassSymbol* classSymbol, Symbol* subobject)
     -> ir::ValueRef {
+  if (auto virtualBase = virtual_base_subobject_class(subobject)) {
+    auto layout = classSymbol->layout();
+    auto info = layout ? layout->getVirtualBaseInfo(virtualBase) : std::nullopt;
+    if (!info) return {};
+    return subobjectAddress(loc, objectPtr, virtualBase, info->offset);
+  }
+
   if (auto base = symbol_cast<BaseClassSymbol>(subobject)) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
-    auto layout = classSymbol->layout();
-    if (!baseClass || !layout) return {};
-    if (!base->isVirtual())
-      return baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
-    auto info = layout->getVirtualBaseInfo(baseClass);
-    if (!info) return {};
-    return subobjectAddress(loc, objectPtr, baseClass, info->offset);
+    if (!baseClass || !classSymbol->layout()) return {};
+    return baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
   }
 
   auto type = subobjectType(subobject);
@@ -2504,13 +2509,13 @@ void Codegen::emitSubobjectDefaultConstruction(SourceLocation loc,
 
   const auto completeObject = symbol_cast<FieldSymbol>(subobject) != nullptr;
 
-  emitSubobjectConstruction(
-      loc, subobjectPtr, *shape, completeObject, [&](ir::ValueRef element) {
-        auto fullExpression = FullExpression{*this, loc};
-        (void)emitCtorCall(loc, defaultConstructor, element,
-                           defaultArguments(defaultConstructor, 0),
-                           completeObject);
-      });
+  auto construct = [&](ir::ValueRef element) {
+    auto fullExpression = FullExpression{*this, loc};
+    (void)emitCtorCall(loc, defaultConstructor, element,
+                       defaultArguments(defaultConstructor, 0), completeObject);
+  };
+  emitSubobjectConstruction(loc, subobjectPtr, *shape, completeObject, false,
+                            construct);
 }
 
 Codegen::LifetimeExtension::LifetimeExtension(

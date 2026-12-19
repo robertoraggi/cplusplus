@@ -5986,7 +5986,6 @@ auto Codegen::baseStructorVTTArgument(SourceLocation loc,
   if (auto principal = currentFunctionSymbol_->structorPrincipal(); principal) {
     std::size_t index = 0;
     if (targetClass != currentClass) {
-      if (currentFunctionSymbol_->isConstructor()) virtualBase = true;
       const auto& subVTTs = virtualBase ? vtableLayout->virtualBaseSubVTTs
                                         : vtableLayout->baseSubVTTs;
       auto found =

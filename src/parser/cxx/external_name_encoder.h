@@ -77,6 +77,8 @@ class ExternalNameEncoder {
       -> std::string;
   [[nodiscard]] auto encodeFunction(FunctionSymbol* function) -> std::string;
   [[nodiscard]] auto needsInternalLinkageMarker(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto isBaseObjectStructor(FunctionSymbol* function) const
+      -> bool;
   [[nodiscard]] auto isUnmangledData(Symbol* symbol) -> bool;
 
   [[nodiscard]] auto encodeData(Symbol* symbol) -> std::string;
