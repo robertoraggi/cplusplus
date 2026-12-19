@@ -197,6 +197,7 @@ template <typename Key, typename Value, typename Allocator>
 
   auto target = usingDeclaration->target();
   if (!target) return false;
+  if (auto primary = primary_template_of(member)) member = primary;
   return target->canonical() == member->canonical();
 }
 
