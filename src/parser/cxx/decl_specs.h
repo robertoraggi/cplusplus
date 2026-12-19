@@ -62,6 +62,7 @@ class [[nodiscard]] DeclSpecs {
   auto hasTypeOrSizeSpecifier() const -> bool;
   auto hasClassOrElaboratedTypeSpecifier() const -> bool;
   auto hasPlaceholderTypeSpecifier() const -> bool;
+  [[nodiscard]] auto isTreatedAsExtern() const -> bool;
 
   void accept(SpecifierAST* specifier);
 
@@ -95,6 +96,7 @@ class [[nodiscard]] DeclSpecs {
   bool isExtern = false;
   bool isMutable = false;
   bool isRegister = false;
+  bool isDirectlyInLinkageSpecification = false;
 
   bool isVirtual = false;
   bool isExplicit = false;

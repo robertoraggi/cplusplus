@@ -21,12 +21,15 @@
 #include <cxx/ast.h>
 #include <cxx/codegen/codegen.h>
 #include <cxx/control.h>
+#include <cxx/function_body.h>
 #include <cxx/initialization.h>
 #include <cxx/memory_layout.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
 #include <cxx/types.h>
 #include <cxx/views/symbols.h>
+
+#include <algorithm>
 
 namespace cxx {
 struct Codegen::PtrOperatorVisitor {
@@ -73,6 +76,11 @@ struct Codegen::MemInitializerVisitor {
   [[nodiscard]] auto operator()(BracedMemInitializerAST* ast)
       -> MemInitializerResult;
 
+  [[nodiscard]] auto constructorArguments(MemInitializerAST* ast,
+                                          List<ExpressionAST*>* arguments,
+                                          bool completeObject)
+      -> std::vector<ExpressionResult>;
+
   [[nodiscard]] auto initializesArrayFromExpression(
       const Type* targetType, List<ExpressionAST*>* expressionList) const
       -> bool;
@@ -82,9 +90,9 @@ struct Codegen::MemInitializerVisitor {
                                        List<ExpressionAST*>* expressionList,
                                        bool isWritten) -> MemInitializerResult;
 
-  [[nodiscard]] auto emitDelegationOrVirtualBaseInit(
-      MemInitializerAST* ast, ClassSymbol* targetClass,
-      const std::vector<ExpressionResult>& args) -> MemInitializerResult;
+  [[nodiscard]] auto emitDelegatingConstructorCall(
+      MemInitializerAST* ast, ClassSymbol* classSymbol,
+      List<ExpressionAST*>* arguments) -> MemInitializerResult;
 };
 
 struct Codegen::LambdaCaptureVisitor {
@@ -392,50 +400,44 @@ auto Codegen::MemInitializerVisitor::operator()(BracedMemInitializerAST* ast)
       /*isWritten=*/ast->bracedInitList != nullptr);
 }
 
-auto Codegen::MemInitializerVisitor::emitDelegationOrVirtualBaseInit(
-    MemInitializerAST* ast, ClassSymbol* targetClass,
-    const std::vector<ExpressionResult>& args) -> MemInitializerResult {
+auto Codegen::MemInitializerVisitor::emitDelegatingConstructorCall(
+    MemInitializerAST* ast, ClassSymbol* classSymbol,
+    List<ExpressionAST*>* arguments) -> MemInitializerResult {
   auto loc = ast->firstSourceLocation();
 
-  auto currentClass = symbol_cast<ClassSymbol>(
-      gen.currentFunctionSymbol_ ? gen.currentFunctionSymbol_->parent()
-                                 : nullptr);
-  if (!currentClass || !ast->constructor) return {};
+  const bool completeObject = gen.currentFunctionSymbol_->isStructorVariant();
+  auto args = constructorArguments(ast, arguments, completeObject);
 
-  auto thisPtr = gen.loadThisPointer(loc, currentClass);
+  auto thisPtr = gen.loadThisPointer(loc, classSymbol);
 
-  const bool initializesVirtualBase =
-      targetClass != currentClass && targetClass != currentClass->definition();
-
-  const bool inCompleteObjectVariant =
-      gen.currentFunctionSymbol_->isStructorVariant();
-
-  ir::ValueRef targetPtr = thisPtr;
-  if (initializesVirtualBase) {
-    if (!inCompleteObjectVariant) return {};
-    auto layout = currentClass->layout();
-    std::optional<ClassLayout::MemberInfo> baseInfo;
-    if (layout) baseInfo = layout->getVirtualBaseInfo(targetClass);
-    if (!baseInfo) return {};
-    targetPtr =
-        gen.subobjectAddress(loc, thisPtr, targetClass, baseInfo->offset);
+  if (!ast->constructor) {
+    if (args.size() == 1 && args[0].value)
+      gen.emitter_.store(loc, args[0].value, thisPtr,
+                         gen.getAlignment(classSymbol->type()));
+    return {};
   }
 
-  const bool delegatesToOwnBaseObjectVariant =
-      ast->constructor == gen.currentFunctionSymbol_->structorPrincipal();
-
-  const bool delegatesToTargetConstructor =
-      !initializesVirtualBase && !delegatesToOwnBaseObjectVariant;
-
-  (void)gen.emitCtorCall(ast->firstSourceLocation(), ast->constructor,
-                         targetPtr, args,
-                         /*completeObject=*/delegatesToTargetConstructor &&
-                             inCompleteObjectVariant);
-  gen.addSubobjectCleanup(
-      loc, targetPtr, targetClass->type(),
-      delegatesToTargetConstructor && inCompleteObjectVariant, true,
-      initializesVirtualBase);
+  (void)gen.emitCtorCall(loc, ast->constructor, thisPtr, std::move(args),
+                         completeObject);
+  gen.addSubobjectCleanup(loc, thisPtr, classSymbol->type(), completeObject);
   return {};
+}
+
+auto Codegen::MemInitializerVisitor::constructorArguments(
+    MemInitializerAST* ast, List<ExpressionAST*>* arguments,
+    bool completeObject) -> std::vector<ExpressionResult> {
+  std::vector<ExpressionResult> values;
+  if (!completeObject && ast->constructor &&
+      ast->constructor->omitsInheritedConstructorInvocation())
+    return values;
+
+  if (auto inlined = gen.inlinedConstructor_;
+      inlined &&
+      std::ranges::contains(ListView{ctor_initializers(inlined->body)}, ast))
+    return inlined->arguments;
+
+  for (auto node : ListView{arguments}) values.push_back(gen.expression(node));
+  return values;
 }
 
 auto Codegen::MemInitializerVisitor::initializesArrayFromExpression(
@@ -455,21 +457,27 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
   auto symbol = ast->symbol;
   if (!symbol) return {};
 
-  if (auto base = symbol_cast<BaseClassSymbol>(symbol);
-      base && base->isVirtual()) {
-    return {};
+  auto function = gen.currentFunctionSymbol_;
+  auto classSymbol =
+      symbol_cast<ClassSymbol>(function ? function->parent() : nullptr);
+  if (!classSymbol) return {};
+
+  const auto writtenBraced = bracedInitList != nullptr;
+
+  auto virtualBase = virtual_base_subobject_class(symbol);
+  if (virtualBase && virtualBase == classSymbol->resolvedDefinition()) {
+    return emitDelegatingConstructorCall(
+        ast, classSymbol,
+        writtenBraced ? gen.constructorArgumentList(bracedInitList)
+                      : expressionList);
   }
+
+  if (virtualBase && !function->isStructorVariant()) return {};
 
   auto loc = ast->firstSourceLocation();
 
-  const Type* targetType = nullptr;
-  if (auto field = symbol_cast<FieldSymbol>(symbol)) {
-    targetType = field->type();
-  } else if (auto base = symbol_cast<BaseClassSymbol>(symbol)) {
-    targetType = base->symbol() ? base->symbol()->type() : nullptr;
-  }
-
-  const auto writtenBraced = bracedInitList != nullptr;
+  auto targetType = gen.subobjectType(symbol);
+  if (!targetType) return {};
 
   if (!bracedInitList && expressionList && !expressionList->next)
     bracedInitList = Initializer{expressionList->value}.bracedInitList();
@@ -493,32 +501,11 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
     arguments = writtenBraced ? gen.constructorArgumentList(bracedInitList)
                               : expressionList;
 
+  const auto completeObject = !is_base_class_subobject(symbol);
+
   auto evaluateArguments = [&] {
-    std::vector<ExpressionResult> values;
-    for (auto node : ListView{arguments})
-      values.push_back(gen.expression(node));
-    return values;
+    return constructorArguments(ast, arguments, completeObject);
   };
-
-  if (auto targetClass = symbol_cast<ClassSymbol>(symbol)) {
-    auto args = evaluateArguments();
-    if (!ast->constructor && args.size() == 1 && args[0].value) {
-      auto address = gen.loadThisPointer(loc, targetClass);
-      gen.emitter_.store(loc, args[0].value, address,
-                         gen.getAlignment(targetClass->type()));
-      return {};
-    }
-    return emitDelegationOrVirtualBaseInit(ast, targetClass, args);
-  }
-
-  auto declaringClass = symbol_cast<ClassSymbol>(symbol->parent());
-  if (!declaringClass) return {};
-  if (!targetType) return {};
-
-  auto classSymbol = symbol_cast<ClassSymbol>(
-      gen.currentFunctionSymbol_ ? gen.currentFunctionSymbol_->parent()
-                                 : nullptr);
-  if (!classSymbol) classSymbol = declaringClass;
 
   auto thisPtr = gen.loadThisPointer(loc, classSymbol);
 
@@ -540,18 +527,20 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
   }
 
   if (ast->constructor) {
-    const auto completeObject = symbol_cast<FieldSymbol>(symbol) != nullptr;
     auto shape = gen.classSubobjectShape(targetType);
     if (!shape) return {};
     if (isWritten && !arguments &&
         gen.requiresZeroInitialization(shape->elementType, ast->constructor)) {
       gen.emitZeroInitialization(loc, fieldPtr, targetType, symbol);
     }
+    ir::ValueRef vtt;
+    if (virtualBase) vtt = gen.baseStructorVTTArgument(loc, virtualBase, true);
     gen.emitSubobjectConstruction(
-        loc, fieldPtr, *shape, completeObject, [&](ir::ValueRef element) {
+        loc, fieldPtr, *shape, completeObject, virtualBase != nullptr,
+        [&](ir::ValueRef element) {
           auto fullExpression = FullExpression{gen, loc};
           (void)gen.emitCtorCall(loc, ast->constructor, element,
-                                 evaluateArguments(), completeObject, {},
+                                 evaluateArguments(), completeObject, vtt,
                                  is_potentially_overlapping_subobject(symbol));
         });
     return {};
@@ -567,9 +556,11 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
 
   if (gen.hasNoValueRepresentation(targetType)) return {};
 
-  auto layout = declaringClass->layout();
   auto bitField = symbol_cast<FieldSymbol>(symbol);
   if (bitField && !bitField->isBitField()) bitField = nullptr;
+  auto layout = bitField
+                    ? symbol_cast<ClassSymbol>(bitField->parent())->layout()
+                    : nullptr;
 
   if (args.empty()) {
     if (bitField && layout) {

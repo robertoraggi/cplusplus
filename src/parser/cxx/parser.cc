@@ -295,15 +295,49 @@ struct Parser::ClassSpecifierContext {
   Parser* p;
 
   Binder::ClassBodyGuard classBody;
+  ClassSymbol* savedOutermostClass;
+  int savedTemplateParameterDepth;
+  TemplateDeclarationAST* savedTemplateHead;
 
   ClassSpecifierContext(Parser* p, ClassSymbol* classSymbol,
                         AccessSpecifier defaultAccessSpecifier)
-      : p(p), classBody(&p->binder_, classSymbol, defaultAccessSpecifier) {
+      : p(p),
+        classBody(&p->binder_, classSymbol, defaultAccessSpecifier),
+        savedOutermostClass(p->outermostClassBeingDefined_),
+        savedTemplateParameterDepth(p->templateParameterDepth_),
+        savedTemplateHead(
+            std::exchange(p->enclosingExplicitTemplateHead_, nullptr)) {
+    if (p->classDepth_ == 0) p->outermostClassBeingDefined_ = classSymbol;
     ++p->classDepth_;
+    if (classSymbol->isExplicitSpecialization())
+      p->templateParameterDepth_ = template_parameter_depth_of(classSymbol);
   }
 
   ~ClassSpecifierContext() {
     if (--p->classDepth_ == 0) p->completePendingFunctionDefinitions();
+    p->outermostClassBeingDefined_ = savedOutermostClass;
+    p->templateParameterDepth_ = savedTemplateParameterDepth;
+    p->enclosingExplicitTemplateHead_ = savedTemplateHead;
+  }
+};
+
+struct Parser::CompleteClassContext {
+  CompleteClassContext(const CompleteClassContext&) = delete;
+  auto operator=(const CompleteClassContext&) -> CompleteClassContext& = delete;
+
+  Parser* p;
+  int savedClassDepth;
+  std::vector<FunctionDefinitionAST*> savedPendingFunctionDefinitions;
+
+  explicit CompleteClassContext(Parser* p)
+      : p(p), savedClassDepth(p->classDepth_) {
+    p->classDepth_ = 0;
+    std::swap(p->pendingFunctionDefinitions_, savedPendingFunctionDefinitions);
+  }
+
+  ~CompleteClassContext() {
+    p->classDepth_ = savedClassDepth;
+    std::swap(p->pendingFunctionDefinitions_, savedPendingFunctionDefinitions);
   }
 };
 
@@ -316,14 +350,35 @@ struct Parser::UncheckedInitializerContext {
   bool active;
   ScopeSymbol* savedBinderScope = nullptr;
   Scope* savedLexicalScope = nullptr;
+  bool savedReportErrors = true;
   std::size_t discriminatorMark = 0;
+  std::size_t pendingFunctionDefinitionsMark = 0;
+  std::size_t pendingFieldInitializersMark = 0;
+  std::size_t classesWithDeferredFieldInitializersMark = 0;
+  std::size_t pendingDefaultArgumentsMark = 0;
+  std::size_t pendingNoexceptSpecifiersMark = 0;
+
+  template <typename T>
+  static void discardPendingAfter(std::vector<T>& pending, std::size_t mark) {
+    if (pending.size() <= mark) return;
+    pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(mark),
+                  pending.end());
+  }
 
   UncheckedInitializerContext(Parser* p, bool active) : p(p), active(active) {
     if (!active) return;
     ++p->uncheckedInitializerDepth_;
     savedBinderScope = p->binder_.scope();
     savedLexicalScope = p->lexicalScope_;
+    savedReportErrors = p->binder_.reportErrors();
+    p->binder_.setReportErrors(false);
     discriminatorMark = p->binder_.discriminatorMark();
+    pendingFunctionDefinitionsMark = p->pendingFunctionDefinitions_.size();
+    pendingFieldInitializersMark = p->pendingFieldInitializers_.size();
+    classesWithDeferredFieldInitializersMark =
+        p->classesWithDeferredFieldInitializers_.size();
+    pendingDefaultArgumentsMark = p->pendingDefaultArguments_.size();
+    pendingNoexceptSpecifiersMark = p->pendingNoexceptSpecifiers_.size();
     auto blockParent = savedBinderScope;
     if (blockParent && blockParent->isTemplateParameters()) {
       blockParent = p->control()->newFunctionParametersSymbol(
@@ -337,8 +392,19 @@ struct Parser::UncheckedInitializerContext {
     if (!active) return;
     --p->uncheckedInitializerDepth_;
     p->binder_.rewindDiscriminators(discriminatorMark);
+    discardPendingAfter(p->pendingFunctionDefinitions_,
+                        pendingFunctionDefinitionsMark);
+    discardPendingAfter(p->pendingFieldInitializers_,
+                        pendingFieldInitializersMark);
+    discardPendingAfter(p->classesWithDeferredFieldInitializers_,
+                        classesWithDeferredFieldInitializersMark);
+    discardPendingAfter(p->pendingDefaultArguments_,
+                        pendingDefaultArgumentsMark);
+    discardPendingAfter(p->pendingNoexceptSpecifiers_,
+                        pendingNoexceptSpecifiersMark);
     p->binder_.setScope(savedBinderScope);
     p->lexicalScope_ = savedLexicalScope;
+    p->binder_.setReportErrors(savedReportErrors);
   }
 };
 
@@ -387,6 +453,29 @@ struct Parser::RestoredScopeChain {
   ~RestoredScopeChain() {
     parser->templateParameterDepth_ = savedTemplateParameterDepth;
     parser->accessCheckScope_ = savedAccessCheckScope;
+  }
+};
+
+struct Parser::DefaultArgumentPoint {
+  DefaultArgumentPoint(const DefaultArgumentPoint&) = delete;
+  auto operator=(const DefaultArgumentPoint&) -> DefaultArgumentPoint& = delete;
+
+  std::vector<ParameterSymbol*> undeclaredParameters;
+
+  explicit DefaultArgumentPoint(ParameterSymbol* parameter) {
+    auto parameters = parameter->parent()->members() | views::parameters;
+    auto following = std::ranges::find(parameters, parameter);
+    if (following == parameters.end()) return;
+    for (auto later :
+         std::ranges::subrange(std::next(following), parameters.end())) {
+      if (later->isHidden()) continue;
+      later->setHidden(true);
+      undeclaredParameters.push_back(later);
+    }
+  }
+
+  ~DefaultArgumentPoint() {
+    for (auto parameter : undeclaredParameters) parameter->setHidden(false);
   }
 };
 
@@ -798,13 +887,13 @@ auto Parser::parse_override(SourceLocation& loc) -> bool {
 
 auto Parser::parse_type_name(UnqualifiedIdAST*& yyast,
                              NestedNameSpecifierAST* nestedNameSpecifier,
-                             bool isTemplateIntroduced, TypeNameContext context)
-    -> bool {
+                             bool isTemplateIntroduced, TypeNameContext context,
+                             MemberAccess memberAccess) -> bool {
   auto lookat_simple_template_id = [&] {
     LookaheadParser lookahead{this};
     SimpleTemplateIdAST* templateId = nullptr;
     if (!parse_simple_template_id(templateId, nestedNameSpecifier,
-                                  isTemplateIntroduced, {}, context))
+                                  isTemplateIntroduced, memberAccess, context))
       return false;
     yyast = templateId;
     lookahead.commit();
@@ -1100,6 +1189,7 @@ auto Parser::continueParsing() -> ParsingState {
 void Parser::endParsing() {
   TimeTrace::Scope trace{unit_->timeTrace(), "Complete pending instantiations"};
   topLevelDeclarationSequence_.reset();
+  if (!unit_->config().endsTranslationUnit) return;
   ASTRewriter::completePendingMemberInstantiations(unit_);
 }
 
@@ -1724,9 +1814,13 @@ auto Parser::parse_unqualified_id(UnqualifiedIdAST*& yyast,
         return true;
       }
 
+      auto enclosing =
+          Binder::enclosingNestedNameSpecifier(nestedNameSpecifier);
+
       UnqualifiedIdAST* name = nullptr;
-      if (!parse_type_name(name, nestedNameSpecifier, isTemplateIntroduced,
-                           TypeNameContext::kTypeOnly))
+      if (!parse_type_name(name, enclosing, isTemplateIntroduced,
+                           TypeNameContext::kTypeOnly,
+                           enclosing ? MemberAccess{} : memberAccess))
         return false;
 
       auto ast = DestructorIdAST::create(pool_);
@@ -1882,10 +1976,7 @@ auto Parser::parse_type_nested_name_specifier(NestedNameSpecifierAST*& yyast,
   ast->identifierLoc = identifierLoc;
   ast->identifier = identifier;
   ast->scopeLoc = scopeLoc;
-  ast->symbol = binder_.resolveNestedNameSpecifier(symbol);
-
-  if (symbol && !ast->symbol)
-    reportNonScopeQualifier(symbol->type(), identifierLoc);
+  ast->symbol = resolveQualifier(symbol, identifierLoc, memberAccess);
 
   return true;
 }
@@ -1908,6 +1999,15 @@ void Parser::reportUnsuitableDeclaratorQualifier(
   if (!nestedNameSpecifier || !nestedNameSpecifier->symbol) return;
   type_error(nestedNameSpecifier->firstSourceLocation(),
              "unresolved class or namespace");
+}
+
+auto Parser::resolveQualifier(Symbol* symbol, SourceLocation loc,
+                              MemberAccess memberAccess) -> Symbol* {
+  if (!symbol) return nullptr;
+  if (auto scope = binder_.resolveNestedNameSpecifier(symbol)) return scope;
+  if (memberAccess.isMember && lookat(TokenKind::T_TILDE)) return symbol;
+  reportNonScopeQualifier(symbol->type(), loc);
+  return nullptr;
 }
 
 void Parser::reportNonScopeQualifier(const Type* type, SourceLocation loc) {
@@ -2019,9 +2119,8 @@ auto Parser::parse_template_nested_name_specifier(
         auto instance =
             binder_.resolve(ast->nestedNameSpecifier, templateId, true);
 
-        ast->symbol = binder_.resolveNestedNameSpecifier(instance);
-        if (instance && !ast->symbol)
-          reportNonScopeQualifier(instance->type(), templateId->identifierLoc);
+        ast->symbol =
+            resolveQualifier(instance, templateId->identifierLoc, memberAccess);
       } else if (!templateId->symbol) {
         auto resolved = binder_.resolve(nullptr, templateId, true);
         ast->symbol = symbol_cast<ScopeSymbol>(resolved);
@@ -2819,6 +2918,7 @@ void Parser::parse_simple_requirement(RequirementAST*& yyast) {
 
   auto _ = UnevaluatedOperandGuard{this};
   parse_expression(expression, ExprContext{});
+  check_discarded_value(expression);
 
   SourceLocation semicolonLoc;
 
@@ -4663,6 +4763,7 @@ void Parser::parse_init_statement(StatementAST*& yyast) {
 
   SourceLocation semicolonLoc;
   if (!match(TokenKind::T_SEMICOLON, semicolonLoc)) return;
+  check_discarded_value(expression);
 
   lookahead.commit();
 
@@ -5945,13 +6046,8 @@ auto Parser::parse_simple_declaration(DeclarationAST*& yyast,
 
   if (!lookat_decl_specifiers()) return false;
 
-  if (ctx == BindingContext::kLinkage) {
-    specs.isExtern = true;
-    auto specifier = ExternSpecifierAST::create(pool_);
-    auto node = make_list_node<SpecifierAST>(pool_, specifier);
-    node->next = declSpecifierList;
-    declSpecifierList = node;
-  }
+  if (ctx == BindingContext::kLinkage)
+    specs.isDirectlyInLinkageSpecification = true;
 
   attributes = specs.attributeList;
 
@@ -6011,8 +6107,6 @@ auto Parser::parse_simple_declaration(
       setScope(templateHead->symbol);
     }
 
-    auto functionType = getDeclaratorType(unit_, declarator, decl.specs.type());
-
     auto q = decl.getNestedNameSpecifier();
 
     if (auto scope = decl.getScope()) {
@@ -6027,26 +6121,9 @@ auto Parser::parse_simple_declaration(
         }
         rebound.finish();
         decl.specs.setType(rebound.type());
-        functionType = getDeclaratorType(unit_, declarator, rebound.type());
       }
-      functionType =
-          type_cast<FunctionType>(binder_.resolveMemberOfCurrentInstantiation(
-              functionType, currentInstantiation));
     } else {
       reportUnsuitableDeclaratorQualifier(q);
-    }
-
-    const Name* functionName = decl.getName();
-
-    if (decl.getScope()) {
-      auto existing = binder_.getFunction(scope(), functionName, functionType,
-                                          templateHead, requiresClause);
-      if (!existing && !binder_.getSpecializedFunctionTemplate(
-                           scope(), functionName, templateHead)) {
-        type_error(decl.declaratorId->unqualifiedId->firstSourceLocation(),
-                   std::format("class or namespace has no member named '{}'",
-                               to_diag_string(functionName)));
-      }
     }
 
     decl.trailingRequiresClause = requiresClause;
@@ -7347,6 +7424,8 @@ void Parser::synthesizeAbbreviatedTemplateParams(
 
   if (autoCount == 0) return;
 
+  const auto parsedOutsideTemplate = !binder_.inTemplate();
+
   parameter_declaration_clauses_.erase(params->firstSourceLocation());
 
   SourceLocation loc;
@@ -7433,6 +7512,8 @@ void Parser::synthesizeAbbreviatedTemplateParams(
 
     ++paramIndex;
   }
+
+  if (parsedOutsideTemplate) parseDefaultArgumentsOfTemplate(params);
 }
 
 void Parser::replaceAbbreviatedPlaceholder(
@@ -7534,6 +7615,8 @@ void Parser::synthesizeLambdaAbbreviatedTemplateParams(
 
   if (!any) return;
 
+  const auto parsedOutsideTemplate = !binder_.inTemplate();
+
   auto templateParameters = binder_.lambdaTemplateParameters(ast);
   if (!templateParameters)
     templateParameters =
@@ -7595,6 +7678,42 @@ void Parser::synthesizeLambdaAbbreviatedTemplateParams(
   ast->symbol->setTemplate(true);
 
   parameter_declaration_clauses_.erase(clauseStart);
+
+  if (parsedOutsideTemplate) parseDefaultArgumentsOfTemplate(params);
+}
+
+void Parser::parseDefaultArgumentsOfTemplate(
+    ParameterDeclarationClauseAST* clause) {
+  if (isDeferredDefaultArgument(false)) return;
+
+  const auto saved = currentLocation();
+  ExplicitTemplateHeadGuard templateHead{this};
+
+  for (auto declaration : ListView{clause->parameterDeclarationList}) {
+    auto parameter = symbol_cast<ParameterSymbol>(declaration->symbol);
+    if (!parameter || !declaration->equalLoc) continue;
+
+    auto scopeGuard =
+        RestoredScopeChain{this, clause->functionParametersSymbol};
+    DefaultArgumentPoint point{parameter};
+    TranslationUnit::DeferredInitializerScope deferredInitializer{unit_,
+                                                                  parameter};
+    Binder::InitializerGuard initializerGuard{
+        &binder_, Binder::writtenDefaultArgumentOwner(parameter)};
+    const auto discriminators = binder_.discriminatorMark();
+    CapturingDiagnosticsScope repeatedDiagnostics{unit_};
+
+    rewind(declaration->equalLoc.next());
+    ExpressionAST* expression = nullptr;
+    if (parse_initializer_clause(expression, ExprContext{})) {
+      declaration->expression = expression;
+      parameter->setDefaultArgument(expression);
+    }
+
+    binder_.rewindDiscriminators(discriminators);
+  }
+
+  rewind(saved);
 }
 
 void Parser::check_type_traits() {
@@ -7762,9 +7881,12 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
 
   binder_.bind(ast, specs, isDeclaration, unqualifiedCandidate);
 
-  if (!specs.isFriend)
+  if (!specs.isFriend) {
     checkTagNameBinding(nestedNameSpecifier, ast->unqualifiedId,
                         ast->declaredSymbol);
+    if (isDeclaration && ast->declaredSymbol)
+      flushDeferredAccessChecks(ast->declaredSymbol->asScopeSymbol());
+  }
 
   return true;
 }
@@ -7962,8 +8084,10 @@ auto Parser::parse_init_declarator(InitDeclaratorAST*& yyast,
     check_init_declarator(ast, decl.specs.typeSpecifier(), &listReplacement);
   }
 
-  if (auto variable = symbol_cast<VariableSymbol>(symbol))
+  if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
+    binder_.checkOutOfClassMemberRedeclaration(variable, decl);
     binder_.recordVariableDefinition(variable);
+  }
 
   return true;
 }
@@ -8221,6 +8345,13 @@ auto Parser::parse_function_declarator(FunctionDeclaratorChunkAST*& yyast,
                                 [parameters](CvQualifiers value) {
                                   parameters->setCvQualifiers(value);
                                 });
+    binder_.setSpeculativeValue(
+        parameters->declaresImplicitObjectMemberFunction(),
+        declaresImplicitObjectMemberFunction(decl, declaresFunction,
+                                             ast->parameterDeclarationClause),
+        [parameters](bool value) {
+          parameters->setDeclaresImplicitObjectMemberFunction(value);
+        });
     setScope(parameters);
   }
 
@@ -8246,6 +8377,14 @@ auto Parser::parse_function_declarator(FunctionDeclaratorChunkAST*& yyast,
                                          AllowedAttributes::kAll);
 
   return true;
+}
+
+auto Parser::declaresImplicitObjectMemberFunction(
+    const Decl& decl, bool declaresFunction,
+    ParameterDeclarationClauseAST* clause) -> bool {
+  if (!declaresFunction) return false;
+  if (decl.specs.isStatic || decl.specs.isFriend) return false;
+  return !declaresExplicitObjectParameter(clause);
 }
 
 auto Parser::parse_cv_qualifier_seq(List<SpecifierAST*>*& yyast,
@@ -8523,8 +8662,9 @@ auto Parser::parse_nested_declarator(CoreDeclaratorAST*& yyast, Decl& decl,
 auto Parser::parse_parameter_declaration_clause(
     ParameterDeclarationClauseAST*& yyast, TypeNameContext context) -> bool {
   const auto start = currentLocation();
+  const auto startScope = scope();
 
-  if (auto entry = parameter_declaration_clauses_.get(start)) {
+  if (auto entry = parameter_declaration_clauses_.get(start, startScope)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
@@ -8561,7 +8701,8 @@ auto Parser::parse_parameter_declaration_clause(
   const auto parsed = yyast != nullptr;
 
   if (memoize) {
-    parameter_declaration_clauses_.set(start, currentLocation(), yyast, parsed,
+    parameter_declaration_clauses_.set(start, startScope, currentLocation(),
+                                       yyast, parsed,
                                        diagnostics->takeDiagnostics());
   }
 
@@ -8675,7 +8816,9 @@ auto Parser::parse_parameter_declaration(ParameterDeclarationAST*& yyast,
       std::optional<TranslationUnit::DeferredInitializerScope> defaultArgument;
       if (!templParam) defaultArgument.emplace(unit_, ast->symbol);
       Binder::InitializerGuard initializerGuard{
-          &binder_, templParam ? nullptr : ast->symbol};
+          &binder_, templParam
+                        ? nullptr
+                        : Binder::writtenDefaultArgumentOwner(ast->symbol)};
       if (!parse_initializer_clause(ast->expression, ctx)) {
         if (templParam) return false;
 
@@ -8686,9 +8829,14 @@ auto Parser::parse_parameter_declaration(ParameterDeclarationAST*& yyast,
     if (auto paramsScope = symbol_cast<FunctionParametersSymbol>(scope())) {
       if (auto parameterSymbol = ast->symbol) {
         parameterSymbol->setDefaultArgument(ast->expression);
-        if (deferred)
+        if (deferred) {
           pendingDefaultArguments_.push_back(
               {ast, parameterSymbol, paramsScope});
+          unit_->markDefaultArgumentUnparsed(parameterSymbol,
+                                             outermostClassBeingDefined_);
+        } else if (!uncheckedInitializerDepth_) {
+          binder_.checkDefaultArgument(parameterSymbol);
+        }
       }
     }
   }
@@ -9137,8 +9285,10 @@ auto Parser::parse_enum_specifier(SpecifierAST*& yyast, DeclSpecs& specs)
   checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
                       ast->symbol);
 
-  if (auto enumScope = ast->symbol ? ast->symbol->asScopeSymbol() : nullptr)
+  if (auto enumScope = ast->symbol ? ast->symbol->asScopeSymbol() : nullptr) {
     pushScope(enumScope);
+    flushDeferredAccessChecks(enumScope);
+  }
 
   if (!match(TokenKind::T_RBRACE, ast->rbraceLoc)) {
     parse_enumerator_list(ast->enumeratorList);
@@ -9193,6 +9343,7 @@ void Parser::declareOpaqueEnumeration(OpaqueEnumDeclarationAST* ast,
   binder_.bind(ast, underlyingTypeSpecs);
   checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
                       ast->symbol);
+  if (ast->symbol) flushDeferredAccessChecks(ast->symbol->asScopeSymbol());
 }
 
 auto Parser::parse_opaque_enum_declaration(DeclarationAST*& yyast,
@@ -10778,6 +10929,7 @@ auto Parser::parse_class_specifier(ClassSpecifierAST*& yyast, DeclSpecs& specs)
       this, ast->symbol, defaultAccessSpecifierOfClassKey(ast->classKey));
 
   (void)parse_base_clause(ast);
+  flushDeferredAccessChecks(ast->symbol);
 
   expect(TokenKind::T_LBRACE, ast->lbraceLoc);
 
@@ -10803,6 +10955,8 @@ auto Parser::parse_class_specifier(ClassSpecifierAST*& yyast, DeclSpecs& specs)
       binder_.completeForMemberContexts(ast);
       completedForMemberContexts = ast->symbol && ast->symbol->isComplete();
     }
+
+    CompleteClassContext completeClassContext{this};
 
     while (pendingDefaultArguments_.size() > pendingDefaultArgumentsMark ||
            pendingFieldInitializers_.size() > pendingFieldInitializersMark ||
@@ -12554,8 +12708,9 @@ auto Parser::parse_template_argument_list(List<TemplateArgumentAST*>*& yyast)
 
 auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
   const auto start = currentLocation();
+  const auto startScope = scope();
 
-  if (auto entry = template_arguments_.get(start)) {
+  if (auto entry = template_arguments_.get(start, startScope)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
@@ -12699,7 +12854,7 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
   if (parsed) {
     recordInjectedClassNameArgument(yyast, name);
     if (memoize) {
-      template_arguments_.set(start, currentLocation(), yyast, true,
+      template_arguments_.set(start, startScope, currentLocation(), yyast, true,
                               diagnostics->takeDiagnostics());
     }
 
@@ -13351,11 +13506,22 @@ void Parser::recordFieldInitializer(InitDeclaratorAST* ast,
 }
 
 auto Parser::isDeferredDefaultArgument(bool templParam) const -> bool {
-  return classDepth_ > 0 && !uncheckedInitializerDepth_ && !templParam;
+  if (templParam) return false;
+  return isDeferredNoexceptSpecifier();
 }
 
 auto Parser::isDeferredNoexceptSpecifier() const -> bool {
-  return classDepth_ > 0 && !uncheckedInitializerDepth_;
+  if (classDepth_ == 0 || uncheckedInitializerDepth_) return false;
+  return parametersBelongToMemberDeclaration();
+}
+
+auto Parser::parametersBelongToMemberDeclaration() const -> bool {
+  auto parameters = symbol_cast<FunctionParametersSymbol>(scope());
+  if (!parameters) return false;
+  auto enclosingScope = parameters->parent();
+  while (enclosingScope && enclosingScope->isTemplateParameters())
+    enclosingScope = enclosingScope->parent();
+  return symbol_cast<ClassSymbol>(enclosingScope) != nullptr;
 }
 
 auto Parser::hasPendingFieldInitializer(ClassSymbol* classSymbol,
@@ -13452,17 +13618,23 @@ void Parser::completeDefaultArguments(
 
   for (const auto& entry : pending) {
     auto scopeGuard = RestoredScopeChain{this, entry.scope};
+    DefaultArgumentPoint point{entry.symbol};
     TranslationUnit::DeferredInitializerScope deferredInitializer{unit_,
                                                                   entry.symbol};
-    Binder::InitializerGuard initializerGuard{&binder_, entry.symbol};
+    Binder::InitializerGuard initializerGuard{
+        &binder_, Binder::writtenDefaultArgumentOwner(entry.symbol)};
 
     rewind(entry.ast->equalLoc.next());
     entry.ast->expression = nullptr;
-    if (!parse_initializer_clause(entry.ast->expression, ExprContext{})) {
+    const auto parsed =
+        parse_initializer_clause(entry.ast->expression, ExprContext{});
+    unit_->markDefaultArgumentParsed(entry.symbol);
+    if (!parsed) {
       parse_error("expected an initializer");
       continue;
     }
     entry.symbol->setDefaultArgument(entry.ast->expression);
+    binder_.checkDefaultArgument(entry.symbol);
   }
 
   rewind(saved);
@@ -14213,7 +14385,8 @@ void Parser::check_mem_initializers(FunctionDefinitionAST* ast) {
 
 void Parser::check_function_body(FunctionSymbol* functionSymbol,
                                  FunctionBodyAST* functionBody) {
-  checkDiscardedValueWarnings(unit_, functionBody);
+  checkFunctionBody(unit_, functionBody);
+  binder_.checkLocalClassMember(functionSymbol, functionBody);
 
   if (binder_.inTemplate()) return;
 

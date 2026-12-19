@@ -50,6 +50,7 @@ class Decl {
   }
 
   [[nodiscard]] auto location() const -> SourceLocation;
+  [[nodiscard]] auto nameLocation() const -> SourceLocation;
   [[nodiscard]] auto getName() const -> const Name*;
   [[nodiscard]] auto getNestedNameSpecifier() const -> NestedNameSpecifierAST*;
   [[nodiscard]] auto getScope() const -> ScopeSymbol*;

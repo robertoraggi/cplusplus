@@ -254,6 +254,11 @@ template <typename Key, typename Value, typename Allocator>
   if (!member) return {};
   if (isFriendDeclaration(member)) return {};
 
+  if (auto function = symbol_cast<FunctionSymbol>(member)) {
+    if (auto inherited = function->inheritedConstructorOrigin())
+      return declaredMemberOf(inherited);
+  }
+
   auto access = member->accessSpecifier();
 
   for (auto declaringScope = member->parent(); declaringScope;

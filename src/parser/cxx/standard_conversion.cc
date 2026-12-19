@@ -410,7 +410,8 @@ void StandardConversion::foldConstantReference(ExpressionAST*& expression) {
   if (!traits.is_closure_type(function->parent())) return;
   if (!traits.is_usable_in_constant_expressions(variable, function)) return;
 
-  auto address = arena_->make<ConstValue>(*variable->constValue());
+  auto address =
+      arena_->make<ConstValue>(*traits.constant_initialized_value(variable));
   expression = ConstExpressionAST::create(
       arena_, expression, address, false, ConstantEvaluationKind::kNone,
       nullptr, expression->valueCategory, expression->type);
@@ -643,6 +644,7 @@ void StandardConversion::discardedValue(ExpressionAST*& expr) {
   if (!expr || !expr->type) return;
   if (isDependent(unit_, expr)) return;
   if (!bindDesignatedFunction(expr)) return;
+  checkTemporaryObject(expr);
   if (!traits.is_volatile(expr->type)) return;
   if (!DiscardedValueRead{}.reads(expr)) return;
   if (traits.is_class_or_union(traits.remove_reference(expr->type))) {
@@ -654,6 +656,30 @@ void StandardConversion::discardedValue(ExpressionAST*& expr) {
     return;
   wrapWithImplicitCast(step->kind, step->type, expr);
   atomicToNonAtomic(expr);
+}
+
+void StandardConversion::checkTemporaryObject(ExpressionAST* expr) {
+  if (!checker_ || !is_prvalue(expr) || isDependent(unit_, expr)) return;
+  checker_->checkPotentiallyInvokedDestructor(expr->type,
+                                              expr->firstSourceLocation());
+}
+
+void StandardConversion::checkInitializedObject(
+    const ImplicitConversionSequence& conversion, ExpressionAST* initializer) {
+  if (conversion.binding.bindsToTemporary()) {
+    checkTemporaryObject(initializer);
+    return;
+  }
+  if (!checker_) return;
+  checker_->checkPotentiallyInvokedDestructor(
+      conversion.destinationType, initializer->firstSourceLocation());
+}
+
+void StandardConversion::passThroughEllipsis(ExpressionAST*& argument) {
+  promoteOperand(argument);
+  if (!checker_) return;
+  checker_->checkPotentiallyInvokedDestructor(argument->type,
+                                              argument->firstSourceLocation());
 }
 
 void StandardConversion::copyDiscardedClass(ExpressionAST*& expr) {
@@ -673,6 +699,8 @@ void StandardConversion::decayOperand(ExpressionAST*& expr) {
 auto StandardConversion::temporaryMaterialization(ExpressionAST*& expr)
     -> bool {
   if (!is_prvalue(expr)) return false;
+
+  checkTemporaryObject(expr);
 
   auto cast = ImplicitCastExpressionAST::create(arena_);
   cast->castKind = ImplicitCastKind::kTemporaryMaterializationConversion;
@@ -699,6 +727,7 @@ auto StandardConversion::convertImplicitly(
   if (seq.requiresCopyConstruction && !seq.copyConstructor) return false;
 
   applyConversionSequence(seq, expr);
+  if (seq.binding.bindsToTemporary()) checkTemporaryObject(expr);
   adjustCv(expr);
   if (checker_) checker_->evaluateImmediateInvocation(&expr);
   return true;
@@ -2307,9 +2336,12 @@ auto StandardConversion::isAccessible(
     if (!declaringClass) continue;
     auto sourceClass = convertedClassSymbol(sequence.sourceType);
     auto designatingClass = declaringClass;
-    if (!function->isConstructor() && sourceClass)
+    auto objectClass = sourceClass;
+    if (function->isConstructor())
+      objectClass = function->enclosingClass();
+    else if (sourceClass)
       designatingClass = sourceClass;
-    if (!access.isAccessible(function, designatingClass, sourceClass))
+    if (!access.isAccessible(function, designatingClass, objectClass))
       return false;
   }
   auto sourceType = sequence.sourceType;
@@ -2432,6 +2464,7 @@ void StandardConversion::applyConversionFunctionObjectSteps(
   if (sequence.udc.function && sequence.udc.function->isConstructor()) return;
   for (const auto& step : sequence.udc.firstSteps)
     applyStep(sequence, step, expr);
+  if (sequence.udc.function) checkTemporaryObject(expr);
 }
 
 void StandardConversion::applyConversionSequence(
@@ -2545,14 +2578,18 @@ void StandardConversion::materializeConstructorArguments(
   auto arguments = make_list_node<ExpressionAST>(arena_, cast->expression);
 
   if (functionType->isEllipsisOnly()) {
-    promoteOperand(arguments->value);
+    passThroughEllipsis(arguments->value);
   } else {
     auto sequence = parameterConversionSequence(constructor, arguments->value,
                                                 parameterTypes[0]);
     applyConversionSequence(sequence, arguments->value);
+    checkInitializedObject(sequence, arguments->value);
 
-    appendDefaultArguments(constructor, &arguments,
-                           cast->firstSourceLocation());
+    if (!appendDefaultArguments(constructor, &arguments,
+                                cast->firstSourceLocation())) {
+      cast->type = nullptr;
+      return;
+    }
   }
 
   auto paren = ParenInitializerAST::create(
@@ -2632,11 +2669,12 @@ auto StandardConversion::selectListInitializationConstructor(
                                           initializationKind);
 }
 
-void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
+auto StandardConversion::appendDefaultArguments(FunctionSymbol* function,
                                                 List<ExpressionAST*>** list,
-                                                SourceLocation location) {
+                                                SourceLocation location)
+    -> bool {
   auto params = function->parameters();
-  if (params.empty() || !list) return;
+  if (params.empty() || !list) return true;
 
   auto tail = list;
   std::size_t argCount = 0;
@@ -2646,9 +2684,22 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
   }
 
   for (auto i = argCount; i < params.size(); ++i) {
+    if (auto outermostClass =
+            unit_->outermostClassOfUnparsedDefaultArgument(params[i])) {
+      error(location,
+            std::format("default argument of '{}' is used before the end of "
+                        "the class-specifier of '{}'",
+                        to_diag_string(function->name()),
+                        to_diag_string(outermostClass->name())));
+      return false;
+    }
     auto defaultArgument =
         ASTRewriter::requireDefaultArgument(unit_, params[i]);
     if (!defaultArgument) break;
+    if (params[i]->hasIllFormedDefaultArgument()) return false;
+    if (isUntypedAfterError(defaultArgument) &&
+        !isDependent(unit_, defaultArgument))
+      return false;
     *tail =
         make_list_node<ExpressionAST>(arena_, defaultArgument->clone(arena_));
     auto sequence =
@@ -2662,6 +2713,7 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
     if (checker_) checker_->evaluateDefaultInitializer((*tail)->value);
     tail = &(*tail)->next;
   }
+  return true;
 }
 
 auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)
@@ -2772,6 +2824,9 @@ void StandardConversion::recordUserDefinedConversion(
   ASTRewriter::requireFunctionDefinition(unit_, function);
 
   if (function->isConstructor()) {
+    if (checker_)
+      checker_->checkConstructorAccess(function, function->enclosingClass(),
+                                       cast->firstSourceLocation());
     materializeConstructorArguments(cast, function);
     return;
   }

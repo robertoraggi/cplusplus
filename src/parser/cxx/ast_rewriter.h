@@ -33,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -249,8 +250,8 @@ class [[nodiscard]] ASTRewriter {
   static auto completedSymbolType(TranslationUnit* unit, Symbol* symbol)
       -> const Type*;
 
-  static void completeStaticDataMemberType(TranslationUnit* unit,
-                                           FieldSymbol* field);
+  static void instantiateStaticDataMemberDefinition(TranslationUnit* unit,
+                                                    Symbol* member);
 
   void setInstantiatingFunctionTemplateSpecialization(bool value) {
     instantiatingFunctionTemplateSpecialization_ = value;
@@ -264,6 +265,9 @@ class [[nodiscard]] ASTRewriter {
 
   static void attachPatternDefinition(TranslationUnit* unit,
                                       FunctionSymbol* function);
+
+  static void attachPatternDefinition(TranslationUnit* unit,
+                                      VariableSymbol* variable);
 
   [[nodiscard]] static auto evaluateSpecializationConstraints(
       TranslationUnit* unit, FunctionSymbol* symbol, FunctionSymbol* primary)
@@ -300,6 +304,11 @@ class [[nodiscard]] ASTRewriter {
       -> bool;
 
  private:
+  static void requireCompleteDefinitionType(TranslationUnit* unit,
+                                            std::string_view role,
+                                            const Type* type,
+                                            SourceLocation location);
+
   [[nodiscard]] auto instantiateSeparately(ExpressionAST* pattern,
                                            Symbol* owner,
                                            std::string_view construct)
@@ -510,7 +519,8 @@ class [[nodiscard]] ASTRewriter {
   auto declaratorChunk(DeclaratorChunkAST* ast) -> DeclaratorChunkAST*;
   auto unqualifiedId(UnqualifiedIdAST* ast) -> UnqualifiedIdAST*;
   auto nestedNameSpecifier(NestedNameSpecifierAST* ast,
-                           ClassSymbol* memberScope = nullptr)
+                           ClassSymbol* memberScope = nullptr,
+                           bool qualifiesDestructor = false)
       -> NestedNameSpecifierAST*;
   auto functionBody(FunctionBodyAST* ast) -> FunctionBodyAST*;
   [[nodiscard]] auto enterBlock(BlockSymbol* pattern) -> BlockSymbol*;
@@ -771,6 +781,8 @@ class [[nodiscard]] ASTRewriter {
                         std::span<LambdaCaptureAST* const> instances);
 
   void remapEnclosingClassPatterns(ScopeSymbol* scope);
+  void declareVariableSpecialization(VariableSymbol* primary,
+                                     VariableSymbol* instance);
   void remapEnclosingClasses(ClassSymbol* patternClass,
                              ClassSymbol* instanceClass);
 
@@ -782,6 +794,7 @@ class [[nodiscard]] ASTRewriter {
   struct MemberTemplateInstantiation;
   struct Instantiate;
   struct OutOfClassMemberDefinitions;
+  struct PendingMemberInstantiations;
 
   [[nodiscard]] static auto enclosingNonClassScope(Symbol* symbol)
       -> ScopeSymbol*;

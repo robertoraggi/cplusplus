@@ -109,6 +109,7 @@ void CxxServerHost::process(CxxDocument& document, std::string source,
 
   if (!document.isCancelled()) {
     auto config = document.parserConfiguration();
+    config.endsTranslationUnit = !preprocessor->preambleOnly();
     if (unit->hasAdoptedPrefix()) {
       unit->resume(config);
     } else {

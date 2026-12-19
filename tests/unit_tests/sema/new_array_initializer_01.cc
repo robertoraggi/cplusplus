@@ -82,9 +82,7 @@ void bad(int n) {
   auto e12 = new NoDef[0]();  // expected-error {{no matching constructor for initialization of 'NoDef'}}
   auto e13 = new NoDef[0];  // expected-error {{no matching constructor for initialization of 'NoDef'}}
   auto e14 = new Exp[](1);  // expected-error {{no viable conversion from 'int' to 'Exp'}}
-  // expected-error@-1 {{cannot initialize array element of type 'Exp' with expression of type 'int'}}
   auto e15 = new Exp[]{1};  // expected-error {{no viable conversion from 'int' to 'Exp'}}
-  // expected-error@-1 {{cannot initialize array element of type 'Exp' with expression of type 'int'}}
   (void)e1; (void)e2; (void)e3; (void)e4; (void)e5; (void)e6; (void)e7;
   (void)e8; (void)e9; (void)e10; (void)e11; (void)e12; (void)e13; (void)e14;
   (void)e15;

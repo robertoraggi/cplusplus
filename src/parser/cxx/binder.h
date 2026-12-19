@@ -108,6 +108,9 @@ class Binder {
 
   void assignDiscriminator(Symbol* symbol);
 
+  [[nodiscard]] static auto writtenDefaultArgumentOwner(Symbol* parameter)
+      -> Symbol*;
+
   class InitializerGuard {
    public:
     InitializerGuard(Binder* binder, Symbol* owner);
@@ -294,6 +297,8 @@ class Binder {
       -> bool;
 
   void recordVariableDefinition(VariableSymbol* variable);
+  void checkOutOfClassMemberRedeclaration(VariableSymbol* variable,
+                                          const Decl& decl);
 
   void recordStaticDataMemberDefinition(FieldSymbol* field,
                                         VariableSymbol* definition);
@@ -549,6 +554,8 @@ class Binder {
 
   void complete(ConstevalBlockDeclarationAST* ast,
                 LambdaExpressionAST* expression);
+  void checkDefaultArgument(ParameterSymbol* parameter);
+  void checkLocalClassMember(Symbol* member, AST* region);
   void resolveDeferredCaptures(FunctionSymbol* callOperator,
                                CompoundStatementAST* body);
   [[nodiscard]] auto declareClosureMemberFunction(ClassSymbol* classSymbol,
@@ -606,6 +613,9 @@ class Binder {
 
   [[nodiscard]] auto resolveNestedNameSpecifier(Symbol* symbol) -> Symbol*;
 
+  [[nodiscard]] static auto enclosingNestedNameSpecifier(
+      NestedNameSpecifierAST* ast) -> NestedNameSpecifierAST*;
+
   [[nodiscard]] auto nestedNameSpecifierComponentError(
       NestedNameSpecifierAST* prefix, Symbol* found,
       const Identifier* identifier, bool ambiguous) const
@@ -656,10 +666,6 @@ class Binder {
   void disableAccessControlForUnsupportedFriend(
       NestedNameSpecifierAST* nestedNameSpecifier,
       ClassSymbol* befriendingClass);
-
-  [[nodiscard]] auto getSpecializedFunctionTemplate(
-      ScopeSymbol* scope, const Name* name,
-      TemplateDeclarationAST* templateHead) -> FunctionSymbol*;
 
   [[nodiscard]] auto getFunction(
       ScopeSymbol* scope, const Name* name, const Type* type,
@@ -757,8 +763,33 @@ class Binder {
   [[nodiscard]] auto scopeForBlockDecl(ScopeSymbol* scope) const
       -> ScopeSymbol*;
 
+  void nameDeclarations(UsingDeclarationSymbol* usingDeclaration,
+                        Symbol* target);
+
   void injectUsing(ScopeSymbol* scope, const Name* name, Symbol* target,
                    SourceLocation loc);
+
+  [[nodiscard]] static auto delimitsFunctionScope(ScopeSymbol* scope) -> bool;
+
+  [[nodiscard]] static auto enclosingFunctionScope(ScopeSymbol* scope)
+      -> ScopeSymbol*;
+
+  [[nodiscard]] static auto enclosingLambda(ScopeSymbol* scope)
+      -> LambdaSymbol*;
+
+  void recordLambdaContext(LambdaSymbol* lambda);
+
+  [[nodiscard]] static auto introducingFunctionScope(Symbol* entity) -> Symbol*;
+
+  [[nodiscard]] auto lambdaThisType(LambdaSymbol* lambda) -> const Type*;
+
+  [[nodiscard]] auto memberFunctionThisType(FunctionSymbol* function)
+      -> const Type*;
+
+  [[nodiscard]] auto isThisOdrUsable(ScopeSymbol* scope) -> bool;
+
+  [[nodiscard]] auto thisCaptureType(LambdaSymbol* lambda, SourceLocation loc)
+      -> const Type*;
 
   [[nodiscard]] auto lookupCaptureName(ScopeSymbol* scope, const Name* name)
       -> Symbol*;
@@ -921,10 +952,16 @@ class Binder {
   [[nodiscard]] auto admitsSpecifierOn(Symbol* declared,
                                        TokenKind keyword) const -> bool;
   void reportMisplacedSpecifier(SourceLocation location, TokenKind keyword);
+  [[nodiscard]] static auto isStorageClassSpecifier(TokenKind keyword) -> bool;
 
   void declareInitCapturesInLambdaScope(LambdaExpressionAST* ast);
 
   void bindSimpleCaptures(LambdaExpressionAST* ast);
+  void checkCapturesOutsideBlockScope(LambdaExpressionAST* ast);
+  [[nodiscard]] static auto localEntityName(Symbol* entity) -> std::string;
+  [[nodiscard]] auto permitsCaptureDefault(LambdaSymbol* lambda) const -> bool;
+  [[nodiscard]] static auto isLookedThroughForCaptures(ScopeSymbol* scope)
+      -> bool;
 
   struct CopyCapture {
     LambdaExpressionAST* lambda = nullptr;
@@ -973,6 +1010,9 @@ class Binder {
 
   [[nodiscard]] auto functionParameterScope(ScopeSymbol* scope) const
       -> ScopeSymbol*;
+
+  [[nodiscard]] auto functionWhoseBodyContains(ScopeSymbol* scope) const
+      -> FunctionSymbol*;
 
   [[nodiscard]] auto declarePredefinedVariable(ScopeSymbol* owner,
                                                const Identifier* name,
@@ -1062,6 +1102,26 @@ class Binder {
   [[nodiscard]] auto enumerationCandidates(ScopeSymbol* qualifyingScope,
                                            const Name* name)
       -> std::vector<Symbol*>;
+
+  [[nodiscard]] auto declaredObjectType(const Type* type,
+                                        const DeclSpecs& specs) const
+      -> const Type*;
+
+  [[nodiscard]] auto conflictsWithDeclaredType(const Type* declaredType,
+                                               const Type* redeclaredType) const
+      -> bool;
+
+  [[nodiscard]] auto conflictsWithDeclaredReturnType(
+      FunctionSymbol* previous, FunctionSymbol* redeclaration) const -> bool;
+
+  [[nodiscard]] static auto nominableScopes(ScopeSymbol* scope)
+      -> std::vector<ScopeSymbol*>;
+  [[nodiscard]] static auto scopeDeclaringVariable(
+      NamespaceSymbol* namespaceSymbol, const Name* name) -> ScopeSymbol*;
+  void reportNoCorrespondingDeclaration(SourceLocation location,
+                                        const Name* name, ScopeSymbol* scope);
+  void reportOutOfClassMemberRedeclaration(SourceLocation location,
+                                           const Name* name);
 
   struct EnumerationHead {
     const Type* underlyingType = nullptr;

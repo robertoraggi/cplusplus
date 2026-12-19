@@ -295,9 +295,11 @@ auto ASTRewriter::parameterDeclarationClause(ParameterDeclarationClauseAST* ast)
 
   binder().bind(copy);
 
-  if (ast->functionParametersSymbol)
-    copy->functionParametersSymbol->setCvQualifiers(
-        ast->functionParametersSymbol->cvQualifiers());
+  if (auto parameters = ast->functionParametersSymbol) {
+    copy->functionParametersSymbol->setCvQualifiers(parameters->cvQualifiers());
+    copy->functionParametersSymbol->setDeclaresImplicitObjectMemberFunction(
+        parameters->declaresImplicitObjectMemberFunction());
+  }
 
   auto _ = Binder::ScopeGuard(&binder_);
 
@@ -518,8 +520,8 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
         auto templateVariable = symbol_cast<VariableSymbol>(ast->symbol);
         if (!addSymbolToParentScope &&
             instantiatesVariableTemplate(templateVariable, decl)) {
-          templateVariable->canonical()->addSpecialization(
-              unit_, templateArguments(), variableSymbol);
+          declareVariableSpecialization(templateVariable->canonical(),
+                                        variableSymbol);
           specialization = variableSymbol;
         }
       }
@@ -572,10 +574,6 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
 
     if (canDeferInitializer) {
       addSymbolRemap(ast->symbol, copy->symbol);
-      if (fieldSymbol->isConstexpr())
-        fieldSymbol->setType(
-            unit_->typeTraits().add_const(fieldSymbol->type()));
-
       fieldSymbol->setPendingInitializer(
           pendingInstantiationOf(ast, copy, binder_.scope()));
       return copy;
@@ -590,9 +588,6 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   if (defersSpecializationInitializer(unit_, specialization, ast,
                                       declSpecs.typeSpecifier(),
                                       binder_.scope())) {
-    if (specialization->isConstexpr())
-      specialization->setType(
-          unit_->typeTraits().add_const(specialization->type()));
     specialization->setPendingInitializer(
         pendingInstantiationOf(ast, copy, binder_.scope()));
     binder_.recordVariableDefinition(specialization);
@@ -627,6 +622,19 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   }
 
   return copy;
+}
+
+void ASTRewriter::declareVariableSpecialization(VariableSymbol* primary,
+                                                VariableSymbol* instance) {
+  auto declared = symbol_cast<VariableSymbol>(
+      primary->findSpecialization(unit_, templateArguments()));
+  if (!declared) {
+    primary->addSpecialization(unit_, templateArguments(), instance);
+    return;
+  }
+  instance->restoreSpecializationInfo(primary,
+                                      declared->templateSpecializationIndex());
+  (void)binder_.mergeVariableRedeclaration(declared, instance);
 }
 
 void ASTRewriter::completePendingFieldInitializers(std::size_t mark) {

@@ -279,6 +279,8 @@ auto Codegen::symbolLinkage(Symbol* symbol) const -> ir::Linkage {
   if (options_.runsAlwaysInliner && hasInlineOnlyDefinition(symbol))
     return ir::Linkage::AvailableExternally;
   if (hasVagueEmission(symbol)) return ir::Linkage::LinkOnceODR;
+  if (traits.is_constexpr_static_data_member_redeclaration(symbol))
+    return ir::Linkage::WeakODR;
   return ir::Linkage::External;
 }
 
@@ -1777,6 +1779,7 @@ void Codegen::pushCleanupEntry(CleanupScope& scope, CleanupScope::Entry entry) {
 
 void Codegen::pushCleanup() {
   auto& scope = cleanupStack_.emplace_back();
+  scope.version = nextCleanupSequence_++;
   if (auto observer = options_.sourceObserver)
     scope.sourceScope = observer->beginLifetime();
 }
@@ -1831,6 +1834,7 @@ void Codegen::resolveCleanupGotos() {
 void Codegen::pushFullExpressionCleanup() {
   auto& scope = cleanupStack_.emplace_back();
   scope.isFullExpression = true;
+  scope.version = nextCleanupSequence_++;
   if (auto observer = options_.sourceObserver)
     scope.sourceScope = observer->beginLifetime();
   scope.region = emitter_.beginCleanupRegion();
@@ -1874,10 +1878,31 @@ void Codegen::removeCleanup(ir::ValueRef address,
     for (auto it = scope.entries.end(); it != scope.entries.begin();) {
       --it;
       if (it->address != address || it->destructor != destructor) continue;
-      scope.entries.erase(it);
+      eraseCleanupEntry(scope, it);
       return;
     }
   }
+}
+
+void Codegen::eraseCleanupEntry(
+    CleanupScope& scope, std::vector<CleanupScope::Entry>::iterator entry) {
+  if (std::next(entry) != scope.entries.end())
+    scope.version = nextCleanupSequence_++;
+  scope.entries.erase(entry);
+}
+
+void Codegen::insertCleanupEntry(CleanupScope& scope,
+                                 CleanupScope::Entry entry) {
+  auto position = std::ranges::upper_bound(scope.entries, entry.sequence, {},
+                                           &CleanupScope::Entry::sequence);
+  if (position != scope.entries.end()) scope.version = nextCleanupSequence_++;
+  scope.entries.insert(position, std::move(entry));
+}
+
+auto Codegen::hasCleanups() const -> bool {
+  return std::ranges::any_of(cleanupStack_, [](const CleanupScope& scope) {
+    return !scope.entries.empty();
+  });
 }
 
 auto Codegen::cleanupFunction(const CleanupCallee& callee) -> ir::FunctionRef {
@@ -1897,14 +1922,13 @@ void Codegen::emitCleanupDestructorCall(SourceLocation loc,
   if (!parameters.empty()) arguments.push_back(address);
   arguments.insert(arguments.end(), cleanup.additionalArguments.begin(),
                    cleanup.additionalArguments.end());
-  (void)emitCallWithUnwind(
-      loc,
-      {.callee = functionName(destructor),
-       .arguments = arguments,
-       .results = results,
-       .parameters = cleanup.parameters,
-       .variadicCalleeType = cleanup.variadicCalleeType},
-      isNonThrowingCall(cleanup.destructor.function, nullptr));
+  (void)emitCallWithUnwind(loc,
+                           {.callee = functionName(destructor),
+                            .arguments = arguments,
+                            .results = results,
+                            .parameters = cleanup.parameters,
+                            .variadicCalleeType = cleanup.variadicCalleeType},
+                           isNonThrowingCleanup(cleanup.destructor));
 }
 
 void Codegen::emitCleanupCall(SourceLocation loc,
@@ -1916,7 +1940,7 @@ void Codegen::emitCleanupCall(SourceLocation loc,
                              ? SyntheticSourceContext::ArrayCleanup
                              : SyntheticSourceContext::Destructor};
   const auto terminatesOnException =
-      exceptional && !isNonThrowingCall(cleanup.destructor.function, nullptr);
+      exceptional && !isNonThrowingCleanup(cleanup.destructor);
   if (cleanup.elementCount <= 1 && !cleanup.initializedCount) {
     removeCleanup(cleanup.address, cleanup.destructor);
     if (terminatesOnException)
@@ -1943,6 +1967,7 @@ void Codegen::emitCleanupCall(SourceLocation loc,
     });
     if (entry == scope.entries.end()) continue;
     entry->initializedCount = count;
+    scope.version = nextCleanupSequence_++;
     break;
   }
   auto condition = newBlock();
@@ -2148,11 +2173,12 @@ void Codegen::emitArrayDestruction(SourceLocation loc, ir::ValueRef address,
 
 void Codegen::emitSubobjectConstruction(
     SourceLocation loc, ir::ValueRef address, const ClassSubobjectShape& shape,
-    bool completeObject, const std::function<void(ir::ValueRef)>& body) {
+    bool completeObject, bool virtualBase,
+    const std::function<void(ir::ValueRef)>& body) {
   if (!unit_->config().exceptionsEnabled || shape.elementCount == 1 ||
       traits.has_trivial_destructor(shape.elementType)) {
     forEachSubobjectElement(loc, address, shape, false, body);
-    addSubobjectCleanup(loc, address, shape, completeObject);
+    addSubobjectCleanup(loc, address, shape, completeObject, true, virtualBase);
     return;
   }
   auto count = beginConstructionRange(loc, address, shape, completeObject);
@@ -2212,12 +2238,11 @@ void Codegen::addTemporaryCleanup(ir::ValueRef address, const Type* type) {
 void Codegen::cancelCleanup(ir::ValueRef address) {
   if (!address) return;
 
-  for (auto i = cleanupStack_.size(); i > 0; --i) {
-    auto& entries = cleanupStack_[i - 1].entries;
-    auto found =
-        std::ranges::find(entries, address, &CleanupScope::Entry::address);
-    if (found == entries.end()) continue;
-    entries.erase(found);
+  for (auto& scope : std::views::reverse(cleanupStack_)) {
+    auto found = std::ranges::find(scope.entries, address,
+                                   &CleanupScope::Entry::address);
+    if (found == scope.entries.end()) continue;
+    eraseCleanupEntry(scope, found);
     return;
   }
 }
@@ -2321,6 +2346,8 @@ auto Codegen::subobjectType(Symbol* subobject) const -> const Type* {
   if (auto field = symbol_cast<FieldSymbol>(subobject)) return field->type();
   if (auto base = symbol_cast<BaseClassSymbol>(subobject))
     return base->symbol() ? base->symbol()->type() : nullptr;
+  if (auto classSymbol = symbol_cast<ClassSymbol>(subobject))
+    return classSymbol->type();
   return nullptr;
 }
 
@@ -2356,15 +2383,17 @@ auto Codegen::subobjectIndex(ClassSymbol* classSymbol, Symbol* subobject) const
 auto Codegen::subobjectAddress(SourceLocation loc, ir::ValueRef objectPtr,
                                ClassSymbol* classSymbol, Symbol* subobject)
     -> ir::ValueRef {
+  if (auto virtualBase = virtual_base_subobject_class(subobject)) {
+    auto layout = classSymbol->layout();
+    auto info = layout ? layout->getVirtualBaseInfo(virtualBase) : std::nullopt;
+    if (!info) return {};
+    return subobjectAddress(loc, objectPtr, virtualBase, info->offset);
+  }
+
   if (auto base = symbol_cast<BaseClassSymbol>(subobject)) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
-    auto layout = classSymbol->layout();
-    if (!baseClass || !layout) return {};
-    if (!base->isVirtual())
-      return baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
-    auto info = layout->getVirtualBaseInfo(baseClass);
-    if (!info) return {};
-    return subobjectAddress(loc, objectPtr, baseClass, info->offset);
+    if (!baseClass || !classSymbol->layout()) return {};
+    return baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
   }
 
   auto type = subobjectType(subobject);
@@ -2480,13 +2509,13 @@ void Codegen::emitSubobjectDefaultConstruction(SourceLocation loc,
 
   const auto completeObject = symbol_cast<FieldSymbol>(subobject) != nullptr;
 
-  emitSubobjectConstruction(
-      loc, subobjectPtr, *shape, completeObject, [&](ir::ValueRef element) {
-        auto fullExpression = FullExpression{*this, loc};
-        (void)emitCtorCall(loc, defaultConstructor, element,
-                           defaultArguments(defaultConstructor, 0),
-                           completeObject);
-      });
+  auto construct = [&](ir::ValueRef element) {
+    auto fullExpression = FullExpression{*this, loc};
+    (void)emitCtorCall(loc, defaultConstructor, element,
+                       defaultArguments(defaultConstructor, 0), completeObject);
+  };
+  emitSubobjectConstruction(loc, subobjectPtr, *shape, completeObject, false,
+                            construct);
 }
 
 Codegen::LifetimeExtension::LifetimeExtension(
@@ -2592,12 +2621,13 @@ void Codegen::LifetimeExtension::extend(ExpressionAST* expression,
 void Codegen::LifetimeExtension::relocateCleanup(ir::ValueRef address) {
   if (!targetScope_ || !address) return;
   for (auto i = gen_.cleanupStack_.size(); i > *targetScope_ + 1; --i) {
-    auto& entries = gen_.cleanupStack_[i - 1].entries;
-    auto found =
-        std::ranges::find(entries, address, &CleanupScope::Entry::address);
-    if (found == entries.end()) continue;
-    gen_.cleanupStack_[*targetScope_].entries.push_back(std::move(*found));
-    entries.erase(found);
+    auto& scope = gen_.cleanupStack_[i - 1];
+    auto found = std::ranges::find(scope.entries, address,
+                                   &CleanupScope::Entry::address);
+    if (found == scope.entries.end()) continue;
+    gen_.insertCleanupEntry(gen_.cleanupStack_[*targetScope_],
+                            std::move(*found));
+    gen_.eraseCleanupEntry(scope, found);
     return;
   }
 }
@@ -3185,7 +3215,7 @@ auto Codegen::emitMemberFunctionPointerValue(
 
 auto Codegen::computeFunctionSignature(FunctionSymbol* functionSymbol)
     -> ir::TypeRef {
-  const auto functionType = type_cast<FunctionType>(functionSymbol->type());
+  const auto functionType = loweredFunctionType(functionSymbol);
   if (!functionType) return {};
   return computeFunctionSignature(functionType, functionSymbol);
 }
@@ -3226,6 +3256,16 @@ auto Codegen::isPassedWidenedToInt(const Type* integerType) const -> bool {
   }
   return !traits.is_same(traits.promoted_integer_type(integerType),
                          integerType);
+}
+
+auto Codegen::loweredFunctionType(FunctionSymbol* function) const
+    -> const FunctionType* {
+  auto type = type_cast<FunctionType>(function->type());
+  if (!type || !function->omitsInheritedConstructorInvocation()) return type;
+  return control()->getFunctionType(type->returnType(), {},
+                                    /*isVariadic=*/false, type->cvQualifiers(),
+                                    type->refQualifier(),
+                                    type->exceptionSpecification());
 }
 
 auto Codegen::computeFunctionAbi(const FunctionType* functionType,
@@ -3424,7 +3464,7 @@ auto Codegen::findOrCreateFunction(FunctionSymbol* functionSymbol)
     return it->second;
   }
 
-  const auto functionType = type_cast<FunctionType>(emittedSymbol->type());
+  const auto functionType = loweredFunctionType(emittedSymbol);
   if (!functionType) {
     return {};
   }
@@ -3579,7 +3619,7 @@ auto Codegen::findOrCreateSecondaryFunctionName(FunctionSymbol* functionSymbol,
     return existingFunc;
   }
 
-  const auto functionType = type_cast<FunctionType>(emittedSymbol->type());
+  const auto functionType = loweredFunctionType(emittedSymbol);
   if (!functionType) return {};
 
   auto functionAbi = computeFunctionAbi(functionType, emittedSymbol);
@@ -3894,8 +3934,9 @@ auto Codegen::findOrCreateGlobal(Symbol* symbol)
       needsRegionInit = true;
   }
 
-  if (isExternalOnly && linkageAttr == ir::Linkage::Weak) {
-    linkageAttr = ir::Linkage::ExternalWeak;
+  if (isExternalOnly) {
+    linkageAttr = linkageAttr == ir::Linkage::Weak ? ir::Linkage::ExternalWeak
+                                                   : ir::Linkage::External;
   }
 
   if (!initializer && !isExternalOnly && !needsRegionInit) {
@@ -4561,32 +4602,11 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
     emitter_.globalConstructor(loc, func);
   }
 
-  auto functionBodyGuard = ir::FunctionBodyGuard{emitter_, func};
+  auto scope = FunctionEmissionScope{*this, func};
 
   auto guardBlock = emitter_.createBlock(func);
-  auto entryBlock = guarded ? emitter_.createBlock(func) : guardBlock;
-  auto exitBlock = emitter_.createBlock(func);
-
-  ir::ValueRef exitValue;
-  std::unordered_map<Symbol*, ir::ValueRef> locals;
-  std::vector<CleanupScope> cleanupStack;
-  std::vector<ExceptionScope> exceptionScopes;
-  std::vector<CleanupLabel> cleanupLabels;
-  std::vector<CleanupGoto> cleanupGotos;
-  FunctionSymbol* functionSymbol = nullptr;
-  ir::ValueRef thisValue;
-
-  std::swap(function_, func);
-  std::swap(entryBlock_, entryBlock);
-  std::swap(exitBlock_, exitBlock);
-  std::swap(exitValue_, exitValue);
-  std::swap(locals_, locals);
-  std::swap(cleanupStack_, cleanupStack);
-  std::swap(exceptionScopes_, exceptionScopes);
-  std::swap(cleanupLabels_, cleanupLabels);
-  std::swap(cleanupGotos_, cleanupGotos);
-  std::swap(currentFunctionSymbol_, functionSymbol);
-  std::swap(thisValue_, thisValue);
+  entryBlock_ = guarded ? emitter_.createBlock(func) : guardBlock;
+  exitBlock_ = emitter_.createBlock(func);
 
   if (guarded) {
     emitter_.setInsertionBlock(guardBlock);
@@ -4633,18 +4653,6 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
 
   resolveCleanupGotos();
   emitter_.resolveFunctionControlFlow(function_);
-
-  std::swap(function_, func);
-  std::swap(entryBlock_, entryBlock);
-  std::swap(exitBlock_, exitBlock);
-  std::swap(exitValue_, exitValue);
-  std::swap(locals_, locals);
-  std::swap(cleanupStack_, cleanupStack);
-  std::swap(exceptionScopes_, exceptionScopes);
-  std::swap(cleanupLabels_, cleanupLabels);
-  std::swap(cleanupGotos_, cleanupGotos);
-  std::swap(currentFunctionSymbol_, functionSymbol);
-  std::swap(thisValue_, thisValue);
 }
 
 auto Codegen::emitTodoStmt(SourceLocation location, std::string_view message)
@@ -4675,7 +4683,8 @@ auto Codegen::vtableSlotIndex(FunctionSymbol* function) -> int {
   if (auto definition = function->definition();
       definition && definition->vtableSlotIndex() >= 0)
     return definition->vtableSlotIndex();
-  return 0;
+  cxx_runtime_error(std::format("missing vtable slot for '{}'",
+                                to_diag_string(function->name())));
 }
 
 void Codegen::emitVTableOp(SourceLocation loc, std::string_view name,
@@ -4983,8 +4992,7 @@ void Codegen::emitCtorVtableInit(FunctionSymbol* functionSymbol,
   auto i8Type = emitter_.integerType(8);
   auto i8PtrType = emitter_.pointerType(i8Type);
   auto addressPointType = emitter_.pointerType(i8PtrType);
-  auto activeVTT = structorVTTValue_;
-  if (!activeVTT) activeVTT = vttParameter(functionSymbol);
+  auto activeVTT = vttParameter(functionSymbol);
   const auto usesVTT = activeVTT && requiresVTT(classSymbol) &&
                        !functionSymbol->isStructorVariant();
 
@@ -5170,6 +5178,7 @@ auto Codegen::takesVTTParameter(FunctionSymbol* function) const -> bool {
 auto Codegen::vttParameter(FunctionSymbol* function) -> ir::ValueRef {
   constexpr unsigned kVTTParameterIndex = 1;
   if (!entryBlock_ || !takesVTTParameter(function)) return {};
+  if (inlinedConstructor_) return inlinedConstructor_->vtt;
   return emitter_.blockParameter(entryBlock_, kVTTParameterIndex);
 }
 
@@ -5365,6 +5374,7 @@ auto Codegen::findOrCreateDsoHandle(SourceLocation loc) -> ir::GlobalRef {
       loc, {.name = name,
             .type = i8Type,
             .linkage = linkageAttr,
+            .visibility = ir::Visibility::Hidden,
             .isConstant = /*isConstant=*/false,
             .alignment =
                 static_cast<std::uint64_t>(alignmentAttr.integer.toUIntMax()),
@@ -5401,43 +5411,28 @@ void Codegen::emitGlobalVarDtorRegistration(Symbol* symbol, const Type* type,
                             .type = funcType,
                             .linkage = ir::Linkage::Internal});
 
-  auto functionBodyGuard = ir::FunctionBodyGuard{emitter_, thunkFunc};
+  {
+    auto scope = FunctionEmissionScope{*this, thunkFunc};
 
-  auto entryBlock = emitter_.createBlock(thunkFunc);
-  auto object = emitter_.addBlockParameter(entryBlock, i8PtrType, loc);
-  emitter_.setInsertionBlock(entryBlock);
+    entryBlock_ = emitter_.createBlock(thunkFunc);
+    auto object = emitter_.addBlockParameter(entryBlock_, i8PtrType, loc);
+    emitter_.setInsertionBlock(entryBlock_);
 
-  auto enclosingFunction = std::exchange(function_, thunkFunc);
-  auto enclosingEntry = std::exchange(entryBlock_, entryBlock);
-  auto enclosingExit = std::exchange(exitBlock_, ir::BlockRef{});
-  auto enclosingCleanups = std::exchange(cleanupStack_, {});
-  auto enclosingExceptions = std::exchange(exceptionScopes_, {});
-  auto enclosingLabels = std::exchange(cleanupLabels_, {});
-  auto enclosingGotos = std::exchange(cleanupGotos_, {});
-  auto enclosingSymbol = std::exchange(currentFunctionSymbol_, nullptr);
+    auto ptrType = emitter_.pointerType(convertType(type));
+    auto addr = threadLocal ? emitter_.bitcast(loc, ptrType, object)
+                            : emitter_.addressOfSymbol(
+                                  loc, ptrType, this->globalName(global));
 
-  auto ptrType = emitter_.pointerType(convertType(type));
-  auto addr = threadLocal ? emitter_.bitcast(loc, ptrType, object)
-                          : emitter_.addressOfSymbol(loc, ptrType,
-                                                     this->globalName(global));
+    if (traits.is_array(type)) {
+      auto count =
+          arrayElementCount(loc, type, convertType(control()->getSizeType()));
+      emitArrayDestruction(loc, addr, traits.remove_all_extents(type), count);
+    } else {
+      (void)emitCall(symbol->location(), dtor, {addr}, {});
+    }
 
-  if (traits.is_array(type)) {
-    auto count =
-        arrayElementCount(loc, type, convertType(control()->getSizeType()));
-    emitArrayDestruction(loc, addr, traits.remove_all_extents(type), count);
-  } else {
-    (void)emitCall(symbol->location(), dtor, {addr}, {});
+    emitter_.ret(loc, {});
   }
-
-  emitter_.ret(loc, {});
-  function_ = enclosingFunction;
-  entryBlock_ = enclosingEntry;
-  exitBlock_ = enclosingExit;
-  cleanupStack_ = std::move(enclosingCleanups);
-  exceptionScopes_ = std::move(enclosingExceptions);
-  cleanupLabels_ = std::move(enclosingLabels);
-  cleanupGotos_ = std::move(enclosingGotos);
-  currentFunctionSymbol_ = enclosingSymbol;
 
   emitter_.setModuleInsertionPoint(false);
 

@@ -388,6 +388,11 @@ struct GetDeclaratorType {
       }
     }
 
+    if (unit->language() == LanguageKind::kC) {
+      auto traits = unit->typeTraits();
+      returnType = traits.remove_cv(traits.remove_atomic(returnType));
+    }
+
     auto functionType = control()->getFunctionType(
         returnType, std::move(parameterTypes), isVariadic, cvQualifiers,
         refQualifier, exceptionSpecification);
@@ -784,6 +789,12 @@ auto Decl::location() const -> SourceLocation {
   if (bitfieldDeclarator) return bitfieldDeclarator->firstSourceLocation();
   if (declaratorId) return declaratorId->firstSourceLocation();
   return {};
+}
+
+auto Decl::nameLocation() const -> SourceLocation {
+  if (declaratorId && declaratorId->unqualifiedId)
+    return declaratorId->unqualifiedId->firstSourceLocation();
+  return location();
 }
 
 auto Decl::getName() const -> const Name* {

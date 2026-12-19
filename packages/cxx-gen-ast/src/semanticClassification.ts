@@ -284,14 +284,6 @@ export const bindings: Record<string, ClassBindings> = {
     },
   },
 
-  '::cxx::UsingDeclarationSymbol': {
-    introducedFunctions_: {
-      cls: 'R',
-      why:
-          'the functions named at the point of declaration, found on first use',
-    },
-  },
-
   '::cxx::LambdaSymbol': {
     flags_: {cls: 'D', why: 'the individual bit-fields are persisted'},
   },

@@ -157,8 +157,18 @@ namespace {
   return symbol_cast<ParameterSymbol>(closure_context_of(symbol->parent()));
 }
 
+struct ClosureInFunctionBody {
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const -> bool {
+    auto lambda = classSymbol->closureLambda();
+    return lambda && lambda->containingFunction() != nullptr;
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> bool { return false; }
+};
+
 [[nodiscard]] auto mangling_parent(Symbol* symbol) -> Symbol* {
   if (symbol_cast<ParameterSymbol>(closure_context_of(symbol))) return nullptr;
+  if (visit(ClosureInFunctionBody{}, symbol)) return nullptr;
 
   auto parent = enclosing_class_or_namespace(symbol);
 
@@ -1303,7 +1313,7 @@ auto ExternalNameEncoder::encode(Symbol* symbol) -> std::string {
                                ? StructorVariant::Deleting
                                : StructorVariant::Complete;
         functionSymbol = principal;
-      } else if (functionSymbol->completeObjectVariant()) {
+      } else if (isBaseObjectStructor(functionSymbol)) {
         structorVariant_ = StructorVariant::Base;
       }
     }
@@ -1440,6 +1450,13 @@ auto ExternalNameEncoder::encodeTypeInfo(const Type* type) -> std::string {
 
 auto ExternalNameEncoder::encodeTypeInfoName(const Type* type) -> std::string {
   return std::format("_ZTS{}", encode(type));
+}
+
+auto ExternalNameEncoder::isBaseObjectStructor(FunctionSymbol* function) const
+    -> bool {
+  if (!function->isStructor()) return false;
+  auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
+  return classSymbol && classSymbol->hasVirtualBaseSubobjects();
 }
 
 auto ExternalNameEncoder::needsInternalLinkageMarker(Symbol* symbol) const
@@ -1655,17 +1672,36 @@ auto ExternalNameEncoder::encodeLambdaSignature(FunctionSymbol* callOperator)
   return signature;
 }
 
-void ExternalNameEncoder::encodeLambdaSig(FunctionSymbol* callOperator) {
-  if (auto declaration = callOperator->templateDeclaration()) {
-    for (auto parameter : ListView{declaration->templateParameterList}) {
-      if (is_synthesized_template_parameter(parameter)) continue;
-      encodeTemplateParameterDeclaration(parameter, parameter);
-    }
-    encodeRequiresClause(declaration->requiresClause);
-  }
+auto ExternalNameEncoder::encodeLambdaSignature(LambdaSymbol* lambda)
+    -> std::string {
+  auto expression = lambda->declaration();
+  std::string signature;
+  std::swap(signature, out_);
+  encodeLambdaSig(expression ? expression->templateParameterList : nullptr,
+                  expression ? expression->templateRequiresClause : nullptr,
+                  lambda->type());
+  std::swap(signature, out_);
+  return signature;
+}
 
-  if (auto callOperatorType = type_cast<FunctionType>(callOperator->type()))
-    encodeBareFunctionType(callOperatorType, false);
+void ExternalNameEncoder::encodeLambdaSig(FunctionSymbol* callOperator) {
+  auto declaration = callOperator->templateDeclaration();
+  encodeLambdaSig(declaration ? declaration->templateParameterList : nullptr,
+                  declaration ? declaration->requiresClause : nullptr,
+                  callOperator->type());
+}
+
+void ExternalNameEncoder::encodeLambdaSig(
+    List<TemplateParameterAST*>* templateParameters,
+    RequiresClauseAST* requiresClause, const Type* functionType) {
+  for (auto parameter : ListView{templateParameters}) {
+    if (is_synthesized_template_parameter(parameter)) continue;
+    encodeTemplateParameterDeclaration(parameter, parameter);
+  }
+  encodeRequiresClause(requiresClause);
+
+  if (auto type = type_cast<FunctionType>(functionType))
+    encodeBareFunctionType(type, false);
 }
 
 void ExternalNameEncoder::encodeTemplateParameterDeclaration(

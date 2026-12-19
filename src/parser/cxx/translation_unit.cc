@@ -406,6 +406,8 @@ void TranslationUnit::adoptPrefix(SemanticArchiveRoots roots,
   // drained at the freeze boundary.
   pendingBodyCompletions_ = InsertionOrderedSet<FunctionSymbol*>{
       std::move(roots.pendingBodyCompletions)};
+  pendingVariableDefinitions_ = InsertionOrderedSet<VariableSymbol*>{
+      std::move(roots.pendingVariableDefinitions)};
   pendingMemberInstantiations_ = std::move(roots.pendingMemberInstantiations);
   pendingMemberInstantiationIndex_.clear();
   pendingMemberInstantiationIndex_.insert(pendingMemberInstantiations_.begin(),
@@ -468,6 +470,8 @@ auto TranslationUnit::semanticArchiveRoots() -> SemanticArchiveRoots {
   roots.prefixTokenCount = locationOfIndex(tokenCount()).index();
   roots.pendingBodyCompletions.assign(pendingBodyCompletions_.begin(),
                                       pendingBodyCompletions_.end());
+  roots.pendingVariableDefinitions.assign(pendingVariableDefinitions_.begin(),
+                                          pendingVariableDefinitions_.end());
   roots.pendingMemberInstantiations = pendingMemberInstantiations_;
   roots.instantiatedMemberClasses.assign(instantiatedMemberClasses_.begin(),
                                          instantiatedMemberClasses_.end());
@@ -735,6 +739,18 @@ auto TranslationUnit::takePendingBodyCompletions()
   return pending;
 }
 
+void TranslationUnit::addPendingVariableDefinition(VariableSymbol* variable) {
+  if (!variable) return;
+  pendingVariableDefinitions_.insert(variable->canonical());
+}
+
+auto TranslationUnit::takePendingVariableDefinitions()
+    -> std::vector<VariableSymbol*> {
+  auto pending = std::move(pendingVariableDefinitions_).take();
+  pendingVariableDefinitions_ = {};
+  return pending;
+}
+
 auto TranslationUnit::pendingBodyCompletionRequest(
     FunctionSymbol* function) const -> PendingBodyRequest {
   auto it = pendingBodyCompletionRequests_.find(function);
@@ -755,6 +771,23 @@ void TranslationUnit::markFunctionBodyParsed(
 auto TranslationUnit::isFunctionBodyUnparsed(
     FunctionDefinitionAST* definition) const -> bool {
   return definition && unparsedFunctionBodies_.contains(definition);
+}
+
+void TranslationUnit::markDefaultArgumentUnparsed(ParameterSymbol* parameter,
+                                                  ClassSymbol* outermostClass) {
+  if (parameter && outermostClass)
+    unparsedDefaultArguments_[parameter] = outermostClass;
+}
+
+void TranslationUnit::markDefaultArgumentParsed(ParameterSymbol* parameter) {
+  unparsedDefaultArguments_.erase(parameter);
+}
+
+auto TranslationUnit::outermostClassOfUnparsedDefaultArgument(
+    ParameterSymbol* parameter) const -> ClassSymbol* {
+  auto it = unparsedDefaultArguments_.find(parameter);
+  if (it == unparsedDefaultArguments_.end()) return nullptr;
+  return it->second;
 }
 
 namespace {

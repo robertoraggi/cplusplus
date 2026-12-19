@@ -1053,7 +1053,9 @@ auto IsDependent::operator()(ObjectLiteralExpressionAST* ast) -> bool {
   return false;
 }
 
-auto IsDependent::operator()(ThisExpressionAST* ast) -> bool { return false; }
+auto IsDependent::operator()(ThisExpressionAST* ast) -> bool {
+  return ast->type && isDependent(ast->type);
+}
 
 auto IsDependent::operator()(PackIndexExpressionAST* ast) -> bool {
   if (isDependentOperand(ast->packExpression)) return true;

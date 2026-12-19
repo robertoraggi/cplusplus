@@ -133,6 +133,10 @@ class TranslationUnit {
   [[nodiscard]] auto takePendingBodyCompletions()
       -> std::vector<FunctionSymbol*>;
 
+  void addPendingVariableDefinition(VariableSymbol* variable);
+  [[nodiscard]] auto takePendingVariableDefinitions()
+      -> std::vector<VariableSymbol*>;
+
   void addExplicitInstantiationDefinition(FunctionSymbol* function);
   [[nodiscard]] auto explicitInstantiationDefinitions() const
       -> const std::vector<FunctionSymbol*>&;
@@ -161,6 +165,12 @@ class TranslationUnit {
   [[nodiscard]] auto isFunctionBodyUnparsed(
       FunctionDefinitionAST* definition) const -> bool;
 
+  void markDefaultArgumentUnparsed(ParameterSymbol* parameter,
+                                   ClassSymbol* outermostClass);
+  void markDefaultArgumentParsed(ParameterSymbol* parameter);
+  [[nodiscard]] auto outermostClassOfUnparsedDefaultArgument(
+      ParameterSymbol* parameter) const -> ClassSymbol*;
+
   [[nodiscard]] auto isPotentiallyEvaluated() const -> bool {
     return potentiallyEvaluated_;
   }
@@ -184,7 +194,10 @@ class TranslationUnit {
   };
 
   [[nodiscard]] auto isOdrUseContext() const -> bool {
-    return potentiallyEvaluated_ && !templatedContext_ && !definitionsDeferred_;
+    return potentiallyEvaluated_ && !templatedContext_ &&
+           !definitionsDeferred_ && !isDefaultArgument() &&
+           deferredInitializer_ !=
+               DeferredInitializer::kDefaultMemberInitializer;
   }
 
   [[nodiscard]] auto requiresDefinitions() const -> bool {
@@ -659,6 +672,7 @@ class TranslationUnit {
   std::unordered_set<ClassSymbol*> pendingMemberInstantiationIndex_;
   std::unordered_set<ClassSymbol*> instantiatedMemberClasses_;
   InsertionOrderedSet<FunctionSymbol*> pendingBodyCompletions_;
+  InsertionOrderedSet<VariableSymbol*> pendingVariableDefinitions_;
   std::vector<RequiredDefinition> requiredDefinitions_;
   bool isExaminingRequiredDefinitions_ = false;
   std::unordered_map<FunctionSymbol*, PendingBodyRequest>
@@ -670,6 +684,7 @@ class TranslationUnit {
   std::vector<Symbol*> cLanguageLinkageEntities_;
   std::unordered_map<const Name*, Symbol*> cLanguageLinkageEntityIndex_;
   std::unordered_set<FunctionDefinitionAST*> unparsedFunctionBodies_;
+  std::unordered_map<ParameterSymbol*, ClassSymbol*> unparsedDefaultArguments_;
   std::unordered_map<Symbol*, ConstraintSatisfactionCache>
       constraintSatisfactionCaches_;
   PointerMap<UnqualifiedIdAST*, TemplateParametersSymbol*>

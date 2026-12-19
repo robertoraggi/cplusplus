@@ -38,6 +38,7 @@
 #include <vector>
 
 namespace cxx {
+class InitializedEntity;
 class TranslationUnit;
 struct BuiltinOperatorConversions;
 
@@ -122,6 +123,8 @@ class TypeChecker {
       -> FunctionSymbol*;
   void check_condition_declaration(ConditionExpressionAST* ast);
   void check_field_initializer(FieldSymbol* field);
+  [[nodiscard]] auto check_default_argument(ParameterSymbol* parameter)
+      -> ExpressionAST*;
   void check_mem_initializers(FunctionBodyAST* ast,
                               ArrayCopyPolicy arrayCopyPolicy =
                                   ArrayCopyPolicy::kBracedInitializerOnly);
@@ -130,16 +133,18 @@ class TypeChecker {
                               InitializationKind initializationKind);
   void check_list_initialization(const Type* type, ExpressionAST*& expression,
                                  InitializationKind initializationKind);
-  void append_default_arguments(FunctionSymbol* function,
-                                List<ExpressionAST*>** list,
-                                SourceLocation location);
+  [[nodiscard]] auto append_default_arguments(FunctionSymbol* function,
+                                              List<ExpressionAST*>** list,
+                                              SourceLocation location) -> bool;
 
   void checkConstructorAccess(FunctionSymbol* constructor,
+                              ClassSymbol* objectClass,
                               SourceLocation location);
   void checkDestructorAccess(FunctionSymbol* destructor,
-                             SourceLocation location);
+                             ClassSymbol* objectClass, SourceLocation location);
   void checkPotentiallyInvokedDestructor(const Type* type,
-                                         SourceLocation location);
+                                         SourceLocation location,
+                                         ClassSymbol* objectClass = nullptr);
   void checkTemporaryBoundToMember(FieldSymbol* field,
                                    ExpressionAST* initializer,
                                    std::string_view initializerKind,
@@ -147,15 +152,14 @@ class TypeChecker {
   void initializeBracedArgument(ExpressionAST*& argument,
                                 const Type* parameterType);
 
-  [[nodiscard]] auto check_delegating_initializer(
+  [[nodiscard]] auto check_class_initializer(
       const Type* targetType, ExpressionAST*& initializer,
-      SourceLocation location, List<ExpressionAST*>** argumentList)
+      SourceLocation location, List<ExpressionAST*>** argumentList = nullptr)
       -> FunctionSymbol*;
 
   [[nodiscard]] auto check_class_initializer(
-      const Type* targetType, ExpressionAST*& initializer,
-      SourceLocation location, List<ExpressionAST*>** argumentList = nullptr,
-      Symbol* subobject = nullptr) -> FunctionSymbol*;
+      const InitializedEntity& entity, ExpressionAST*& initializer,
+      List<ExpressionAST*>** argumentList) -> FunctionSymbol*;
 
   [[nodiscard]] auto deduceArrayType(const Type* type, Initializer initializer,
                                      bool allowEmptyBraced = false)
@@ -195,6 +199,9 @@ class TypeChecker {
 
   void applyImplicitConversion(const ImplicitConversionSequence& sequence,
                                ExpressionAST*& expr);
+
+  void convertInitializer(const ImplicitConversionSequence& conversion,
+                          ExpressionAST*& initializer);
 
   void diagnoseAmbiguousConversion(const ImplicitConversionSequence& sequence,
                                    ExpressionAST* expr);
@@ -324,7 +331,8 @@ class TypeChecker {
   [[nodiscard]] auto deducesReturnTypeAtInstantiation(
       ScopeSymbol* function, const Type* returnType) const -> bool;
 
-  void checkSpecialMemberAccess(FunctionSymbol* function, std::string_view kind,
+  void checkSpecialMemberAccess(FunctionSymbol* function,
+                                ClassSymbol* objectClass, std::string_view kind,
                                 SourceLocation location);
 
   struct Visitor;

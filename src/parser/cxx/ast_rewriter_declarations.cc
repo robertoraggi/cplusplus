@@ -35,6 +35,22 @@
 #include <cxx/type_checker.h>
 
 namespace cxx {
+
+namespace {
+
+struct InstantiatesDefaultArgumentsWithDeclaration {
+  [[nodiscard]] auto operator()(LambdaSymbol*) const -> bool { return true; }
+
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const -> bool {
+    if (classSymbol->isClosureType()) return false;
+    return classSymbol->isLocalClass();
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> bool { return false; }
+};
+
+}  // namespace
+
 struct ASTRewriter::DeclarationVisitor : VisitorBase {
   TemplateDeclarationAST* templateHead = nullptr;
 
@@ -217,6 +233,7 @@ auto ASTRewriter::functionBody(FunctionBodyAST* ast) -> FunctionBodyAST* {
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
   auto copy = visit(FunctionBodyVisitor{*this}, ast);
   binder_.finishAutoReturnType(function, copy);
+  binder_.checkLocalClassMember(function, copy);
   return copy;
 }
 
@@ -683,8 +700,6 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   if (rewrite.shouldStopSubstitution()) return nullptr;
 
   auto declaratorDecl = Decl{declSpecifierListCtx, copy->declarator};
-  auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,
-                                          declSpecifierListCtx.type());
 
   copy->requiresClause = rewrite.requiresClause(ast->requiresClause);
   declaratorDecl.trailingRequiresClause = copy->requiresClause;
@@ -719,7 +734,9 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
       !isFunctionTemplateSpecialization &&
       !(ast->symbol && ast->symbol->canonical()->isFriend())) {
     functionSymbol = binder()->getFunction(
-        binder()->scope(), declaratorDecl.getName(), declaratorType,
+        binder()->scope(), declaratorDecl.getName(),
+        getDeclaratorType(translationUnit(), copy->declarator,
+                          declaratorDecl.getReturnType(binder()->scope())),
         functionTemplateHead, copy->requiresClause);
   }
   if (!functionSymbol) {
@@ -1081,10 +1098,16 @@ auto ASTRewriter::DeclarationVisitor::operator()(ParameterDeclarationAST* ast)
     }
   }
 
-  const auto defersDefaultArgument =
+  const auto hasFunctionDefaultArgument =
       hasDefaultArgument && !inTemplateParameters;
+  const auto instantiatesWithDeclaration =
+      hasFunctionDefaultArgument &&
+      visit(InstantiatesDefaultArgumentsWithDeclaration{},
+            binder()->scope()->parent());
+  const auto defersDefaultArgument =
+      hasFunctionDefaultArgument && !instantiatesWithDeclaration;
 
-  if (defaultArgument && !defersDefaultArgument) {
+  if (defaultArgument && inTemplateParameters) {
     auto _ = Binder::ScopeGuard{binder()};
     binder()->setScope(defaultArgumentScope);
     TranslationUnit::ImmediateFunctionContextScope templateArgument{
@@ -1101,6 +1124,21 @@ auto ASTRewriter::DeclarationVisitor::operator()(ParameterDeclarationAST* ast)
   if (defersDefaultArgument && parameter) {
     parameter->setPendingDefaultArgument(
         rewrite.pendingInstantiationOf(ast, copy, defaultArgumentScope));
+  }
+
+  if (instantiatesWithDeclaration && parameter) {
+    auto _ = Binder::ScopeGuard{binder()};
+    binder()->setScope(defaultArgumentScope);
+    OutsideImmediateContextScope outsideImmediateContext{translationUnit()};
+    TranslationUnit::DeferredInitializerScope deferredInitializer{
+        translationUnit(), parameter};
+    Binder::InitializerGuard initializerGuard{
+        binder(), Binder::writtenDefaultArgumentOwner(parameter)};
+    copy->expression = rewrite.instantiateSeparately(
+        ASTRewriter::patternDefaultArgument(translationUnit(), ast), parameter,
+        "default argument");
+    parameter->setDefaultArgument(copy->expression);
+    binder()->checkDefaultArgument(parameter);
   }
 
   rewrite.associatePendingExceptionSpecifiers(

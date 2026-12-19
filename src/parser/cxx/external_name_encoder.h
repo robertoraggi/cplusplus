@@ -70,12 +70,15 @@ class ExternalNameEncoder {
   [[nodiscard]] auto encodeTypeInfoName(const Type* type) -> std::string;
   [[nodiscard]] auto encodeLambdaSignature(FunctionSymbol* callOperator)
       -> std::string;
+  [[nodiscard]] auto encodeLambdaSignature(LambdaSymbol* lambda) -> std::string;
 
  private:
   [[nodiscard]] auto encodeSpecialName(std::string_view prefix, Symbol* symbol)
       -> std::string;
   [[nodiscard]] auto encodeFunction(FunctionSymbol* function) -> std::string;
   [[nodiscard]] auto needsInternalLinkageMarker(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto isBaseObjectStructor(FunctionSymbol* function) const
+      -> bool;
   [[nodiscard]] auto isUnmangledData(Symbol* symbol) -> bool;
 
   [[nodiscard]] auto encodeData(Symbol* symbol) -> std::string;
@@ -134,6 +137,9 @@ class ExternalNameEncoder {
   [[nodiscard]] auto encodeUnresolvedType(NestedNameSpecifierAST* nns) -> bool;
   void encodeFunctionSignature(FunctionSymbol* function);
   void encodeLambdaSig(FunctionSymbol* callOperator);
+  void encodeLambdaSig(List<TemplateParameterAST*>* templateParameters,
+                       RequiresClauseAST* requiresClause,
+                       const Type* functionType);
   void encodeConstValue(const Type* type, const ConstValue& value);
   void encodeLiteralValue(const Type* type, const ConstValue& value);
   template <typename Float>

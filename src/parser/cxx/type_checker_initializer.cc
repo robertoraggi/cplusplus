@@ -541,6 +541,7 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
     if (var->templateParameters()) return;
   if (isDependent(ctx.unit, var->type())) return;
   if (isDependent(ctx.unit, var->initializer())) return;
+  if (isUntypedAfterError(var->initializer())) return;
   if (var->isConstexpr())
     ctx.error(location, "constexpr variable must be initialized");
   if (var->isConstinit() && (initializer || var->constructor()))
@@ -771,6 +772,35 @@ void TypeChecker::check_condition_declaration(ConditionExpressionAST* ast) {
   ast->valueCategory = ValueCategory::kLValue;
 }
 
+auto TypeChecker::check_default_argument(ParameterSymbol* parameter)
+    -> ExpressionAST* {
+  if (!parameter || !parameter->type()) return nullptr;
+  auto defaultArgument = parameter->defaultArgument();
+  if (!defaultArgument || isUntypedAfterError(defaultArgument)) return nullptr;
+  if (isDependent(unit_, parameter->type())) return nullptr;
+  if (isDependent(unit_, defaultArgument)) return nullptr;
+
+  auto initializer = defaultArgument->clone(unit_->arena());
+  TranslationUnit::DeferredInitializerScope deferredInitializer{unit_,
+                                                                parameter};
+  InitContext ctx{*this};
+  auto entity = InitializedEntity::parameter(
+      parameter->type(), parameter, defaultArgument->firstSourceLocation());
+  CapturingDiagnosticsScope diagnostics{unit_};
+  diagnostics.forwardToPreviousClient();
+  auto result = initialize(ctx, entity, InitializationKind::kCopyInitialization,
+                           initializer);
+  diagnostics.finish();
+  auto isError = [](const Diagnostic& diagnostic) {
+    return diagnostic.severity() == Severity::Error;
+  };
+  if (result.status != InitializationStatus::kFailed &&
+      !std::ranges::any_of(diagnostics.diagnostics(), isError))
+    return initializer;
+  parameter->setIllFormedDefaultArgument(true);
+  return nullptr;
+}
+
 void TypeChecker::check_field_initializer(FieldSymbol* field) {
   if (!field || !field->initializer()) return;
   if (field->isStatic()) {
@@ -779,6 +809,10 @@ void TypeChecker::check_field_initializer(FieldSymbol* field) {
   }
   TranslationUnit::DeferredInitializerScope deferredInitializer{unit_, field};
   InitDeclaratorChecker{*this}.checkFieldInitializer(field);
+  Binder binder{unit_};
+  binder.setScope(field->parent());
+  binder.setReportErrors(reportErrors_);
+  binder.checkLocalClassMember(field, field->initializer());
 }
 
 auto TypeChecker::deduceDeclaredPlaceholderReplacement(
@@ -921,17 +955,20 @@ void TypeChecker::leaveAggregateInitialization(ClassSymbol* classSymbol) {
 }
 
 void TypeChecker::checkConstructorAccess(FunctionSymbol* constructor,
+                                         ClassSymbol* objectClass,
                                          SourceLocation location) {
-  checkSpecialMemberAccess(constructor, "constructor", location);
+  checkSpecialMemberAccess(constructor, objectClass, "constructor", location);
 }
 
 void TypeChecker::checkDestructorAccess(FunctionSymbol* destructor,
+                                        ClassSymbol* objectClass,
                                         SourceLocation location) {
-  checkSpecialMemberAccess(destructor, "destructor", location);
+  checkSpecialMemberAccess(destructor, objectClass, "destructor", location);
 }
 
 void TypeChecker::checkPotentiallyInvokedDestructor(const Type* type,
-                                                    SourceLocation location) {
+                                                    SourceLocation location,
+                                                    ClassSymbol* objectClass) {
   ASTRewriter::requireDestructorOfType(unit_, type);
 
   auto traits = unit_->typeTraits();
@@ -939,14 +976,16 @@ void TypeChecker::checkPotentiallyInvokedDestructor(const Type* type,
       type_cast<ClassType>(traits.remove_cv(traits.remove_all_extents(type)));
   if (!classType || !classType->symbol()) return;
 
-  auto destructor = classType->symbol()->resolvedDefinition()->destructor();
+  auto classSymbol = classType->symbol()->resolvedDefinition();
+  auto destructor = classSymbol->destructor();
 
   if (destructor && unit_->typeTraits().is_deleted_function(destructor)) {
     error(location, "attempt to use a deleted destructor");
     return;
   }
 
-  checkDestructorAccess(destructor, location);
+  checkDestructorAccess(destructor, objectClass ? objectClass : classSymbol,
+                        location);
 }
 
 void TypeChecker::checkTemporaryBoundToMember(FieldSymbol* field,
@@ -980,15 +1019,18 @@ void TypeChecker::checkTemporaryBoundToMember(FieldSymbol* field,
 }
 
 void TypeChecker::checkSpecialMemberAccess(FunctionSymbol* function,
+                                           ClassSymbol* objectClass,
                                            std::string_view kind,
                                            SourceLocation location) {
   if (!function) return;
+  if (auto inherited = function->inheritedConstructorOrigin())
+    function = inherited;
 
   auto declaringClass = declaringClassOf(function);
   if (!declaringClass) return;
 
   AccessContext accessContext{unit_, scope_};
-  if (accessContext.isAccessible(function, declaringClass, nullptr)) return;
+  if (accessContext.isAccessible(function, declaringClass, objectClass)) return;
 
   auto accessKind = std::string_view{"private"};
   if (function->accessSpecifier() == AccessSpecifier::kProtected)

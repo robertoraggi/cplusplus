@@ -70,6 +70,7 @@ class Parser final {
  private:
   struct TemplateHeadContext;
   struct ClassSpecifierContext;
+  struct CompleteClassContext;
   struct ExprContext;
   struct BacktrackPoint;
   struct LookaheadParser;
@@ -79,6 +80,7 @@ class Parser final {
   struct UncheckedInitializerContext;
   struct CombinedScopeGuard;
   struct RestoredScopeChain;
+  struct DefaultArgumentPoint;
   struct ExplicitTemplateHeadGuard;
   struct EnclosingTemplateHeadGuard;
   struct UnevaluatedOperandGuard;
@@ -692,7 +694,8 @@ class Parser final {
 
   [[nodiscard]] auto parse_type_name(
       UnqualifiedIdAST*& yyast, NestedNameSpecifierAST* nestedNameSpecifier,
-      bool isTemplateIntroduced, TypeNameContext context) -> bool;
+      bool isTemplateIntroduced, TypeNameContext context,
+      MemberAccess memberAccess = {}) -> bool;
   [[nodiscard]] auto parse_elaborated_type_specifier(SpecifierAST*& yyast,
                                                      DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_elaborated_enum_specifier(SpecifierAST*& yyast,
@@ -750,6 +753,9 @@ class Parser final {
   [[nodiscard]] static auto declaresFunctionChunk(
       DeclaratorKind declaratorKind, CoreDeclaratorAST* coreDeclarator,
       List<DeclaratorChunkAST*>* precedingChunks) -> bool;
+  [[nodiscard]] static auto declaresImplicitObjectMemberFunction(
+      const Decl& decl, bool declaresFunction,
+      ParameterDeclarationClauseAST* clause) -> bool;
   [[nodiscard]] auto parse_function_declarator(
       FunctionDeclaratorChunkAST*& yyast, const Decl& decl,
       DeclaratorKind declaratorKind, bool declaresFunction) -> bool;
@@ -1103,6 +1109,7 @@ class Parser final {
                               PlaceholderReplacement* listReplacement);
   [[nodiscard]] auto isDeferredDefaultArgument(bool templParam) const -> bool;
   [[nodiscard]] auto isDeferredNoexceptSpecifier() const -> bool;
+  [[nodiscard]] auto parametersBelongToMemberDeclaration() const -> bool;
   [[nodiscard]] auto hasPendingFieldInitializer(ClassSymbol* classSymbol,
                                                 std::size_t mark) const -> bool;
   [[nodiscard]] auto hasPendingNoexceptSpecifier(ClassSymbol* classSymbol,
@@ -1115,6 +1122,7 @@ class Parser final {
   };
 
   void completePendingDefaultArguments(std::size_t mark);
+  void parseDefaultArgumentsOfTemplate(ParameterDeclarationClauseAST* clause);
   void completeDefaultArguments(
       const std::vector<PendingDefaultArgument>& pending);
   void completeFieldInitializers(
@@ -1271,6 +1279,9 @@ class Parser final {
 
   void reportNonScopeQualifier(const Type* type, SourceLocation loc);
 
+  [[nodiscard]] auto resolveQualifier(Symbol* symbol, SourceLocation loc,
+                                      MemberAccess memberAccess) -> Symbol*;
+
   void reportUnsuitableDeclaratorQualifier(
       NestedNameSpecifierAST* nestedNameSpecifier);
 
@@ -1336,6 +1347,7 @@ class Parser final {
   const Identifier* overrideId_ = nullptr;
   int templArgDepth_ = 0;
   int classDepth_ = 0;
+  ClassSymbol* outermostClassBeingDefined_ = nullptr;
   int uncheckedInitializerDepth_ = 0;
   int unevaluatedOperandDepth_ = 0;
   struct MarkedOperand {
@@ -1368,6 +1380,7 @@ class Parser final {
   class CachedAST {
    public:
     struct Entry {
+      ScopeSymbol* scope = nullptr;
       SourceLocation endLoc;
       T* ast = nullptr;
       bool parsed = false;
@@ -1381,9 +1394,10 @@ class Parser final {
 
     [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
 
-    [[nodiscard]] auto get(SourceLocation loc) const -> const Entry* {
+    [[nodiscard]] auto get(SourceLocation loc, ScopeSymbol* scope) const
+        -> const Entry* {
       for (const auto& [key, entry] : entries_) {
-        if (key == loc) return &entry;
+        if (key == loc && entry.scope == scope) return &entry;
       }
       return nullptr;
     }
@@ -1399,16 +1413,16 @@ class Parser final {
                     [loc](const auto& item) { return item.first < loc; });
     }
 
-    void set(SourceLocation startLoc, SourceLocation endLoc, T* ast,
-             bool parsed, std::vector<Diagnostic> diagnostics) {
+    void set(SourceLocation startLoc, ScopeSymbol* scope, SourceLocation endLoc,
+             T* ast, bool parsed, std::vector<Diagnostic> diagnostics) {
+      Entry parse{scope, endLoc, ast, parsed, std::move(diagnostics)};
       for (auto& [key, entry] : entries_) {
-        if (key == startLoc) {
-          entry = Entry{endLoc, ast, parsed, std::move(diagnostics)};
+        if (key == startLoc && entry.scope == scope) {
+          entry = std::move(parse);
           return;
         }
       }
-      entries_.emplace_back(startLoc,
-                            Entry{endLoc, ast, parsed, std::move(diagnostics)});
+      entries_.emplace_back(startLoc, std::move(parse));
     }
 
    private:

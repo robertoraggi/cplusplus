@@ -414,10 +414,18 @@ struct TypeChecker::Visitor {
            isEnclosedInDependentTemplate(check.unit_, scope(), true);
   }
 
+  template <typename SizeofAST>
+  void check_sizeof_operand(SizeofAST* ast, const Type* operandType) {
+    if (!operandType || is_dependent_type(operandType)) return;
+    if (!require_complete_for_sizeof(ast->firstSourceLocation(), operandType)) {
+      ast->type = nullptr;
+      return;
+    }
+    ast->value = traits.size_of(operandType);
+  }
+
   [[nodiscard]] auto require_complete_for_sizeof(SourceLocation loc,
                                                  const Type* type) -> bool {
-    if (!type) return false;
-    if (is_dependent_type(type)) return false;
     auto operand = traits.remove_cvref(type);
     if (auto classType = type_cast<ClassType>(
             traits.remove_cv(traits.remove_all_extents(operand))))
@@ -438,6 +446,9 @@ struct TypeChecker::Visitor {
 
   void report_unresolved_qualified_id(IdExpressionAST* ast);
 
+  [[nodiscard]] auto callsThroughImplicitThis(CallExpressionAST* ast,
+                                              FunctionSymbol* function) -> bool;
+  [[nodiscard]] auto check_this_odr_use(SourceLocation loc) -> bool;
   [[nodiscard]] auto callsWithoutImplicitObject(CallExpressionAST* ast,
                                                 FunctionSymbol* function)
       -> bool;
@@ -806,16 +817,22 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto check_pseudo_destructor_access(MemberExpressionAST* ast)
       -> bool;
 
-  [[nodiscard]] auto resolveDestructorIdType(MemberExpressionAST* ast,
-                                             DestructorIdAST* dtor) -> Symbol*;
+  void reportDestroyedTypeMismatch(DestructorIdAST* dtor);
+  [[nodiscard]] auto namesDestroyedType(MemberExpressionAST* ast,
+                                        DestructorIdAST* dtor,
+                                        const Type* destroyedType) -> bool;
 
   void check_static_assert(StaticAssertDeclarationAST* ast);
 
-  void appendDefaultArguments(CallExpressionAST* ast, FunctionSymbol* func,
-                              int argCount, int totalParams) {
-    if (argCount >= totalParams) return;
-    check.append_default_arguments(func, &ast->expressionList,
-                                   ast->firstSourceLocation());
+  [[nodiscard]] auto appendDefaultArguments(CallExpressionAST* ast,
+                                            FunctionSymbol* func, int argCount,
+                                            int totalParams) -> bool {
+    if (argCount >= totalParams) return true;
+    if (check.append_default_arguments(func, &ast->expressionList,
+                                       ast->firstSourceLocation()))
+      return true;
+    ast->type = nullptr;
+    return false;
   }
 
   auto deduceTemplateArguments(
@@ -1003,8 +1020,11 @@ void TypeChecker::Visitor::operator()(ObjectLiteralExpressionAST* ast) {
 void TypeChecker::Visitor::operator()(ThisExpressionAST* ast) {
   Binder binder{check.unit_};
   ast->type = binder.enclosingThisType(check.scope_);
-  if (ast->type) return;
-  error(ast->thisLoc, "'this' outside an implicit object member function");
+  if (!ast->type) {
+    error(ast->thisLoc, "'this' outside an implicit object member function");
+    return;
+  }
+  (void)check_this_odr_use(ast->thisLoc);
 }
 
 void TypeChecker::Visitor::operator()(PackIndexExpressionAST* ast) {
@@ -1164,8 +1184,11 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
   auto thisType = Binder{check.unit_}.enclosingThisType(scope());
   if (thisType && is_dependent_type(thisType)) return true;
   if (thisType &&
-      traits.is_member_of_object_type(traits.remove_pointer(thisType), field))
-    return true;
+      traits.is_member_of_object_type(traits.remove_pointer(thisType), field)) {
+    if (check_this_odr_use(get_name_location(ast))) return true;
+    ast->type = nullptr;
+    return false;
+  }
   error(get_name_location(ast),
         std::format("invalid use of non-static data member '{}'",
                     to_diag_string(field->name())));
@@ -1173,12 +1196,27 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
   return false;
 }
 
+auto TypeChecker::Visitor::check_this_odr_use(SourceLocation loc) -> bool {
+  if (!check.unit_->isPotentiallyEvaluated()) return true;
+  if (Binder{check.unit_}.isThisOdrUsable(scope())) return true;
+  error(loc,
+        "'*this' cannot be implicitly captured in a lambda with no "
+        "capture-default specified");
+  return false;
+}
+
+auto TypeChecker::Visitor::callsThroughImplicitThis(CallExpressionAST* ast,
+                                                    FunctionSymbol* function)
+    -> bool {
+  if (!function->isImplicitObjectMemberFunction()) return false;
+  return ast_cast<IdExpressionAST>(stripParentheses(ast->baseExpression)) !=
+         nullptr;
+}
+
 auto TypeChecker::Visitor::callsWithoutImplicitObject(CallExpressionAST* ast,
                                                       FunctionSymbol* function)
     -> bool {
-  if (!function->isImplicitObjectMemberFunction()) return false;
-  if (!ast_cast<IdExpressionAST>(stripParentheses(ast->baseExpression)))
-    return false;
+  if (!callsThroughImplicitThis(ast, function)) return false;
   auto thisType = Binder{check.unit_}.enclosingThisType(scope());
   if (!thisType) return true;
   if (is_dependent_type(thisType)) return false;
@@ -1463,13 +1501,19 @@ auto TypeChecker::Visitor::check_subscript_operator(SubscriptExpressionAST* ast)
   if (function->hasExplicitObjectParameter()) {
     auto args = make_list_node(arena(), ast->baseExpression);
     args->next = ast->expressionList;
-    check.append_default_arguments(function, &args, ast->lbracketLoc);
+    if (!check.append_default_arguments(function, &args, ast->lbracketLoc)) {
+      ast->type = nullptr;
+      return true;
+    }
     check_function_arguments(args, ast->lbracketLoc, type, function);
     ast->baseExpression = args->value;
     ast->expressionList = args->next;
   } else {
-    check.append_default_arguments(function, &ast->expressionList,
-                                   ast->lbracketLoc);
+    if (!check.append_default_arguments(function, &ast->expressionList,
+                                        ast->lbracketLoc)) {
+      ast->type = nullptr;
+      return true;
+    }
     check_function_arguments(ast->expressionList, ast->lbracketLoc, type,
                              function);
   }
@@ -2110,7 +2154,6 @@ auto TypeChecker::Visitor::ResolveCallOverload::applySelection(
   if (function->hasExplicitObjectParameter()) {
     ast->expressionList = visitor.with_implied_object_argument(
         impliedObjectArgument, ast->expressionList);
-    ++argCount;
   }
 
   if (function->isSpecialization()) {
@@ -2119,15 +2162,8 @@ auto TypeChecker::Visitor::ResolveCallOverload::applySelection(
         ast->baseExpression->firstSourceLocation());
   }
 
-  auto selectedFunctionType = visitor.named_symbol_type(function);
-  ast->baseExpression->type = selectedFunctionType;
+  ast->baseExpression->type = visitor.named_symbol_type(function);
   visitor.set_base_symbol(ast->baseExpression, function);
-
-  if (auto selectedType = type_cast<FunctionType>(selectedFunctionType)) {
-    const auto totalParams =
-        static_cast<int>(selectedType->parameterTypes().size());
-    visitor.appendDefaultArguments(ast, function, argCount, totalParams);
-  }
 
   int argumentIndex = 0;
   for (auto it = ast->expressionList;
@@ -2532,7 +2568,11 @@ auto TypeChecker::Visitor::ResolveCallOperator::applySelection(
 
   const auto totalParams =
       static_cast<int>(functionType->parameterTypes().size());
-  visitor.appendDefaultArguments(ast, operatorFunction, argCount, totalParams);
+  if (!visitor.appendDefaultArguments(ast, operatorFunction, argCount,
+                                      totalParams)) {
+    diagnosed = true;
+    return nullptr;
+  }
 
   visitor.adjust_member_operator_object_argument(operatorFunction,
                                                  ast->baseExpression);
@@ -2630,7 +2670,7 @@ void TypeChecker::Visitor::check_function_arguments(
 
     if (argc >= static_cast<int>(parameterTypes.size())) {
       if (functionType->isVariadic()) {
-        stdconv_.promoteOperand(it->value);
+        stdconv_.passThroughEllipsis(it->value);
         continue;
       }
       error(it->value->firstSourceLocation(),
@@ -2644,6 +2684,7 @@ void TypeChecker::Visitor::check_function_arguments(
     ++argc;
 
     if (in_template() && !targetType) continue;
+    if (isUntypedAfterError(it->value)) continue;
 
     if (!traits.is_reference(targetType) && !is_dependent_type(targetType))
       check.checkPotentiallyInvokedDestructor(targetType,
@@ -2684,7 +2725,7 @@ void TypeChecker::Visitor::check_function_arguments(
                           to_diag_string(targetType, "",
                                          check.diagnosticPrintOptions())));
       } else {
-        check.applyImplicitConversion(seq, it->value);
+        check.convertInitializer(seq, it->value);
       }
       continue;
     }
@@ -3781,8 +3822,12 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
 
   if (auto access = ast_cast<MemberExpressionAST>(ast->baseExpression)) {
     if (ast_cast<DestructorIdAST>(access->unqualifiedId)) {
+      if (ast->expressionList)
+        error(ast->expressionList->value->firstSourceLocation(),
+              "too many arguments to destructor, expected 0");
       if (auto destructor = symbol_cast<FunctionSymbol>(access->symbol))
         (void)check.useFunction(destructor, ast->firstSourceLocation());
+      mark_virtual_dispatch(ast);
       ast->type = control()->getVoidType();
       return;
     }
@@ -3867,6 +3912,12 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
       return;
     }
 
+    if (callsThroughImplicitThis(ast, funcSym) &&
+        !check_this_odr_use(get_name_location(ast->baseExpression))) {
+      ast->type = nullptr;
+      return;
+    }
+
     if (check.useFunction(funcSym, get_name_location(ast->baseExpression))) {
       ast->type = nullptr;
       return;
@@ -3878,7 +3929,7 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
                         to_diag_string(functionType, "",
                                        check.diagnosticPrintOptions())));
     }
-    appendDefaultArguments(ast, funcSym, argCount, totalParams);
+    if (!appendDefaultArguments(ast, funcSym, argCount, totalParams)) return;
   } else if (argCount < totalParams && !is_dependent_type(functionType)) {
     error(ast->firstSourceLocation(),
           std::format("too few arguments for function of type '{}'",
@@ -4892,6 +4943,7 @@ auto TypeChecker::Visitor::binds_reference(ExpressionAST*& expression,
   auto materialized = expression;
   stdconv_.setAccessingScope(scope());
   stdconv_.applyConversionSequence(*binding, materialized);
+  stdconv_.checkTemporaryObject(materialized);
   restoreBaseAccess();
   expression = materialized;
   return true;
@@ -5704,6 +5756,7 @@ void TypeChecker::Visitor::operator()(TypeidExpressionAST* ast) {
 
   if (!ast->expression->type) return;
   if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
+  stdconv_.checkTemporaryObject(ast->expression);
 
   if (!requireRuntimeTypeInformation(ast->firstSourceLocation(), "typeid"))
     return;
@@ -6139,23 +6192,18 @@ void TypeChecker::Visitor::operator()(AwaitExpressionAST* ast) {
 
 void TypeChecker::Visitor::operator()(SizeofExpressionAST* ast) {
   if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
+  stdconv_.checkTemporaryObject(ast->expression);
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 
-  if (ast->expression && require_complete_for_sizeof(ast->firstSourceLocation(),
-                                                     ast->expression->type)) {
-    ast->value = traits.size_of(ast->expression->type);
-  }
+  if (ast->expression) check_sizeof_operand(ast, ast->expression->type);
 }
 
 void TypeChecker::Visitor::operator()(SizeofTypeExpressionAST* ast) {
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 
-  if (ast->typeId && require_complete_for_sizeof(ast->firstSourceLocation(),
-                                                 ast->typeId->type)) {
-    ast->value = traits.size_of(ast->typeId->type);
-  }
+  if (ast->typeId) check_sizeof_operand(ast, ast->typeId->type);
 }
 
 void TypeChecker::Visitor::operator()(SizeofPackExpressionAST* ast) {
@@ -6176,6 +6224,7 @@ void TypeChecker::Visitor::operator()(AlignofExpressionAST* ast) {
 
 void TypeChecker::Visitor::operator()(NoexceptExpressionAST* ast) {
   if (!stdconv_.bindDesignatedFunction(ast->expression)) return;
+  stdconv_.checkTemporaryObject(ast->expression);
   ast->type = control()->getBoolType();
   ast->valueCategory = ValueCategory::kPrValue;
 
@@ -6473,7 +6522,8 @@ auto TypeChecker::Visitor::ResolveAllocationFunction::applySelection(
     return nullptr;
 
   auto argumentList = arguments;
-  check.append_default_arguments(function, &argumentList, ast->newLoc);
+  if (!check.append_default_arguments(function, &argumentList, ast->newLoc))
+    return nullptr;
   if (auto functionType = type_cast<FunctionType>(function->type()))
     visitor.check_function_arguments(argumentList, ast->newLoc, functionType);
 
@@ -7950,7 +8000,8 @@ void TypeChecker::Visitor::operator()(ThrowExpressionAST* ast) {
   }
 
   check.useConversionFunction(ast->expression);
-  ASTRewriter::requireDestructorOfType(check.unit_, exceptionObjectType);
+  check.checkPotentiallyInvokedDestructor(
+      exceptionObjectType, ast->expression->firstSourceLocation());
 }
 
 void TypeChecker::Visitor::operator()(AssignmentExpressionAST* ast) {
@@ -8607,19 +8658,23 @@ struct TypeChecker::CheckMemInitializers {
   void completeResolvedConstructorCall(MemInitializerAST* memInit);
   void foldImmediateConstruction(MemInitializerAST* memInit);
   void initializeMember(MemInitializerAST* memInit, Symbol* member);
+  [[nodiscard]] auto initializedEntity(const Type* type, Symbol* subobject,
+                                       SourceLocation location) const
+      -> InitializedEntity;
   void checkArrayMemberInitialization(MemInitializerAST* memInit,
                                       FieldSymbol* field);
   void requireMemInitializerDefinitions();
+  void checkPotentiallyInvokedDestructors();
 
   void buildCanonicalOrder();
+  void appendVirtualBaseInitializers();
   void appendBaseClassInitializers();
+  void appendDefaultInitialization(Symbol* subobject, const Type* type);
   void appendFieldInitializers();
   void appendFieldInitializers(ClassSymbol* owner);
   void appendAnonymousMemberInitializers(FieldSymbol* field);
   void appendVariantMemberInitializers(ClassSymbol* unionSymbol);
-  void checkUninitializedVirtualBases();
   void warnOnDeclarationOrder();
-  void propagateVirtualBaseInitializers();
 
   void append(MemInitializerAST* node) {
     canonicalPos[node] = position++;
@@ -8634,18 +8689,19 @@ struct TypeChecker::CheckMemInitializers {
     return nullptr;
   }
 
-  [[nodiscard]] auto makeDefaultArgumentList(FunctionSymbol* ctor)
-      -> List<ExpressionAST*>* {
-    List<ExpressionAST*>* list = nullptr;
-    check.append_default_arguments(ctor, &list, functionSymbol->location());
-    return list;
+  [[nodiscard]] static auto isVariantMember(FieldSymbol* member) -> bool {
+    if (!member) return false;
+    auto owner = symbol_cast<ClassSymbol>(member->parent());
+    return owner && owner->isUnion();
   }
 
-  [[nodiscard]] auto resolveDefaultConstructor(ClassSymbol* cls)
-      -> FunctionSymbol* {
-    if (!cls) return nullptr;
-    cls = cls->resolvedDefinition();
-    return OverloadResolution{unit}.resolveConstructor(cls, {}).selected();
+  [[nodiscard]] auto takeVirtualBase(ClassSymbol* virtualBase)
+      -> MemInitializerAST* {
+    for (auto& node : written) {
+      if (node && designatedVirtualBase(node) == virtualBase)
+        return std::exchange(node, nullptr);
+    }
+    return nullptr;
   }
 
   [[nodiscard]] auto requiresExplicitInitializer(const Type* type) -> bool {
@@ -8655,7 +8711,10 @@ struct TypeChecker::CheckMemInitializers {
     auto cls = classType->symbol();
     if (!cls || !cls->name()) return false;
     if (isDependent(unit, type)) return false;
-    return !resolveDefaultConstructor(cls);
+    auto resolution = OverloadResolution{unit}.resolveConstructor(
+        cls->resolvedDefinition(), {});
+    return resolution.failure ==
+           ConstructorSelectionFailure::kNoViableConstructor;
   }
 
   [[nodiscard]] auto defaultInitializationIsIllFormed(const Type* type)
@@ -8676,15 +8735,19 @@ struct TypeChecker::CheckMemInitializers {
                     to_diag_string(field->name())));
   }
 
-  void reportMissingInitializer(std::string_view entityKind,
-                                std::string_view entityName) {
+  void reportMissingInitializer(Symbol* subobject, const Type* type) {
+    auto entity =
+        std::format("base class '{}'",
+                    to_diag_string(type, "", check.diagnosticPrintOptions()));
+    if (auto field = symbol_cast<FieldSymbol>(subobject))
+      entity = std::format("member '{}'", to_diag_string(field->name()));
     check.error(
         functionSymbol->location(),
         std::format("constructor for '{}' must explicitly initialize the {} "
-                    "'{}' which does not have a default constructor",
+                    "which does not have a default constructor",
                     to_diag_string(classSymbol->type(), "",
                                    check.diagnosticPrintOptions()),
-                    entityKind, entityName));
+                    entity));
   }
 
   [[nodiscard]] auto designatedVirtualBase(MemInitializerAST* node)
@@ -8760,26 +8823,22 @@ void TypeChecker::CheckMemInitializers::operator()() {
   for (auto memInit : ListView{initializers})
     foldImmediateConstruction(memInit);
 
-  if (delegatingInit) {
-    if (initializers->next) {
-      check.error(
-          delegatingInit->firstSourceLocation(),
-          "an initializer for a delegating constructor must appear alone");
-    }
-    functionSymbol->setConstructorInitializers(initializers);
-    Binder{unit}.synthesizeCompleteObjectCtor(functionSymbol);
-    requireMemInitializerDefinitions();
-    return;
+  if (delegatingInit && initializers->next) {
+    check.error(
+        delegatingInit->firstSourceLocation(),
+        "an initializer for a delegating constructor must appear alone");
   }
 
-  buildCanonicalOrder();
+  if (!delegatingInit) {
+    buildCanonicalOrder();
+    initializers = newList;
+    warnOnDeclarationOrder();
+  }
 
-  initializers = newList;
+  checkPotentiallyInvokedDestructors();
+
   functionSymbol->setConstructorInitializers(initializers);
-
-  warnOnDeclarationOrder();
-
-  propagateVirtualBaseInitializers();
+  Binder{unit}.synthesizeCompleteObjectCtor(functionSymbol);
 
   requireMemInitializerDefinitions();
 }
@@ -8842,22 +8901,13 @@ void TypeChecker::CheckMemInitializers::completeResolvedConstructorCall(
 
   if (args.size() < parameters.size()) {
     if (auto tail = memInitializerListSlot(memInit))
-      check.append_default_arguments(memInit->constructor, tail,
-                                     memInit->firstSourceLocation());
+      (void)check.append_default_arguments(memInit->constructor, tail,
+                                           memInit->firstSourceLocation());
   }
 }
 
 void TypeChecker::CheckMemInitializers::requireMemInitializerDefinitions() {
   for (auto memInit : ListView{initializers}) {
-    ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
-  }
-  if (delegatingInit) return;
-  auto variant = functionSymbol->completeObjectVariant();
-  if (!variant && functionSymbol->canonical())
-    variant = functionSymbol->canonical()->completeObjectVariant();
-  if (!variant) return;
-  for (auto memInit : ListView{ctor_initializers(variant)}) {
-    if (memInit->symbol == classSymbol) continue;
     ASTRewriter::requireDefinitionsNamedBy(unit, memInit);
   }
 }
@@ -8940,9 +8990,10 @@ void TypeChecker::CheckMemInitializers::resolveWrittenInitializer(
 void TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
     MemInitializerAST* memInit) {
   auto& initializer = memInit->initialization.expression;
-  auto delegate = check.check_delegating_initializer(
-      classSymbol->type(), initializer, memInit->firstSourceLocation(),
-      memInitializerListSlot(memInit));
+  auto delegate = check.check_class_initializer(
+      InitializedEntity::delegating(classSymbol->type(),
+                                    memInit->firstSourceLocation()),
+      initializer, memInitializerListSlot(memInit));
   if (!delegate) return;
 
   std::unordered_set<FunctionSymbol*> visited;
@@ -9043,6 +9094,16 @@ void TypeChecker::CheckMemInitializers::checkMemberInitialization(
       "in a mem-initializer", memInit->firstSourceLocation());
 }
 
+auto TypeChecker::CheckMemInitializers::initializedEntity(
+    const Type* type, Symbol* subobject, SourceLocation location) const
+    -> InitializedEntity {
+  if (subobject == functionSymbol->parent())
+    return InitializedEntity::delegating(type, location);
+  if (is_base_class_subobject(subobject))
+    return InitializedEntity::baseClass(type, classSymbol, location);
+  return InitializedEntity::member(type, subobject, location);
+}
+
 void TypeChecker::CheckMemInitializers::initializeMember(
     MemInitializerAST* memInit, Symbol* member) {
   const Type* targetType = nullptr;
@@ -9065,14 +9126,9 @@ void TypeChecker::CheckMemInitializers::initializeMember(
       completeResolvedConstructorCall(memInit);
     } else {
       ExpressionAST* initializer = memInitializerClause(pool, memInit);
-      memInit->constructor =
-          member == functionSymbol->parent()
-              ? check.check_delegating_initializer(
-                    targetType, initializer, memInit->firstSourceLocation(),
-                    memInitArguments)
-              : check.check_class_initializer(targetType, initializer,
-                                              memInit->firstSourceLocation(),
-                                              memInitArguments, member);
+      memInit->constructor = check.check_class_initializer(
+          initializedEntity(targetType, member, memInit->firstSourceLocation()),
+          initializer, memInitArguments);
       memInit->initialization.expression = initializer;
     }
 
@@ -9212,25 +9268,73 @@ auto TypeChecker::CheckMemInitializers::makeNsdmiInit(
       /*symbol=*/field, /*constructor=*/nullptr, {});
 }
 
+void TypeChecker::CheckMemInitializers::checkPotentiallyInvokedDestructors() {
+  auto potentiallyInvoke = [&](const Type* type, SourceLocation location,
+                               ClassSymbol* objectClass = nullptr) {
+    if (!type || isDependent(unit, type)) return;
+    check.checkPotentiallyInvokedDestructor(type, location, objectClass);
+  };
+
+  if (delegatingInit) {
+    potentiallyInvoke(classSymbol->type(),
+                      delegatingInit->firstSourceLocation());
+    return;
+  }
+
+  const auto location = functionSymbol->location();
+
+  for (auto base : classSymbol->baseClasses()) {
+    if (base->isVirtual()) continue;
+    if (auto baseClass = resolved_base_class(base))
+      potentiallyInvoke(baseClass->type(), location, classSymbol);
+  }
+
+  for (auto virtualBase : potentially_constructed_virtual_bases(classSymbol))
+    potentiallyInvoke(virtualBase->type(), location, classSymbol);
+
+  if (!classSymbol->isUnion()) {
+    for (auto field :
+         cxx::views::members(classSymbol) | cxx::views::non_static_fields)
+      potentiallyInvoke(field->type(), location);
+  }
+
+  for (auto memInit : ListView{initializers}) {
+    auto member = symbol_cast<FieldSymbol>(memInit->symbol);
+    if (!isVariantMember(member)) continue;
+    potentiallyInvoke(member->type(), memInit->firstSourceLocation());
+  }
+}
+
 void TypeChecker::CheckMemInitializers::buildCanonicalOrder() {
   for (auto memInit : ListView{initializers})
     if (memInit->symbol) written.push_back(memInit);
 
   writtenOrder = written;
 
-  for (auto& node : written) {
-    if (node && designatedVirtualBase(node))
-      append(std::exchange(node, nullptr));
-  }
+  appendVirtualBaseInitializers();
 
   appendBaseClassInitializers();
-
-  checkUninitializedVirtualBases();
 
   appendFieldInitializers();
 
   for (auto& node : written) {
     if (node) append(std::exchange(node, nullptr));
+  }
+}
+
+void TypeChecker::CheckMemInitializers::appendVirtualBaseInitializers() {
+  for (auto virtualBase : potentially_constructed_virtual_bases(classSymbol)) {
+    if (auto node = takeVirtualBase(virtualBase)) {
+      append(node);
+      continue;
+    }
+
+    appendDefaultInitialization(virtualBase, virtualBase->type());
+  }
+
+  for (auto& node : written) {
+    if (node && designatedVirtualBase(node))
+      append(std::exchange(node, nullptr));
   }
 }
 
@@ -9246,39 +9350,31 @@ void TypeChecker::CheckMemInitializers::appendBaseClassInitializers() {
     auto baseClassSymbol = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClassSymbol) continue;
 
-    if (requiresExplicitInitializer(baseClassSymbol->type())) {
-      reportMissingInitializer("base class",
-                               to_diag_string(baseClassSymbol->type(), "",
-                                              check.diagnosticPrintOptions()));
-      continue;
-    }
-
-    auto defaultCtor = resolveDefaultConstructor(baseClassSymbol);
-    if (!defaultCtor) continue;
-
-    append(ParenMemInitializerAST::create(
-        pool, /*nestedNameSpecifier=*/nullptr, /*unqualifiedId=*/nullptr,
-        makeDefaultArgumentList(defaultCtor), /*symbol=*/base,
-        /*constructor=*/defaultCtor, {}));
+    appendDefaultInitialization(base, baseClassSymbol->type());
   }
 }
 
-void TypeChecker::CheckMemInitializers::checkUninitializedVirtualBases() {
-  auto layout = classSymbol->layout();
-  if (!layout || classSymbol->isAbstract()) return;
-
-  for (auto vbase : layout->virtualBases()) {
-    auto definition = vbase->resolvedDefinition();
-    const bool designated = std::ranges::any_of(
-        ListView{initializers}, [&](MemInitializerAST* node) {
-          return designatedVirtualBase(node) == definition;
-        });
-    if (designated) continue;
-    if (!requiresExplicitInitializer(vbase->type())) continue;
-    reportMissingInitializer(
-        "base class",
-        to_diag_string(vbase->type(), "", check.diagnosticPrintOptions()));
+void TypeChecker::CheckMemInitializers::appendDefaultInitialization(
+    Symbol* subobject, const Type* type) {
+  if (requiresExplicitInitializer(type)) {
+    reportMissingInitializer(subobject, type);
+    return;
   }
+
+  ExpressionAST* initializer = nullptr;
+  auto defaultCtor = check.check_class_initializer(
+      initializedEntity(type, subobject, functionSymbol->location()),
+      initializer, nullptr);
+  if (!defaultCtor) return;
+
+  List<ExpressionAST*>* defaultArguments = nullptr;
+  if (auto paren = ast_cast<ParenInitializerAST>(initializer))
+    defaultArguments = paren->expressionList;
+
+  append(ParenMemInitializerAST::create(pool, /*nestedNameSpecifier=*/nullptr,
+                                        /*unqualifiedId=*/nullptr,
+                                        defaultArguments, /*symbol=*/subobject,
+                                        /*constructor=*/defaultCtor, {}));
 }
 
 void TypeChecker::CheckMemInitializers::appendFieldInitializers() {
@@ -9340,36 +9436,22 @@ void TypeChecker::CheckMemInitializers::appendFieldInitializers(
     auto fieldType = traits.remove_cv(field->type());
     if (isDependent(unit, fieldType)) continue;
 
-    MemInitializerAST* syntheticInit = nullptr;
-
     ASTRewriter::requireFieldInitializer(unit, field);
     if (auto initializer = field->initializer()) {
-      syntheticInit = makeNsdmiInit(field, initializer);
-    } else if (defaultInitializationIsIllFormed(field->type())) {
-      reportUninitializableMember(field->type(), field);
+      if (auto node = makeNsdmiInit(field, initializer)) append(node);
       continue;
-    } else if (auto classType = type_cast<ClassType>(
-                   traits.remove_cv(traits.remove_all_extents(fieldType)))) {
-      auto fieldClassSymbol = classType->symbol();
-      if (!fieldClassSymbol) continue;
-
-      if (requiresExplicitInitializer(fieldType)) {
-        reportMissingInitializer("member", to_diag_string(field->name()));
-        continue;
-      }
-
-      auto defaultCtor = resolveDefaultConstructor(fieldClassSymbol);
-      if (!defaultCtor) continue;
-
-      syntheticInit = ParenMemInitializerAST::create(
-          pool, /*nestedNameSpecifier=*/nullptr, /*unqualifiedId=*/nullptr,
-          makeDefaultArgumentList(defaultCtor), /*symbol=*/field,
-          /*constructor=*/defaultCtor, {});
     }
 
-    if (!syntheticInit) continue;
+    if (defaultInitializationIsIllFormed(field->type())) {
+      reportUninitializableMember(field->type(), field);
+      continue;
+    }
 
-    append(syntheticInit);
+    auto classType = type_cast<ClassType>(
+        traits.remove_cv(traits.remove_all_extents(fieldType)));
+    if (!classType || !classType->symbol()) continue;
+
+    appendDefaultInitialization(field, fieldType);
   }
 }
 
@@ -9384,34 +9466,6 @@ void TypeChecker::CheckMemInitializers::warnOnDeclarationOrder() {
       break;
     }
     lastPosition = it->second;
-  }
-}
-
-void TypeChecker::CheckMemInitializers::propagateVirtualBaseInitializers() {
-  auto variant = functionSymbol->completeObjectVariant();
-  if (!variant && functionSymbol->canonical())
-    variant = functionSymbol->canonical()->completeObjectVariant();
-  if (!variant || !variant->declaration()) return;
-
-  if (!ctor_initializers(variant)) return;
-
-  for (auto memInit : ListView{initializers}) {
-    auto vbase = designatedVirtualBase(memInit);
-    if (!vbase) continue;
-
-    for (auto node : ListView{ctor_initializers(variant)}) {
-      auto placeholder = ast_cast<ParenMemInitializerAST>(node);
-      if (!placeholder || placeholder->symbol != vbase) continue;
-
-      placeholder->constructor = memInit->constructor;
-      placeholder->expressionList = nullptr;
-      placeholder->initialization.expression =
-          memInit->initialization.expression;
-      if (!placeholder->initialization.expression)
-        placeholder->initialization.expression =
-            memInitializerClause(pool, memInit);
-      break;
-    }
   }
 }
 
@@ -10003,6 +10057,9 @@ auto TypeChecker::Visitor::checkOperatorAccessible(FunctionSymbol* operatorFunc,
 }
 
 void TypeChecker::Visitor::requireStaticFieldValue(FieldSymbol* field) {
+  if (check.unit_->requiresDefinitions() &&
+      traits.is_potentially_constant(field))
+    ASTRewriter::instantiateStaticDataMemberDefinition(check.unit_, field);
   if (check.hasConstantValue(field)) return;
   ASTRewriter::requireFieldDefinition(check.unit_, field);
 }
@@ -10029,7 +10086,8 @@ struct TypeChecker::Visitor::CheckMemberAccess {
   [[nodiscard]] static auto namesResolvedMember(Symbol* symbol) -> bool;
   [[nodiscard]] auto bindObjectClass() -> bool;
   [[nodiscard]] auto dereferenceObject() -> bool;
-  [[nodiscard]] auto checkDestructorId(DestructorIdAST* dtor) -> bool;
+  [[nodiscard]] auto checkDestructorId(DestructorIdAST* dtor,
+                                       ClassSymbol* destroyedClass) -> bool;
   void reportMissingMember(Symbol* lookupScope);
   void setMemberResult(Symbol* symbol);
 
@@ -10092,9 +10150,6 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
 
   traits.require_complete_class(classSymbol);
 
-  if (auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId))
-    return checkDestructorId(dtor);
-
   if (visitor.in_template() &&
       isDependent(check.unit_, ast->nestedNameSpecifier)) {
     ast->type = visitor.dependent_type();
@@ -10121,6 +10176,9 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
                     to_diag_string(classSymbol->name())));
     return true;
   }
+
+  if (auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId))
+    return checkDestructorId(dtor, designatingClass);
 
   auto symbol = ast->symbol;
   if (!symbol || visitor.is_dependent_type(ast->type) ||
@@ -10196,31 +10254,38 @@ auto TypeChecker::Visitor::CheckMemberAccess::bindObjectClass() -> bool {
 }
 
 auto TypeChecker::Visitor::CheckMemberAccess::checkDestructorId(
-    DestructorIdAST* dtor) -> bool {
-  auto destructor = symbol_cast<FunctionSymbol>(ast->symbol);
-  auto destroyedClass = destructor ? declaringClassOf(destructor) : nullptr;
-  if (!destroyedClass) {
-    auto typeSymbol = visitor.resolveDestructorIdType(ast, dtor);
-    auto classType =
-        typeSymbol ? unqualified_cast<ClassType>(typeSymbol->type()) : nullptr;
-    destroyedClass = classType ? classType->symbol() : nullptr;
-  }
+    DestructorIdAST* dtor, ClassSymbol* destroyedClass) -> bool {
+  destroyedClass = destroyedClass->resolvedDefinition();
+  traits.require_complete_class(destroyedClass);
 
-  if (!destroyedClass ||
-      !traits.is_same(destroyedClass->type(), unqualified_type(objectType))) {
-    visitor.error(dtor->firstSourceLocation(),
-                  "the type of object expression does not match the type "
-                  "being destroyed");
+  auto destructor = destroyedClass->destructor();
+  const auto isResolved = destructor && ast->symbol == destructor;
+
+  if (!isResolved &&
+      !visitor.namesDestroyedType(ast, dtor, destroyedClass->type())) {
+    visitor.reportDestroyedTypeMismatch(dtor);
     return true;
   }
 
-  auto symbol = classSymbol->destructor();
+  if (!destructor && !isDependent(check.unit_, destroyedClass->type())) {
+    visitor.error(dtor->firstSourceLocation(),
+                  std::format("incomplete type '{}' where a complete type is "
+                              "required",
+                              to_diag_string(destroyedClass->type(), "",
+                                             check.diagnosticPrintOptions())));
+    return true;
+  }
 
-  ast->symbol = symbol;
+  ast->symbol = destructor;
 
-  ast->type = symbol ? visitor.named_symbol_type(symbol)
-                     : visitor.control()->getFunctionType(
-                           visitor.control()->getVoidType(), {});
+  if (destructor) {
+    if (!visitor.checkMemberSelection(ast, destructor)) return true;
+    visitor.convertMemberObject(ast, destroyedClass);
+  }
+
+  ast->type = destructor ? visitor.named_symbol_type(destructor)
+                         : visitor.control()->getFunctionType(
+                               visitor.control()->getVoidType(), {});
   ast->valueCategory = memberValueCategory();
 
   return true;
@@ -10285,31 +10350,67 @@ void TypeChecker::Visitor::CheckMemberAccess::setMemberResult(Symbol* symbol) {
   ast->type = traits.add_qualifiers(ast->type, cv, address_space(objectType));
 }
 
-auto TypeChecker::Visitor::resolveDestructorIdType(MemberExpressionAST* ast,
-                                                   DestructorIdAST* dtor)
-    -> Symbol* {
+void TypeChecker::Visitor::reportDestroyedTypeMismatch(DestructorIdAST* dtor) {
+  error(dtor->firstSourceLocation(),
+        "the type of object expression does not match the type "
+        "being destroyed");
+}
+
+auto TypeChecker::Visitor::namesDestroyedType(MemberExpressionAST* ast,
+                                              DestructorIdAST* dtor,
+                                              const Type* destroyedType)
+    -> bool {
+  auto denotes = [&](const Type* type) {
+    return type && traits.is_same(unqualified_type(type),
+                                  unqualified_type(destroyedType));
+  };
+  auto destroyedClass = unqualified_cast<ClassType>(destroyedType);
+  auto classTemplate = destroyedClass
+                           ? destroyedClass->symbol()->primaryTemplateSymbol()
+                           : nullptr;
+  auto designates = [&](Symbol* symbol) {
+    if (!symbol) return false;
+    return symbol == classTemplate || denotes(symbol->type());
+  };
+
+  if (auto id = ast_cast<DecltypeIdAST>(dtor->id))
+    return id->decltypeSpecifier && denotes(id->decltypeSpecifier->type);
+
+  auto enclosing =
+      Binder::enclosingNestedNameSpecifier(ast->nestedNameSpecifier);
+
+  if (auto id = ast_cast<SimpleTemplateIdAST>(dtor->id)) {
+    Binder binder{check.unit_};
+    binder.setScope(scope());
+    return designates(binder.resolve(enclosing, id, /*checkTemplates=*/true));
+  }
+
   auto name = ast_cast<NameIdAST>(dtor->id);
-  if (!name) return nullptr;
+  if (!name) return false;
 
-  if (ast->nestedNameSpecifier && ast->nestedNameSpecifier->symbol) {
-    return qualifiedLookupType(ast->nestedNameSpecifier->symbol,
-                               name->identifier);
+  auto unqualifiedLookupDesignates = [&] {
+    for (auto current = scope(); current; current = current->parent()) {
+      if (auto found = qualifiedLookupType(current, name->identifier))
+        return designates(found);
+    }
+    return false;
+  };
+
+  if (!enclosing) {
+    auto objectClass = objectClassOf(ast);
+    return designates(qualifiedLookupType(objectClass, name->identifier)) ||
+           unqualifiedLookupDesignates();
   }
 
-  auto objectType = ast->baseExpression->type;
-  if (ast->accessOp == TokenKind::T_MINUS_GREATER)
-    objectType = traits.remove_pointer(objectType);
-  if (auto objectClass = unqualified_cast<ClassType>(objectType)) {
-    if (auto found =
-            qualifiedLookupType(objectClass->definition(), name->identifier))
-      return found;
-  }
+  if (designates(qualifiedLookupType(enclosing->symbol, name->identifier)))
+    return true;
+  if (!unqualifiedLookupDesignates()) return false;
 
-  for (auto s = check.scope_; s; s = s->parent()) {
-    if (auto found = qualifiedLookupType(s, name->identifier)) return found;
-  }
-
-  return nullptr;
+  warning(name->firstSourceLocation(),
+          std::format("'{}' is not found in the scope nominated by the "
+                      "nested-name-specifier",
+                      name->identifier->value()));
+  return true;
 }
 
 auto TypeChecker::Visitor::check_pseudo_destructor_access(
@@ -10332,17 +10433,22 @@ auto TypeChecker::Visitor::check_pseudo_destructor_access(
   auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId);
   if (!dtor) return false;
 
-  auto symbol = resolveDestructorIdType(ast, dtor);
-  if (!symbol) return true;
+  if (ast->type) return true;
 
-  if (!traits.is_same(symbol->type(), objectType)) {
-    error(ast->unqualifiedId->firstSourceLocation(),
-          "the type of object expression does not match the type "
-          "being destroyed");
+  if (auto qualifier = ast->nestedNameSpecifier) {
+    if (!qualifier->symbol) return true;
+    if (!traits.is_same(unqualified_type(qualifier->symbol->type()),
+                        objectType)) {
+      reportDestroyedTypeMismatch(dtor);
+      return true;
+    }
+  }
+
+  if (!namesDestroyedType(ast, dtor, objectType)) {
+    reportDestroyedTypeMismatch(dtor);
     return true;
   }
 
-  ast->symbol = symbol;
   ast->type = control()->getPseudoDestructorType();
 
   return true;
@@ -10509,9 +10615,11 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
 
   if (auto braced = ast_cast<BracedInitListAST>(ast->expression)) {
     if (!deducedReturnType) {
-      if (!isDependent(unit_, targetType))
-        check_list_initialization(targetType, ast->expression,
-                                  InitializationKind::kCopyListInitialization);
+      if (isDependent(unit_, targetType)) return;
+      check_list_initialization(targetType, ast->expression,
+                                InitializationKind::kCopyListInitialization);
+      checkPotentiallyInvokedDestructor(targetType,
+                                        braced->firstSourceLocation());
       return;
     }
     if (deducesReturnTypeAtInstantiation(functionScope, targetType)) return;
@@ -10581,6 +10689,8 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
   diagnoseAmbiguousConversion(seq, ast->expression);
   applyImplicitConversion(seq, ast->expression);
   useConversionFunction(ast->expression);
+  checkPotentiallyInvokedDestructor(targetType,
+                                    ast->expression->firstSourceLocation());
 }
 
 void TypeChecker::treatMoveEligibleOperandAsRvalue(ExpressionAST* expr,
@@ -10793,15 +10903,15 @@ auto TypeChecker::checkImplicitConversion(ExpressionAST* expr,
   return stdconv.computeConversionSequence(expr, targetType);
 }
 
-void TypeChecker::append_default_arguments(FunctionSymbol* function,
+auto TypeChecker::append_default_arguments(FunctionSymbol* function,
                                            List<ExpressionAST*>** list,
-                                           SourceLocation location) {
-  if (!list) return;
+                                           SourceLocation location) -> bool {
+  if (!list) return true;
 
   StandardConversion stdconv(unit_, unit_->language() == LanguageKind::kC);
   stdconv.setAccessingScope(scope_);
   stdconv.setTypeChecker(this);
-  stdconv.appendDefaultArguments(function, list, location);
+  return stdconv.appendDefaultArguments(function, list, location);
 }
 
 void TypeChecker::initializeBracedArgument(ExpressionAST*& argument,
@@ -10844,6 +10954,13 @@ void TypeChecker::applyImplicitConversion(
   stdconv.setTypeChecker(this);
   stdconv.applyConversionSequence(sequence, expr);
   evaluateImmediateInvocation(&expr);
+}
+
+void TypeChecker::convertInitializer(
+    const ImplicitConversionSequence& conversion, ExpressionAST*& initializer) {
+  applyImplicitConversion(conversion, initializer);
+  Visitor visitor{*this};
+  visitor.stdconv_.checkInitializedObject(conversion, initializer);
 }
 
 auto TypeChecker::findOverloads(ScopeSymbol* scope, const Name* name) const
@@ -11004,9 +11121,11 @@ struct DesignatesImmediateEntity {
 
   template <typename S>
   [[nodiscard]] auto refersToImmediateObject(S* variable) const -> bool {
-    if (!unit->typeTraits().is_usable_in_constant_expressions(variable))
-      return false;
-    return unit->refersToImmediateObject(variable, *variable->constValue());
+    auto traits = unit->typeTraits();
+    if (!traits.is_usable_in_constant_expressions(variable)) return false;
+    return unit->refersToImmediateObject(
+        traits.initializing_declaration(variable),
+        *traits.constant_initialized_value(variable));
   }
 };
 }  // namespace

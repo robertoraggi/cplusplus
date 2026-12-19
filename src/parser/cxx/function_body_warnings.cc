@@ -33,6 +33,7 @@
 #include <cxx/type_traits.h>
 #include <cxx/types.h>
 
+#include <algorithm>
 #include <format>
 #include <vector>
 
@@ -389,6 +390,146 @@ class DiscardedValueChecker final : ASTVisitor {
   TranslationUnit* unit_;
 };
 
+class LabelChecker final : ASTVisitor {
+ public:
+  explicit LabelChecker(TranslationUnit* unit) : unit_(unit) {}
+
+  void check(AST* body) {
+    accept(body);
+    for (const auto& use : uses_) checkUse(use);
+  }
+
+ private:
+  struct Use {
+    const Identifier* identifier = nullptr;
+    SourceLocation location;
+    std::size_t region = 0;
+    bool isJump = false;
+  };
+
+  struct Label {
+    LabeledStatementAST* statement = nullptr;
+    std::size_t region = 0;
+  };
+
+  void visit(LabeledStatementAST* ast) override {
+    declare(ast);
+    ASTVisitor::visit(ast);
+  }
+
+  void visit(GotoStatementAST* ast) override {
+    if (ast->identifier && !ast->isIndirect)
+      uses_.push_back({ast->identifier, ast->identifierLoc, region_, true});
+    ASTVisitor::visit(ast);
+  }
+
+  void visit(LabelAddressExpressionAST* ast) override {
+    if (ast->identifier)
+      uses_.push_back({ast->identifier, ast->identifierLoc, region_, false});
+  }
+
+  void visit(IfStatementAST* ast) override {
+    if (!ast->constexprLoc) {
+      ASTVisitor::visit(ast);
+      return;
+    }
+    accept(ast->initializer);
+    accept(ast->condition);
+    controlFlowLimited(ast->statement);
+    controlFlowLimited(ast->elseStatement);
+  }
+
+  void visit(ConstevalIfStatementAST* ast) override {
+    controlFlowLimited(ast->statement);
+    controlFlowLimited(ast->elseStatement);
+  }
+
+  void visit(TryBlockStatementAST* ast) override {
+    controlFlowLimited(ast->statement);
+    for (auto handler : ListView{ast->handlerList}) accept(handler);
+  }
+
+  void visit(TryStatementFunctionBodyAST* ast) override {
+    for (auto initializer : ListView{ast->memInitializerList})
+      accept(initializer);
+    controlFlowLimited(ast->statement);
+    for (auto handler : ListView{ast->handlerList}) accept(handler);
+  }
+
+  void visit(HandlerAST* ast) override {
+    accept(ast->exceptionDeclaration);
+    controlFlowLimited(ast->statement);
+  }
+
+  void visit(NestedStatementExpressionAST* ast) override {
+    controlFlowLimited(ast->statement);
+  }
+
+  void visit(LambdaExpressionAST*) override {}
+  void visit(FunctionDefinitionAST*) override {}
+  void visit(ClassSpecifierAST*) override {}
+
+  void controlFlowLimited(AST* statement) {
+    if (!statement) return;
+    enclosingRegions_.push_back(region_);
+    auto enclosing = std::exchange(region_, enclosingRegions_.size());
+    accept(statement);
+    region_ = enclosing;
+  }
+
+  [[nodiscard]] auto encloses(std::size_t region, std::size_t inner) const
+      -> bool {
+    for (; inner != region; inner = enclosingRegions_[inner - 1]) {
+      if (!inner) return false;
+    }
+    return true;
+  }
+
+  [[nodiscard]] auto findLabel(const Identifier* identifier) const
+      -> const Label* {
+    auto label = std::ranges::find(labels_, identifier, [](const Label& label) {
+      return label.statement->identifier;
+    });
+    if (label == labels_.end()) return nullptr;
+    return &*label;
+  }
+
+  void declare(LabeledStatementAST* ast) {
+    if (!ast->identifier) return;
+    auto previous = findLabel(ast->identifier);
+    if (!previous) {
+      labels_.push_back({ast, region_});
+      return;
+    }
+    unit_->error(
+        ast->identifierLoc,
+        std::format("duplicate label '{}'", to_diag_string(ast->identifier)));
+    unit_->note(previous->statement->identifierLoc,
+                "previous definition is here");
+  }
+
+  void checkUse(const Use& use) {
+    auto label = findLabel(use.identifier);
+    if (!label) {
+      unit_->error(use.location, std::format("use of undeclared label '{}'",
+                                             to_diag_string(use.identifier)));
+      return;
+    }
+    if (!use.isJump || encloses(label->region, use.region)) return;
+    unit_->error(use.location,
+                 std::format("label '{}' is declared in a "
+                             "control-flow-limited statement that does not "
+                             "enclose this goto statement",
+                             to_diag_string(use.identifier)));
+  }
+
+  TranslationUnit* unit_;
+  std::vector<Label> labels_;
+  std::vector<Use> uses_;
+  std::vector<std::size_t> enclosingRegions_;
+  std::size_t region_ = 0;
+};
+
 [[nodiscard]] auto bodyStatements(FunctionBodyAST* functionBody)
     -> std::vector<CompoundStatementAST*> {
   auto statement = body_statement(functionBody);
@@ -424,12 +565,13 @@ void checkFallingOffTheEnd(TranslationUnit* unit, const Type* returnType,
 
 }  // namespace
 
-void checkDiscardedValueWarnings(TranslationUnit* unit,
-                                 FunctionBodyAST* functionBody) {
+void checkFunctionBody(TranslationUnit* unit, FunctionBodyAST* functionBody) {
   if (!reportsBodyWarnings(unit) || !functionBody) return;
 
   for (auto statement : bodyStatements(functionBody))
     DiscardedValueChecker{unit}.check(statement);
+
+  LabelChecker{unit}.check(functionBody);
 }
 
 void checkReturnPathWarnings(TranslationUnit* unit, FunctionSymbol* function,
@@ -456,6 +598,7 @@ void checkLambdaBodyWarnings(TranslationUnit* unit, LambdaExpressionAST* ast) {
     return;
 
   DiscardedValueChecker{unit}.check(ast->statement);
+  LabelChecker{unit}.check(ast->statement);
 
   auto functionType = type_cast<FunctionType>(ast->symbol->type());
   if (!functionType) return;

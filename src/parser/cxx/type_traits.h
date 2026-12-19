@@ -472,6 +472,10 @@ class TypeTraits {
   [[nodiscard]] auto is_concept(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_type_alias(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_nonstatic_data_member(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_redundant_static_data_member_redeclaration(
+      Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_constexpr_static_data_member_redeclaration(
+      Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_bit_field(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_mutable_member(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_default_member_initializer(Symbol* symbol) const
@@ -588,6 +592,10 @@ class TypeTraits {
   [[nodiscard]] auto is_excluded_defaulted_move_member(
       FunctionSymbol* function) const -> bool;
   [[nodiscard]] auto is_potentially_constant(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto initializing_declaration(Symbol* variable) const
+      -> Symbol*;
+  [[nodiscard]] auto constant_initialized_value(Symbol* variable) const
+      -> const ConstValue*;
   [[nodiscard]] auto is_usable_in_constant_expressions(
       Symbol* symbol, ScopeSymbol* point = nullptr) const -> bool;
   [[nodiscard]] auto is_usable_in_non_odr_read(Symbol* symbol,

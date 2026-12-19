@@ -1550,6 +1550,8 @@ class ClassSymbol final : public ScopeSymbol,
   [[nodiscard]] auto directBaseClassesLeadingTo(const ClassSymbol* base) const
       -> std::vector<BaseClassSymbol*>;
   [[nodiscard]] auto hasDirectBaseClass(const Symbol* symbol) const -> bool;
+  [[nodiscard]] auto enclosingClassTemplates() -> std::vector<ClassSymbol*>;
+
   [[nodiscard]] auto hasBaseClass(const Symbol* symbol) const -> bool;
 
   void addBefriendingClass(ClassSymbol* classSymbol);
@@ -1626,8 +1628,8 @@ class ClassSymbol final : public ScopeSymbol,
 
   [[nodiscard]] auto functionCallOperator() const -> FunctionSymbol*;
 
-  [[nodiscard]] auto closureInitializerOwner() const -> Symbol*;
-  void setClosureInitializerOwner(Symbol* owner);
+  [[nodiscard]] auto closureLambda() const -> LambdaSymbol*;
+  [[nodiscard]] auto isLocalClass() const -> bool;
 
   [[nodiscard]] auto definingPattern() const -> ClassSymbol*;
   [[nodiscard]] auto instantiationTemplate() const -> ClassSymbol*;
@@ -1657,7 +1659,6 @@ class ClassSymbol final : public ScopeSymbol,
   std::uint32_t knownPropertyValues_ = 0;
   FunctionSymbol* selectedDestructor_ = nullptr;
   FieldSymbol* capturedThisField_ = nullptr;
-  Symbol* closureInitializerOwner_ = nullptr;
   int sizeInBytes_ = 0;
   int alignment_ = 0;
   int explicitAlignment_ = 0;
@@ -1983,6 +1984,8 @@ class FunctionSymbol final
     inheritedConstructor_ = constructor;
   }
 
+  [[nodiscard]] auto omitsInheritedConstructorInvocation() const -> bool;
+
   [[nodiscard]] auto isDeletingDtorVariant() const -> bool {
     return structorPrincipal_ &&
            structorPrincipal_->deletingDtorVariant() == this;
@@ -2077,10 +2080,6 @@ class OverloadSetSymbol final : public Symbol {
 
   [[nodiscard]] auto functions() const -> views::each_function;
 
-  [[nodiscard]] auto functionsWithin(std::size_t functionCount,
-                                     std::size_t usingDeclarationCount) const
-      -> std::vector<FunctionSymbol*>;
-
   [[nodiscard]] auto declaredFunctions() const
       -> const std::vector<FunctionSymbol*>&;
 
@@ -2137,9 +2136,38 @@ class LambdaSymbol final : public ScopeSymbol {
   }
   void setClosureType(ClassSymbol* closureType) { closureType_ = closureType; }
 
+  [[nodiscard]] auto enclosingLambda() const -> LambdaSymbol* {
+    return enclosingLambda_;
+  }
+  void setEnclosingLambda(LambdaSymbol* lambda) { enclosingLambda_ = lambda; }
+
+  [[nodiscard]] auto containingFunction() const -> FunctionSymbol* {
+    return containingFunction_;
+  }
+  void setContainingFunction(FunctionSymbol* function) {
+    containingFunction_ = function;
+  }
+
+  [[nodiscard]] auto thisType() const -> const Type* { return thisType_; }
+  void setThisType(const Type* type) { thisType_ = type; }
+
+  [[nodiscard]] auto initializerOwner() const -> Symbol* {
+    return initializerOwner_;
+  }
+  void setInitializerOwner(Symbol* owner) { initializerOwner_ = owner; }
+
+  [[nodiscard]] auto manglingContext() const -> Symbol*;
+
+  [[nodiscard]] auto isThisOdrUsable() const -> bool;
+  void setThisOdrUsable(bool isThisOdrUsable);
+
  private:
   ClassSymbol* closureType_ = nullptr;
   LambdaExpressionAST* declaration_ = nullptr;
+  LambdaSymbol* enclosingLambda_ = nullptr;
+  FunctionSymbol* containingFunction_ = nullptr;
+  const Type* thisType_ = nullptr;
+  Symbol* initializerOwner_ = nullptr;
 
   union {
     std::uint32_t flags_{};
@@ -2150,6 +2178,7 @@ class LambdaSymbol final : public ScopeSymbol {
       std::uint32_t isStatic_ : 1;
       std::uint32_t isTemplate_ : 1;
       std::uint32_t isInTemplate_ : 1;
+      std::uint32_t isThisOdrUsable_ : 1;
     };
   };
 };
@@ -2166,8 +2195,16 @@ class FunctionParametersSymbol final : public ScopeSymbol {
   }
   void setCvQualifiers(CvQualifiers value) { cvQualifiers_ = value; }
 
+  [[nodiscard]] auto declaresImplicitObjectMemberFunction() const -> bool {
+    return declaresImplicitObjectMemberFunction_;
+  }
+  void setDeclaresImplicitObjectMemberFunction(bool value) {
+    declaresImplicitObjectMemberFunction_ = value;
+  }
+
  private:
   CvQualifiers cvQualifiers_ = CvQualifiers::kNone;
+  bool declaresImplicitObjectMemberFunction_ = false;
 };
 
 class TemplateParametersSymbol final : public ScopeSymbol {
@@ -2507,6 +2544,13 @@ class ParameterSymbol final : public Symbol {
     hasImmediateEscalatingDefaultArgument_ = value;
   }
 
+  [[nodiscard]] auto hasIllFormedDefaultArgument() const -> bool {
+    return hasIllFormedDefaultArgument_;
+  }
+  void setIllFormedDefaultArgument(bool value) {
+    hasIllFormedDefaultArgument_ = value;
+  }
+
  private:
   ParameterDeclarationAST* declaration_ = nullptr;
   ExpressionAST* defaultArgument_ = nullptr;
@@ -2516,6 +2560,7 @@ class ParameterSymbol final : public Symbol {
   bool isExplicitObject_ = false;
   bool isParameterPack_ = false;
   bool hasImmediateEscalatingDefaultArgument_ = false;
+  bool hasIllFormedDefaultArgument_ = false;
 };
 
 class ParameterPackSymbol final : public Symbol {
@@ -2660,14 +2705,9 @@ class UsingDeclarationSymbol final : public Symbol {
   [[nodiscard]] auto target() const -> Symbol*;
   void setTarget(Symbol* symbol);
 
-  [[nodiscard]] auto targetFunctionCount() const -> int;
-  void setTargetFunctionCount(int count);
-
-  [[nodiscard]] auto targetUsingDeclarationCount() const -> int;
-  void setTargetUsingDeclarationCount(int count);
-
   [[nodiscard]] auto introducedFunctions() const
       -> const std::vector<FunctionSymbol*>&;
+  void setIntroducedFunctions(std::vector<FunctionSymbol*> functions);
 
   [[nodiscard]] auto isUnresolved() const -> bool;
 
@@ -2675,13 +2715,8 @@ class UsingDeclarationSymbol final : public Symbol {
   void setUsingIfExists(bool isUsingIfExists);
 
  private:
-  [[nodiscard]] auto findIntroducedFunctions() const
-      -> std::vector<FunctionSymbol*>;
-
-  mutable std::optional<std::vector<FunctionSymbol*>> introducedFunctions_;
+  std::vector<FunctionSymbol*> introducedFunctions_;
   Symbol* target_ = nullptr;
-  int targetFunctionCount_ = 0;
-  int targetUsingDeclarationCount_ = 0;
   UsingDeclaratorAST* declarator_ = nullptr;
   bool isUsingIfExists_ = false;
 };

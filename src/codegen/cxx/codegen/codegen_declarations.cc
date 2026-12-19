@@ -499,7 +499,7 @@ auto Codegen::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
 auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     FunctionDefinitionAST* ast, ir::FunctionRef func) -> DeclarationResult {
   auto functionSymbol = ast->symbol;
-  const auto functionType = type_cast<FunctionType>(functionSymbol->type());
+  const auto functionType = gen.loweredFunctionType(functionSymbol);
   const auto returnType = functionType->returnType();
 
   const auto needsExitValue = !gen.traits.is_void(returnType);
@@ -514,32 +514,31 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     gen.buildSubprogramAttr(functionSymbol, ast, func, loc);
   }
 
+  auto scope = FunctionEmissionScope{gen, func};
+
   gen.returnType_ = returnType;
 
-  auto functionBodyGuard = ir::FunctionBodyGuard{gen.emitter_, func};
-
-  auto entryBlock = gen.emitter_.createBlock(func);
+  gen.entryBlock_ = gen.emitter_.createBlock(func);
   auto inputs = gen.emitter_.functionParameterTypes(func);
 
   for (const auto& input : inputs) {
-    (void)gen.emitter_.addBlockParameter(entryBlock, input, loc);
+    (void)gen.emitter_.addBlockParameter(gen.entryBlock_, input, loc);
   }
 
-  auto exitBlock = gen.emitter_.createBlock(func);
-  ir::ValueRef exitValue;
+  gen.exitBlock_ = gen.emitter_.createBlock(func);
 
-  gen.emitter_.setInsertionBlock(entryBlock);
+  gen.emitter_.setInsertionBlock(gen.entryBlock_);
 
   if (sretReturn) {
-    exitValue = gen.emitter_.blockParameter(entryBlock, 0);
+    gen.exitValue_ = gen.emitter_.blockParameter(gen.entryBlock_, 0);
   } else if (needsExitValue) {
     auto exitValueLoc = ast->functionBody
                             ? ast->functionBody->firstSourceLocation()
                             : ast->firstSourceLocation();
     auto exitValueType = gen.convertType(returnType);
     auto ptrType = gen.emitter_.pointerType(exitValueType);
-    exitValue = gen.emitter_.allocate(exitValueLoc, ptrType,
-                                      gen.getAlignment(returnType));
+    gen.exitValue_ = gen.emitter_.allocate(exitValueLoc, ptrType,
+                                           gen.getAlignment(returnType));
 
     auto id = name_cast<Identifier>(functionSymbol->name());
     if (id && id->name() == "main" &&
@@ -547,32 +546,11 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
       auto intTy = gen.convertType(gen.control()->getIntType());
       auto zeroOp = gen.emitter_.constantInt(loc, intTy, 0);
 
-      gen.emitter_.store(exitValueLoc, zeroOp, exitValue,
+      gen.emitter_.store(exitValueLoc, zeroOp, gen.exitValue_,
                          gen.getAlignment(gen.control()->getIntType()));
     }
   }
 
-  std::unordered_map<Symbol*, ir::ValueRef> locals;
-  std::vector<Codegen::CleanupScope> cleanupStack;
-  std::vector<Codegen::ExceptionScope> exceptionScopes;
-  std::vector<Codegen::CleanupLabel> cleanupLabels;
-  std::vector<Codegen::CleanupGoto> cleanupGotos;
-
-  std::swap(gen.function_, func);
-  std::swap(gen.entryBlock_, entryBlock);
-  std::swap(gen.exitBlock_, exitBlock);
-  std::swap(gen.exitValue_, exitValue);
-  std::swap(gen.locals_, locals);
-  std::swap(gen.cleanupStack_, cleanupStack);
-  std::swap(gen.exceptionScopes_, exceptionScopes);
-  std::swap(gen.cleanupLabels_, cleanupLabels);
-  std::swap(gen.cleanupGotos_, cleanupGotos);
-
-  ir::ValueRef structorVTTValue;
-  std::swap(gen.structorVTTValue_, structorVTTValue);
-
-  FunctionSymbol* prevFunctionSymbol = nullptr;
-  std::swap(gen.currentFunctionSymbol_, prevFunctionSymbol);
   gen.currentFunctionSymbol_ = functionSymbol;
 
   ir::ValueRef thisValue;
@@ -599,7 +577,6 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
         gen.getAlignment(gen.traits.add_pointer(classSymbol->type())));
   }
 
-  gen.structorVTTValue_ = gen.vttParameter(functionSymbol);
   const auto functionAbi = gen.computeFunctionAbi(functionType, functionSymbol);
 
   FunctionParametersSymbol* params = nullptr;
@@ -615,9 +592,10 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
       ++argc;
       ++debugArgc;
     }
-    if (gen.structorVTTValue_) ++argc;
+    if (gen.vttParameter(functionSymbol)) ++argc;
     auto parameterIndex = std::size_t{0};
     for (auto param : views::members(params)) {
+      if (parameterIndex == functionAbi.arguments.size()) break;
       auto arg = symbol_cast<ParameterSymbol>(param);
       if (!arg) continue;
       if (gen.traits.is_void(arg->type())) continue;
@@ -683,7 +661,8 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     std::vector<std::pair<ir::ValueRef, FunctionSymbol*>> destroyedInCallee;
     for (auto param : views::members(params)) {
       auto arg = symbol_cast<ParameterSymbol>(param);
-      if (!arg || !isClassValueDestroyedInCallee(arg->type())) continue;
+      if (!arg || !gen.locals_.contains(arg)) continue;
+      if (!isClassValueDestroyedInCallee(arg->type())) continue;
       auto classType = unqualified_cast<ClassType>(arg->type());
       auto destructor = classType->symbol()->resolvedDefinition()->destructor();
       if (!destructor) continue;
@@ -724,8 +703,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
       bindAliases(principal->definition());
   }
 
-  std::swap(gen.thisValue_, thisValue);
-  std::swap(gen.structorVTTValue_, structorVTTValue);
+  gen.thisValue_ = thisValue;
 
   allocateLocals(functionSymbol);
   auto body = ast->functionBody;
@@ -780,20 +758,70 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   gen.resolveCleanupGotos();
   gen.emitter_.resolveFunctionControlFlow(gen.function_);
 
-  std::swap(gen.thisValue_, thisValue);
-  gen.currentFunctionSymbol_ = prevFunctionSymbol;
-
-  std::swap(gen.function_, func);
-  std::swap(gen.entryBlock_, entryBlock);
-  std::swap(gen.exitBlock_, exitBlock);
-  std::swap(gen.exitValue_, exitValue);
-  std::swap(gen.locals_, locals);
-  std::swap(gen.cleanupStack_, cleanupStack);
-  std::swap(gen.exceptionScopes_, exceptionScopes);
-  std::swap(gen.cleanupLabels_, cleanupLabels);
-  std::swap(gen.cleanupGotos_, cleanupGotos);
-
   return {};
+}
+
+Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
+                                                      ir::FunctionRef function)
+    : gen_(gen),
+      body_(gen.emitter_, function),
+      function_(std::exchange(gen.function_, function)),
+      entryBlock_(std::exchange(gen.entryBlock_, {})),
+      exitBlock_(std::exchange(gen.exitBlock_, {})),
+      exitValue_(std::exchange(gen.exitValue_, {})),
+      returnType_(gen.returnType_),
+      thisValue_(std::exchange(gen.thisValue_, {})),
+      defaultInitializerObject_(
+          std::exchange(gen.defaultInitializerObject_, {})),
+      targetValue_(std::exchange(gen.targetValue_, {})),
+      targetExpression_(std::exchange(gen.targetExpression_, nullptr)),
+      currentFunctionSymbol_(
+          std::exchange(gen.currentFunctionSymbol_, nullptr)),
+      inlinedConstructor_(std::exchange(gen.inlinedConstructor_, nullptr)),
+      locals_(std::exchange(gen.locals_, {})),
+      loop_(std::exchange(gen.loop_, {})),
+      switch_(std::exchange(gen.switch_, {})),
+      cleanupStack_(std::exchange(gen.cleanupStack_, {})),
+      lifetimeExtension_(std::exchange(gen.lifetimeExtension_, nullptr)),
+      cleanupLabels_(std::exchange(gen.cleanupLabels_, {})),
+      cleanupGotos_(std::exchange(gen.cleanupGotos_, {})),
+      exceptionScopes_(std::exchange(gen.exceptionScopes_, {})),
+      unwinding_(std::exchange(gen.unwinding_, {})),
+      resultObjectOwner_(std::exchange(gen.resultObjectOwner_, nullptr)),
+      resultObjectInitialized_(
+          std::exchange(gen.resultObjectInitialized_, false)),
+      resultObjectSubobject_(
+          std::exchange(gen.resultObjectSubobject_, nullptr)),
+      conditionalEvaluationDepth_(
+          std::exchange(gen.conditionalEvaluationDepth_, 0)),
+      resultObjectAddress_(std::exchange(gen.resultObjectAddress_, {})) {}
+
+Codegen::FunctionEmissionScope::~FunctionEmissionScope() {
+  gen_.function_ = function_;
+  gen_.entryBlock_ = entryBlock_;
+  gen_.exitBlock_ = exitBlock_;
+  gen_.exitValue_ = exitValue_;
+  gen_.returnType_ = returnType_;
+  gen_.thisValue_ = thisValue_;
+  gen_.defaultInitializerObject_ = defaultInitializerObject_;
+  gen_.targetValue_ = targetValue_;
+  gen_.targetExpression_ = targetExpression_;
+  gen_.currentFunctionSymbol_ = currentFunctionSymbol_;
+  gen_.inlinedConstructor_ = inlinedConstructor_;
+  gen_.locals_ = std::move(locals_);
+  gen_.loop_ = loop_;
+  gen_.switch_ = std::move(switch_);
+  gen_.cleanupStack_ = std::move(cleanupStack_);
+  gen_.lifetimeExtension_ = lifetimeExtension_;
+  gen_.cleanupLabels_ = std::move(cleanupLabels_);
+  gen_.cleanupGotos_ = std::move(cleanupGotos_);
+  gen_.exceptionScopes_ = std::move(exceptionScopes_);
+  gen_.unwinding_ = std::move(unwinding_);
+  gen_.resultObjectOwner_ = resultObjectOwner_;
+  gen_.resultObjectInitialized_ = resultObjectInitialized_;
+  gen_.resultObjectSubobject_ = resultObjectSubobject_;
+  gen_.conditionalEvaluationDepth_ = conditionalEvaluationDepth_;
+  gen_.resultObjectAddress_ = resultObjectAddress_;
 }
 
 void Codegen::DeclarationVisitor::emitFunctionBody(FunctionBodyAST* body) {

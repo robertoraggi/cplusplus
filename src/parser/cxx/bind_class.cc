@@ -46,6 +46,7 @@ struct [[nodiscard]] Binder::BindClass {
   auto classLocation() const -> SourceLocation;
 
   auto findExistingClass(const Identifier* className) const -> ClassSymbol*;
+  [[nodiscard]] auto declaresQualifiedClassName() const -> bool;
   auto createClassSymbol(const Identifier* className, SourceLocation location)
       -> ClassSymbol*;
   auto enclosingClassOfDeclaration() const -> ClassSymbol*;
@@ -289,12 +290,27 @@ auto Binder::BindClass::findExistingClass(const Identifier* className) const
     -> ClassSymbol* {
   if (!className) return nullptr;
 
-  for (auto candidate :
-       binder.declaringScope()->find(className) | views::classes) {
-    return candidate;
+  if (!declaresQualifiedClassName()) {
+    for (auto candidate :
+         binder.declaringScope()->find(className) | views::classes) {
+      return candidate;
+    }
+    return nullptr;
+  }
+
+  for (auto scope : Binder::nominableScopes(binder.declaringScope())) {
+    for (auto candidate : scope->find(className) | views::classes) {
+      return candidate;
+    }
   }
 
   return nullptr;
+}
+
+auto Binder::BindClass::declaresQualifiedClassName() const -> bool {
+  if (!ast->nestedNameSpecifier) return false;
+  auto qualifier = ast->nestedNameSpecifier->symbol;
+  return qualifier && qualifier->isClassOrNamespace();
 }
 
 auto Binder::BindClass::createClassSymbol(const Identifier* className,
@@ -422,7 +438,11 @@ void Binder::BindClass::bind() {
 
   const auto name = className();
   const auto location = classLocation();
+  const auto qualified = declaresQualifiedClassName();
   auto classSymbol = findExistingClass(name);
+  if (!classSymbol && qualified && name)
+    binder.reportNoCorrespondingDeclaration(location, name,
+                                            binder.declaringScope());
   if (classSymbol && redeclaresOtherEntity(classSymbol, location))
     classSymbol = nullptr;
   binder.checkMemberClassSpecialization(classSymbol, declSpecs.templateHead,
@@ -448,10 +468,12 @@ void Binder::BindClass::bind() {
 
   if (!classSymbol) {
     classSymbol = createClassSymbol(name, location);
-    binder.declaringScope()->addSymbol(classSymbol);
-    binder.assignDiscriminator(classSymbol);
-    binder.recordStandardLibraryType(classSymbol);
-  } else {
+    if (!qualified) {
+      binder.declaringScope()->addSymbol(classSymbol);
+      binder.assignDiscriminator(classSymbol);
+      binder.recordStandardLibraryType(classSymbol);
+    }
+  } else if (!qualified) {
     classSymbol->setParent(binder.declaringScope());
   }
 
@@ -495,6 +517,9 @@ void Binder::BindClass::check_optional_nested_name_specifier() {
     (void)binder.rejectsUnresolvedNestedNameSpecifier(ast->nestedNameSpecifier);
     return;
   }
+
+  if (auto classSymbol = symbol_cast<ClassSymbol>(parent))
+    parent = classSymbol->resolvedDefinition();
 
   binder.setScope(parent->asScopeSymbol());
 }

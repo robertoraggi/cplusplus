@@ -866,9 +866,28 @@ auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol* {
   return parent;
 }
 
+namespace {
+struct ClosureContainingFunction {
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const
+      -> FunctionSymbol* {
+    auto lambda = classSymbol->closureLambda();
+    return lambda ? lambda->containingFunction() : nullptr;
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> FunctionSymbol* {
+    return nullptr;
+  }
+};
+}  // namespace
+
 auto Symbol::enclosingFunction() const -> FunctionSymbol* {
+  if (auto function =
+          visit(ClosureContainingFunction{}, const_cast<Symbol*>(this)))
+    return function;
   for (auto scope = parent(); scope; scope = scope->parent()) {
     if (auto func = symbol_cast<FunctionSymbol>(scope)) return func;
+    if (auto function = visit(ClosureContainingFunction{}, scope))
+      return function;
     auto lambda = symbol_cast<LambdaSymbol>(scope);
     if (!lambda || !lambda->closureType()) continue;
     if (auto callOperator = lambda->closureType()->functionCallOperator())
@@ -1110,8 +1129,10 @@ auto template_declaration_of(Symbol* symbol) -> TemplateDeclarationAST* {
 
 auto template_parameter_depth_of(Symbol* symbol) -> int {
   for (auto current = symbol; current; current = current->parent()) {
-    if (auto templateDecl = template_declaration_of(current))
-      return templateDecl->depth;
+    auto templateDecl = template_declaration_of(current);
+    if (!templateDecl) continue;
+    if (templateDecl->symbol->isExplicitTemplateSpecialization()) continue;
+    return templateDecl->depth;
   }
   return -1;
 }
@@ -1277,7 +1298,7 @@ auto required_parameter_count(FunctionSymbol* function, int parameterCount)
 }
 
 auto is_potentially_overlapping_subobject(Symbol* symbol) -> bool {
-  if (symbol_cast<BaseClassSymbol>(symbol)) return true;
+  if (is_base_class_subobject(symbol)) return true;
   auto field = symbol_cast<FieldSymbol>(symbol);
   return field && field->isNoUniqueAddress();
 }
@@ -1702,10 +1723,18 @@ struct InitializerManglingContext {
 
 }  // namespace
 
-auto closure_mangling_context(ClassSymbol* closure) -> Symbol* {
-  if (auto owner = closure->closureInitializerOwner()) {
-    if (auto context = visit(InitializerManglingContext{}, owner))
+auto LambdaSymbol::manglingContext() const -> Symbol* {
+  if (initializerOwner_) {
+    if (auto context = visit(InitializerManglingContext{}, initializerOwner_))
       return context;
+  }
+  if (!is_inline_or_templated(containingFunction_)) return nullptr;
+  return containingFunction_;
+}
+
+auto closure_mangling_context(ClassSymbol* closure) -> Symbol* {
+  if (auto lambda = closure->closureLambda()) {
+    if (auto context = lambda->manglingContext()) return context;
   }
   auto function = closure->enclosingFunction();
   if (!is_inline_or_templated(function)) return nullptr;
@@ -2722,6 +2751,21 @@ auto ClassSymbol::visibleConversionFunctions() const
   return result;
 }
 
+auto ClassSymbol::enclosingClassTemplates() -> std::vector<ClassSymbol*> {
+  std::vector<ClassSymbol*> classTemplates;
+  auto isExplicitlySpecialized = false;
+  for (auto current = this; current; current = current->enclosingClass()) {
+    if (current->isExplicitSpecialization()) {
+      isExplicitlySpecialized = true;
+    } else if (current->canonical()->isTemplatePattern()) {
+      classTemplates.push_back(current);
+    } else if (current->isSpecialization() && !isExplicitlySpecialized) {
+      classTemplates.push_back(current);
+    }
+  }
+  return classTemplates;
+}
+
 auto ClassSymbol::prospectiveDestructors() const
     -> std::vector<FunctionSymbol*> {
   std::vector<FunctionSymbol*> destructors;
@@ -3060,16 +3104,21 @@ auto ClassSymbol::functionCallOperator() const -> FunctionSymbol* {
   });
 }
 
+auto ClassSymbol::closureLambda() const -> LambdaSymbol* {
+  if (!isClosureType()) return nullptr;
+  auto lambda = ast_cast<LambdaExpressionAST>(declaration());
+  return lambda ? lambda->symbol : nullptr;
+}
+
+auto ClassSymbol::isLocalClass() const -> bool {
+  auto enclosingScope = parent();
+  while (enclosingScope && enclosingScope->isClass())
+    enclosingScope = enclosingScope->parent();
+  return symbol_cast<BlockSymbol>(enclosingScope) != nullptr;
+}
+
 void ClassSymbol::setCapturedThisField(FieldSymbol* capturedThisField) {
   capturedThisField_ = capturedThisField;
-}
-
-auto ClassSymbol::closureInitializerOwner() const -> Symbol* {
-  return closureInitializerOwner_;
-}
-
-void ClassSymbol::setClosureInitializerOwner(Symbol* owner) {
-  closureInitializerOwner_ = owner;
 }
 
 auto ClassSymbol::definingPattern() const -> ClassSymbol* {
@@ -3325,6 +3374,17 @@ auto FunctionSymbol::hasBaseObjectVariant() const -> bool {
   return true;
 }
 
+auto FunctionSymbol::omitsInheritedConstructorInvocation() const -> bool {
+  if (isStructorVariant() || !inheritedConstructor_) return false;
+
+  auto inheritedFrom = inheritedConstructor_->enclosingClass();
+  const auto& bases = enclosingClass()->resolvedDefinition()->baseClasses();
+  auto base = std::ranges::find(bases, inheritedFrom->resolvedDefinition(),
+                                resolved_base_class);
+  if (base != bases.end() && (*base)->isVirtual()) return true;
+  return inheritedConstructor_->omitsInheritedConstructorInvocation();
+}
+
 auto FunctionSymbol::isConstructor() const -> bool {
   auto p = symbol_cast<ClassSymbol>(parent());
   if (!p) return false;
@@ -3565,17 +3625,6 @@ views::each_function::each_function(const OverloadSetSymbol* overloadSet) {
   expand(overloadSet);
 }
 
-void views::each_function::expand(const OverloadSetSymbol* overloadSet) {
-  if (overloadSet->usingDeclarations().empty()) {
-    declaredFunctions_ = &overloadSet->declaredFunctions();
-    return;
-  }
-
-  composedFunctions_ =
-      overloadSet->functionsWithin(overloadSet->declaredFunctions().size(),
-                                   overloadSet->usingDeclarations().size());
-}
-
 namespace {
 
 [[nodiscard]] auto excludesWhenInherited(const ClassSymbol* inheritingClass,
@@ -3588,19 +3637,20 @@ namespace {
 
 }  // namespace
 
-auto OverloadSetSymbol::functionsWithin(std::size_t functionCount,
-                                        std::size_t usingDeclarationCount) const
-    -> std::vector<FunctionSymbol*> {
-  const auto localMembers = std::span{declaredFunctions_}.first(functionCount);
+void views::each_function::expand(const OverloadSetSymbol* overloadSet) {
+  const auto& declaredFunctions = overloadSet->declaredFunctions();
+  if (overloadSet->usingDeclarations().empty()) {
+    declaredFunctions_ = &declaredFunctions;
+    return;
+  }
 
-  std::vector<FunctionSymbol*> result(localMembers.begin(), localMembers.end());
-  if (!usingDeclarationCount) return result;
+  composedFunctions_ = declaredFunctions;
 
   std::vector<FunctionSymbol*> canonicals;
-  canonicals.reserve(result.size());
+  canonicals.reserve(declaredFunctions.size());
   std::vector<FunctionSymbol*> declaredLocalMembers;
-  declaredLocalMembers.reserve(localMembers.size());
-  for (auto member : localMembers) {
+  declaredLocalMembers.reserve(declaredFunctions.size());
+  for (auto member : declaredFunctions) {
     if (auto origin = member->inheritedConstructorOrigin()) {
       if (!origin->isSpecialization())
         canonicals.push_back(origin->canonical());
@@ -3612,26 +3662,22 @@ auto OverloadSetSymbol::functionsWithin(std::size_t functionCount,
   InsertionOrderedSet<FunctionSymbol*> found{std::move(canonicals)};
 
   ParameterTypeListIndex hiding{declaredLocalMembers};
-  const auto hidesIntroducedMembers = parent()->isClass();
-  auto inheritingClass = symbol_cast<ClassSymbol>(parent());
+  auto inheritingClass = symbol_cast<ClassSymbol>(overloadSet->parent());
 
-  for (std::size_t i = 0; i < usingDeclarationCount; ++i) {
-    for (auto introduced : usingDeclarations_[i]->introducedFunctions()) {
+  for (auto usingDeclaration : overloadSet->usingDeclarations()) {
+    for (auto introduced : usingDeclaration->introducedFunctions()) {
       if (introduced->isSpecialization()) continue;
       auto origin = introduced->inheritedConstructorOrigin();
       if (origin && origin->isSpecialization()) continue;
       auto key = origin ? origin->canonical() : introduced->canonical();
       if (found.contains(key)) continue;
-      if (hidesIntroducedMembers && hiding.containsEquivalent(introduced))
-        continue;
+      if (inheritingClass && hiding.containsEquivalent(introduced)) continue;
       if (inheritingClass && excludesWhenInherited(inheritingClass, introduced))
         continue;
       found.insert(key);
-      result.push_back(introduced);
+      composedFunctions_.push_back(introduced);
     }
   }
-
-  return result;
 }
 
 LambdaSymbol::LambdaSymbol(ScopeSymbol* enclosingScope)
@@ -3667,6 +3713,12 @@ auto LambdaSymbol::isInTemplate() const -> bool { return isInTemplate_; }
 
 void LambdaSymbol::setInTemplate(bool isInTemplate) {
   isInTemplate_ = isInTemplate;
+}
+
+auto LambdaSymbol::isThisOdrUsable() const -> bool { return isThisOdrUsable_; }
+
+void LambdaSymbol::setThisOdrUsable(bool isThisOdrUsable) {
+  isThisOdrUsable_ = isThisOdrUsable;
 }
 
 FunctionParametersSymbol::FunctionParametersSymbol(ScopeSymbol* enclosingScope)
@@ -4139,50 +4191,16 @@ UsingDeclarationSymbol::~UsingDeclarationSymbol() {}
 
 auto UsingDeclarationSymbol::target() const -> Symbol* { return target_; }
 
-void UsingDeclarationSymbol::setTarget(Symbol* symbol) {
-  target_ = symbol;
-  introducedFunctions_.reset();
-  targetFunctionCount_ = 0;
-  targetUsingDeclarationCount_ = 0;
-  auto overloadSet = symbol_cast<OverloadSetSymbol>(symbol);
-  if (!overloadSet) return;
-  targetFunctionCount_ =
-      static_cast<int>(overloadSet->declaredFunctions().size());
-  targetUsingDeclarationCount_ =
-      static_cast<int>(overloadSet->usingDeclarations().size());
-}
-
-auto UsingDeclarationSymbol::targetFunctionCount() const -> int {
-  return targetFunctionCount_;
-}
-
-void UsingDeclarationSymbol::setTargetFunctionCount(int count) {
-  targetFunctionCount_ = count;
-  introducedFunctions_.reset();
-}
-
-auto UsingDeclarationSymbol::targetUsingDeclarationCount() const -> int {
-  return targetUsingDeclarationCount_;
-}
-
-void UsingDeclarationSymbol::setTargetUsingDeclarationCount(int count) {
-  targetUsingDeclarationCount_ = count;
-  introducedFunctions_.reset();
-}
+void UsingDeclarationSymbol::setTarget(Symbol* symbol) { target_ = symbol; }
 
 auto UsingDeclarationSymbol::introducedFunctions() const
     -> const std::vector<FunctionSymbol*>& {
-  if (!introducedFunctions_) introducedFunctions_ = findIntroducedFunctions();
-  return *introducedFunctions_;
+  return introducedFunctions_;
 }
 
-auto UsingDeclarationSymbol::findIntroducedFunctions() const
-    -> std::vector<FunctionSymbol*> {
-  if (auto overloadSet = symbol_cast<OverloadSetSymbol>(target_))
-    return overloadSet->functionsWithin(targetFunctionCount_,
-                                        targetUsingDeclarationCount_);
-  if (auto function = symbol_cast<FunctionSymbol>(target_)) return {function};
-  return {};
+void UsingDeclarationSymbol::setIntroducedFunctions(
+    std::vector<FunctionSymbol*> functions) {
+  introducedFunctions_ = std::move(functions);
 }
 
 auto UsingDeclarationSymbol::isUnresolved() const -> bool {
@@ -4323,30 +4341,56 @@ auto isDefinedEnumeration(Symbol* symbol) -> bool {
 }
 
 namespace {
-struct IsConstantInitialized {
-  auto operator()(VariableSymbol* symbol) const -> bool {
-    return symbol->constValue().has_value();
+struct InitializingDeclaration {
+  auto operator()(VariableSymbol* variable) const -> Symbol* {
+    return variable->canonical()->resolvedDefinition();
   }
 
-  auto operator()(FieldSymbol* symbol) const -> bool {
-    return symbol->isStatic() && symbol->constValue().has_value();
+  auto operator()(FieldSymbol* field) const -> Symbol* {
+    if (!field->isStatic()) return field;
+    if (field->initializer() || field->hasPendingInitializer()) return field;
+    if (auto definition = field->definition()) return definition;
+    return field;
   }
 
-  auto operator()(Symbol*) const -> bool { return false; }
+  auto operator()(Symbol* symbol) const -> Symbol* { return symbol; }
+};
+
+struct ConstantInitializedValue {
+  auto operator()(VariableSymbol* symbol) const -> const ConstValue* {
+    if (!symbol->constValue()) return nullptr;
+    return &*symbol->constValue();
+  }
+
+  auto operator()(FieldSymbol* symbol) const -> const ConstValue* {
+    if (!symbol->isStatic() || !symbol->constValue()) return nullptr;
+    return &*symbol->constValue();
+  }
+
+  auto operator()(Symbol*) const -> const ConstValue* { return nullptr; }
 };
 }  // namespace
+
+auto TypeTraits::initializing_declaration(Symbol* variable) const -> Symbol* {
+  if (!variable) return nullptr;
+  return visit(InitializingDeclaration{}, variable);
+}
+
+auto TypeTraits::constant_initialized_value(Symbol* variable) const
+    -> const ConstValue* {
+  auto declaration = initializing_declaration(variable);
+  if (!declaration) return nullptr;
+  return visit(ConstantInitializedValue{}, declaration);
+}
 
 auto TypeTraits::is_usable_in_constant_expressions(Symbol* symbol,
                                                    ScopeSymbol* point) const
     -> bool {
-  if (!symbol || !visit(IsConstantInitialized{}, symbol)) return false;
-  if (!is_potentially_constant(symbol)) return false;
+  auto value = constant_initialized_value(symbol);
+  if (!value) return false;
+  if (!is_potentially_constant(initializing_declaration(symbol))) return false;
   if (!point) return true;
-  if (auto variable = symbol_cast<VariableSymbol>(symbol))
-    return is_constexpr_representable(*variable->constValue(), variable->type(),
-                                      point);
-  auto field = symbol_cast<FieldSymbol>(symbol);
-  return is_constexpr_representable(*field->constValue(), field->type(), point);
+  return is_constexpr_representable(*value, symbol->type(), point);
 }
 
 auto TypeTraits::is_usable_in_non_odr_read(Symbol* symbol, ScopeSymbol* point)

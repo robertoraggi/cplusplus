@@ -66,6 +66,7 @@ struct ASTRewriter::UnqualifiedIdVisitor : VisitorBase {
 
 struct ASTRewriter::NestedNameSpecifierVisitor : VisitorBase {
   ClassSymbol* memberScope = nullptr;
+  bool qualifiesDestructor = false;
 
   [[nodiscard]] auto operator()(GlobalNestedNameSpecifierAST* ast)
       -> NestedNameSpecifierAST*;
@@ -141,10 +142,12 @@ auto ASTRewriter::unqualifiedId(UnqualifiedIdAST* ast) -> UnqualifiedIdAST* {
 }
 
 auto ASTRewriter::nestedNameSpecifier(NestedNameSpecifierAST* ast,
-                                      ClassSymbol* memberScope)
+                                      ClassSymbol* memberScope,
+                                      bool qualifiesDestructor)
     -> NestedNameSpecifierAST* {
   if (!ast) return {};
-  return visit(NestedNameSpecifierVisitor{*this, memberScope}, ast);
+  return visit(
+      NestedNameSpecifierVisitor{*this, memberScope, qualifiesDestructor}, ast);
 }
 
 auto ASTRewriter::templateArgument(TemplateArgumentAST* ast)
@@ -384,9 +387,7 @@ auto ASTRewriter::NestedNameSpecifierVisitor::operator()(
   if (needsSubstitution && copy->identifier) {
     if (isTypeParameter) {
       if (auto substituted = rewrite.substitutedSymbol(copy->symbol)) {
-        copy->symbol = binder()->resolveNestedNameSpecifier(substituted);
-        if (!copy->symbol)
-          (void)designatedScope(substituted, ast->identifierLoc);
+        copy->symbol = designatedScope(substituted, ast->identifierLoc);
       }
     } else if (!copy->symbol) {
       resolveDependentQualifier(copy);
@@ -411,6 +412,7 @@ auto ASTRewriter::NestedNameSpecifierVisitor::designatedScope(
   if (auto scope = binder()->resolveNestedNameSpecifier(entity)) return scope;
   auto type = entity ? entity->type() : nullptr;
   if (!type || isDependent(rewrite.unit_, type)) return entity;
+  if (qualifiesDestructor) return entity;
   reportNonScopeQualifier(type, loc);
   return nullptr;
 }

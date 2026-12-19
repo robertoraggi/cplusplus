@@ -283,16 +283,16 @@ void applyInitializerConversions(
          it = it->next, ++index) {
       checker.initializeBracedArgument(it->value,
                                        conversions[index].destinationType);
-      checker.applyImplicitConversion(conversions[index], it->value);
+      checker.convertInitializer(conversions[index], it->value);
     }
     return;
   }
   if (conversions.empty()) return;
   if (auto target = initializerConversionTarget(initializer)) {
-    checker.applyImplicitConversion(conversions[0], *target);
+    checker.convertInitializer(conversions[0], *target);
     return;
   }
-  if (initializer) checker.applyImplicitConversion(conversions[0], initializer);
+  if (initializer) checker.convertInitializer(conversions[0], initializer);
 }
 
 struct AggregateInitGuard {
@@ -436,7 +436,12 @@ auto ElementInitChecker::checkClassElementInit(ExpressionAST*& expr,
   auto constructor = ctx.checker.check_class_initializer(
       targetType, initializer, expr->firstSourceLocation());
 
-  if (!constructor) return false;
+  if (!constructor) {
+    auto converted = ast_cast<EqualInitializerAST>(initializer);
+    if (converted) expr = converted->expression;
+    ctx.checker.useConversionFunction(expr);
+    return true;
+  }
 
   auto arguments = constructorArguments(arena, initializer);
 
@@ -2107,6 +2112,7 @@ struct ClassInitChecker {
     const Type* type = nullptr;
     ExpressionAST* initializer = nullptr;
     SourceLocation location;
+    ClassSymbol* objectClass = nullptr;
     FunctionSymbol* constructor = nullptr;
     ExpressionAST* initializingElement = nullptr;
     List<ExpressionAST*>** argumentList = nullptr;
@@ -2147,7 +2153,9 @@ struct ClassInitChecker {
   void checkNarrowingArguments(const std::vector<ExpressionAST*>& args,
                                FunctionSymbol* constructor);
 
-  void appendDefaultArguments(Target& target, FunctionSymbol* constructor);
+  [[nodiscard]] auto appendDefaultArguments(Target& target,
+                                            FunctionSymbol* constructor)
+      -> bool;
 
   [[nodiscard]] auto argumentListSlot(Target& target, Arena* arena)
       -> List<ExpressionAST*>**;
@@ -2313,6 +2321,7 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
     if (!arg->type) {
       if (inTemplate && !hasConcreteType(ctx.unit, arg))
         return InitializationStatus::kDeferred;
+      if (isUntypedAfterError(arg)) return InitializationStatus::kFailed;
       continue;
     }
     if (isDependent(ctx.unit, arg->type))
@@ -2355,12 +2364,15 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
   }
 
   target.constructor = resolution.selected();
-  ctx.checker.checkConstructorAccess(target.constructor, target.location);
+  ctx.checker.checkConstructorAccess(
+      target.constructor, target.objectClass ? target.objectClass : classSymbol,
+      target.location);
   ctx.checker.useFunction(target.constructor, target.location);
 
   if (resolution.fromInitializerListConstructor) {
     checkInitializerListElements(target, bracedInitList, target.constructor);
-    appendDefaultArguments(target, target.constructor);
+    if (!appendDefaultArguments(target, target.constructor))
+      return InitializationStatus::kFailed;
     return InitializationStatus::kComplete;
   }
 
@@ -2368,7 +2380,8 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
   applyInitializerConversions(ctx.checker, target.initializer,
                               target.argumentList,
                               resolution.best->conversions);
-  appendDefaultArguments(target, target.constructor);
+  if (!appendDefaultArguments(target, target.constructor))
+    return InitializationStatus::kFailed;
   return InitializationStatus::kComplete;
 }
 
@@ -2426,20 +2439,23 @@ void ClassInitChecker::checkNarrowingArguments(
   }
 }
 
-void ClassInitChecker::appendDefaultArguments(Target& target,
-                                              FunctionSymbol* constructor) {
+auto ClassInitChecker::appendDefaultArguments(Target& target,
+                                              FunctionSymbol* constructor)
+    -> bool {
   auto params = constructor->parameters();
-  if (params.empty()) return;
+  if (params.empty()) return true;
 
   const auto argCount = static_cast<int>(target.arguments().size());
   const auto parameterCount = static_cast<int>(params.size());
-  if (argCount >= parameterCount) return;
-  if (required_parameter_count(constructor, parameterCount) > argCount) return;
+  if (argCount >= parameterCount) return true;
+  if (required_parameter_count(constructor, parameterCount) > argCount)
+    return true;
 
   auto tail = argumentListSlot(target, ctx.unit->arena());
-  if (!tail) return;
+  if (!tail) return true;
 
-  ctx.checker.append_default_arguments(constructor, tail, target.location);
+  return ctx.checker.append_default_arguments(constructor, tail,
+                                              target.location);
 }
 
 auto ClassInitChecker::argumentListSlot(Target& target, Arena* arena)
@@ -2576,7 +2592,7 @@ auto ReferenceInitChecker::check(const Type* targetType,
     return initializer;
   }
 
-  ctx.checker.applyImplicitConversion(seq, operand.operand());
+  ctx.checker.convertInitializer(seq, operand.operand());
   return operand.result();
 }
 
@@ -2846,6 +2862,7 @@ auto InitializationEngine::applyClassInitialization(
   ClassInitChecker::Target target{.type = entity.type(),
                                   .initializer = expression,
                                   .location = entity.location(),
+                                  .objectClass = entity.objectClass(),
                                   .argumentList = arguments,
                                   .diagnoseUnresolved = true,
                                   .initializationKind = sequence.kind,
@@ -2996,6 +3013,7 @@ auto InitializationEngine::apply(InitializationSequence& sequence,
           .type = initializesClass ? destinationType : entity.type(),
           .initializer = node,
           .location = entity.location(),
+          .objectClass = entity.objectClass(),
           .argumentList = arguments,
           .diagnoseUnresolved = true,
           .initializationKind = sequence.kind,
@@ -3114,6 +3132,20 @@ auto InitializedEntity::member(const Type* type, Symbol* symbol,
   return {Kind::kMember, type, location, symbol};
 }
 
+auto InitializedEntity::baseClass(const Type* type, ClassSymbol* objectClass,
+                                  SourceLocation location)
+    -> InitializedEntity {
+  InitializedEntity entity{Kind::kBaseClass, type, location};
+  entity.objectClass_ = objectClass;
+  return entity;
+}
+
+auto InitializedEntity::parameter(const Type* type, Symbol* symbol,
+                                  SourceLocation location)
+    -> InitializedEntity {
+  return {Kind::kParameter, type, location, symbol};
+}
+
 auto InitializedEntity::arrayElement(const Type* type, SourceLocation location)
     -> InitializedEntity {
   return {Kind::kArrayElement, type, location};
@@ -3166,8 +3198,8 @@ auto InitializedEntity::delegating(const Type* type, SourceLocation location)
 }
 
 auto InitializedEntity::isPotentiallyOverlapping() const -> bool {
+  if (kind_ == Kind::kBaseClass) return true;
   if (kind_ != Kind::kMember) return false;
-  if (symbol_cast<ClassSymbol>(symbol_)) return true;
   return is_potentially_overlapping_subobject(symbol_);
 }
 
@@ -3177,10 +3209,16 @@ auto InitializedEntity::description() const -> std::string {
       if (symbol_ && symbol_->name())
         return std::format("variable '{}'", to_diag_string(symbol_->name()));
       return "variable";
+    case Kind::kParameter:
+      if (symbol_ && symbol_->name())
+        return std::format("parameter '{}'", to_diag_string(symbol_->name()));
+      return "parameter";
     case Kind::kMember:
       if (symbol_ && symbol_->name())
         return std::format("member '{}'", to_diag_string(symbol_->name()));
       return "anonymous member";
+    case Kind::kBaseClass:
+      return std::format("base class '{}'", to_diag_string(type_));
     case Kind::kArrayElement:
       return "array element";
     case Kind::kReturnObject:
@@ -3876,13 +3914,18 @@ void TypeChecker::check_list_initialization(
 auto TypeChecker::check_class_initializer(const Type* targetType,
                                           ExpressionAST*& initializer,
                                           SourceLocation location,
-                                          List<ExpressionAST*>** argumentList,
-                                          Symbol* subobject)
+                                          List<ExpressionAST*>** argumentList)
+    -> FunctionSymbol* {
+  return check_class_initializer(
+      InitializedEntity::temporary(targetType, location), initializer,
+      argumentList);
+}
+
+auto TypeChecker::check_class_initializer(const InitializedEntity& entity,
+                                          ExpressionAST*& initializer,
+                                          List<ExpressionAST*>** argumentList)
     -> FunctionSymbol* {
   InitContext ctx{*this};
-  auto entity = subobject
-                    ? InitializedEntity::member(targetType, subobject, location)
-                    : InitializedEntity::temporary(targetType, location);
   auto kind = Initializer{initializer}.initializationKind();
   if (!initializer && argumentList)
     kind = InitializationKind::kDirectInitialization;
@@ -3891,17 +3934,4 @@ auto TypeChecker::check_class_initializer(const Type* targetType,
       .constructor;
 }
 
-auto TypeChecker::check_delegating_initializer(
-    const Type* targetType, ExpressionAST*& initializer,
-    SourceLocation location, List<ExpressionAST*>** argumentList)
-    -> FunctionSymbol* {
-  InitContext ctx{*this};
-  auto entity = InitializedEntity::delegating(targetType, location);
-  auto kind = Initializer{initializer}.initializationKind();
-  if (!initializer && argumentList)
-    kind = InitializationKind::kDirectInitialization;
-  return InitializationEngine{ctx}
-      .initialize(entity, kind, initializer, argumentList)
-      .constructor;
-}
 }  // namespace cxx

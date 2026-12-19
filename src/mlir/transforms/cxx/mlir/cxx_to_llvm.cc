@@ -190,7 +190,7 @@ static auto targetNeedsComdat(ModuleOp module) -> bool {
   auto tripleAttr = module->getAttrOfType<mlir::StringAttr>("cxx.triple");
   if (!tripleAttr) return false;
   llvm::Triple triple(tripleAttr.getValue());
-  return triple.isOSBinFormatELF() || triple.isOSBinFormatCOFF();
+  return triple.supportsCOMDAT();
 }
 
 static auto getOrCreateComdat(OpBuilder& rewriter, ModuleOp module,

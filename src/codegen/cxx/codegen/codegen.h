@@ -32,6 +32,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -639,6 +640,8 @@ class Codegen {
   [[nodiscard]] auto isPassedWidenedToInt(const Type* integerType) const
       -> bool;
 
+  [[nodiscard]] auto loweredFunctionType(FunctionSymbol* function) const
+      -> const FunctionType*;
   [[nodiscard]] auto computeFunctionAbi(const FunctionType* functionType,
                                         FunctionSymbol* functionSymbol)
       -> FunctionAbi;
@@ -986,12 +989,46 @@ class Codegen {
   struct ExceptionScope {
     List<HandlerAST*>* handlers;
     ir::BlockRef dispatch;
-    ir::ValueRef exception;
-    ir::ValueRef selector;
     std::size_t cleanupDepth;
     bool terminates = false;
+    bool reached = false;
   };
   std::vector<ExceptionScope> exceptionScopes_;
+
+  struct Unwinding {
+    struct ScopeState {
+      std::uint64_t version = 0;
+      std::uint64_t innermostSequence = 0;
+
+      [[nodiscard]] auto operator==(const ScopeState&) const -> bool = default;
+    };
+    struct State {
+      ir::BlockRef base;
+      std::vector<std::optional<ScopeState>> scopes;
+
+      [[nodiscard]] auto operator==(const State&) const -> bool = default;
+    };
+    struct StateHash {
+      [[nodiscard]] auto operator()(const State& state) const -> std::size_t;
+    };
+    struct CleanupKey {
+      ir::BlockRef next;
+      std::uint64_t sequence = 0;
+      ir::ValueRef initializedCount;
+
+      [[nodiscard]] auto operator==(const CleanupKey&) const -> bool = default;
+    };
+    struct CleanupKeyHash {
+      [[nodiscard]] auto operator()(const CleanupKey& key) const -> std::size_t;
+    };
+    ir::ValueRef exceptionSlot;
+    ir::ValueRef selectorSlot;
+    ir::BlockRef resume;
+    std::unordered_map<State, ir::BlockRef, StateHash> destinations;
+    std::unordered_map<ir::BlockRef, ir::BlockRef> landingPads;
+    std::unordered_map<CleanupKey, ir::BlockRef, CleanupKeyHash> cleanups;
+  };
+  Unwinding unwinding_;
 
   [[nodiscard]] auto findOrCreateNoreturnRuntimeCall(SourceLocation loc,
                                                      std::string_view name)
@@ -1310,6 +1347,7 @@ class Codegen {
     FunctionSymbol* function = nullptr;
     bool baseObjectStructor = false;
     ir::FunctionRef runtimeFunction;
+    bool potentiallyThrowing = false;
 
     [[nodiscard]] auto operator==(const CleanupCallee&) const -> bool = default;
   };
@@ -1331,6 +1369,7 @@ class Codegen {
     std::vector<Entry> entries;
     bool isFullExpression = false;
     ir::CleanupRegionRef region;
+    std::uint64_t version = 0;
   };
 
   using CleanupSnapshot = std::vector<CleanupScope::Entry>;
@@ -1364,10 +1403,31 @@ class Codegen {
                            bool exceptional);
   void emitCleanupCall(SourceLocation loc, const CleanupScope::Entry& cleanup,
                        bool exceptional);
+  void ensureExceptionSlots(SourceLocation loc);
+  [[nodiscard]] auto loadExceptionSlots(SourceLocation loc)
+      -> std::pair<ir::ValueRef, ir::ValueRef>;
+  [[nodiscard]] auto landingPad(SourceLocation loc) -> ir::BlockRef;
+  [[nodiscard]] auto unwindDestination(SourceLocation loc) -> ir::BlockRef;
+  [[nodiscard]] auto unwindState(ir::BlockRef base, std::size_t depth,
+                                 std::span<const std::size_t> sizes) const
+      -> Unwinding::State;
+  [[nodiscard]] auto innermostCleanupScope(
+      std::size_t depth, std::span<const std::size_t> sizes) const
+      -> std::optional<std::size_t>;
+  [[nodiscard]] auto exceptionalCleanup(SourceLocation loc,
+                                        const CleanupScope::Entry& cleanup,
+                                        ir::BlockRef next) -> ir::BlockRef;
+  [[nodiscard]] auto resumeBlock(SourceLocation loc) -> ir::BlockRef;
   void emitCleanupDestructorCall(SourceLocation loc,
                                  const CleanupScope::Entry& cleanup,
                                  ir::ValueRef address);
+  [[nodiscard]] auto isNonThrowingCleanup(const CleanupCallee& callee) const
+      -> bool;
   void removeCleanup(ir::ValueRef address, const CleanupCallee& destructor);
+  void eraseCleanupEntry(CleanupScope& scope,
+                         std::vector<CleanupScope::Entry>::iterator entry);
+  void insertCleanupEntry(CleanupScope& scope, CleanupScope::Entry entry);
+  [[nodiscard]] auto hasCleanups() const -> bool;
   [[nodiscard]] auto cleanupFunction(const CleanupCallee& callee)
       -> ir::FunctionRef;
   void addCleanup(ir::ValueRef address, FunctionSymbol* dtor,
@@ -1390,7 +1450,7 @@ class Codegen {
                                       FunctionSymbol* function);
   void emitSubobjectConstruction(SourceLocation loc, ir::ValueRef address,
                                  const ClassSubobjectShape& shape,
-                                 bool completeObject,
+                                 bool completeObject, bool virtualBase,
                                  const std::function<void(ir::ValueRef)>& body);
   [[nodiscard]] auto beginArrayConstruction(SourceLocation loc,
                                             ir::ValueRef address,
@@ -1500,6 +1560,15 @@ class Codegen {
     ir::ValueRef thisValue_;
   };
 
+  struct InlinedConstructor {
+    FunctionBodyAST* body = nullptr;
+    std::vector<ExpressionResult> arguments;
+    ir::ValueRef vtt;
+  };
+
+  void emitInlinedConstructor(SourceLocation loc, FunctionSymbol* constructor,
+                              ir::ValueRef thisPtr, InlinedConstructor inlined);
+
   class ConditionalEvaluation {
    public:
     explicit ConditionalEvaluation(Codegen& gen) : gen_(gen) {
@@ -1559,6 +1628,45 @@ class Codegen {
     std::vector<ConstInt> caseValues;
     std::vector<ir::BlockRef> caseDestinations;
     ir::BlockRef defaultDestination;
+  };
+
+  class FunctionEmissionScope {
+   public:
+    FunctionEmissionScope(Codegen& gen, ir::FunctionRef function);
+    ~FunctionEmissionScope();
+
+    FunctionEmissionScope(const FunctionEmissionScope&) = delete;
+    auto operator=(const FunctionEmissionScope&)
+        -> FunctionEmissionScope& = delete;
+
+   private:
+    Codegen& gen_;
+    ir::FunctionBodyGuard body_;
+    ir::FunctionRef function_;
+    ir::BlockRef entryBlock_;
+    ir::BlockRef exitBlock_;
+    ir::ValueRef exitValue_;
+    const Type* returnType_ = nullptr;
+    ir::ValueRef thisValue_;
+    ir::ValueRef defaultInitializerObject_;
+    ir::ValueRef targetValue_;
+    ExpressionAST* targetExpression_ = nullptr;
+    FunctionSymbol* currentFunctionSymbol_ = nullptr;
+    const InlinedConstructor* inlinedConstructor_ = nullptr;
+    std::unordered_map<Symbol*, ir::ValueRef> locals_;
+    Loop loop_;
+    Switch switch_;
+    std::vector<CleanupScope> cleanupStack_;
+    LifetimeExtension* lifetimeExtension_ = nullptr;
+    std::vector<CleanupLabel> cleanupLabels_;
+    std::vector<CleanupGoto> cleanupGotos_;
+    std::vector<ExceptionScope> exceptionScopes_;
+    Unwinding unwinding_;
+    ExpressionAST* resultObjectOwner_ = nullptr;
+    bool resultObjectInitialized_ = false;
+    Symbol* resultObjectSubobject_ = nullptr;
+    int conditionalEvaluationDepth_ = 0;
+    ir::ValueRef resultObjectAddress_;
   };
 
   struct UnitVisitor;
@@ -1623,10 +1731,10 @@ class Codegen {
   const Type* returnType_ = nullptr;
   ir::ValueRef thisValue_;
   ir::ValueRef defaultInitializerObject_;
-  ir::ValueRef structorVTTValue_;
   ir::ValueRef targetValue_;
   ExpressionAST* targetExpression_ = nullptr;
   FunctionSymbol* currentFunctionSymbol_ = nullptr;
+  const InlinedConstructor* inlinedConstructor_ = nullptr;
   struct ClassTypeInfo {
     std::string name;
     std::vector<ir::TypeRef> members;

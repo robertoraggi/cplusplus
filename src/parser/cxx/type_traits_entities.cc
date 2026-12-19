@@ -489,6 +489,26 @@ auto TypeTraits::is_nonstatic_data_member(Symbol* symbol) const -> bool {
   return !field->isBitField() || field->name();
 }
 
+auto TypeTraits::is_redundant_static_data_member_redeclaration(
+    Symbol* symbol) const -> bool {
+  auto variable = symbol_cast<VariableSymbol>(symbol);
+  if (!variable || variable->isExplicitSpecialization()) return false;
+  auto classSymbol = symbol_cast<ClassSymbol>(variable->parent());
+  if (!classSymbol) return false;
+  if (auto canonical = variable->canonical(); canonical != variable)
+    return canonical->isConstexpr();
+  auto member = static_data_member_of(classSymbol, variable->name());
+  return member && member->isConstexpr();
+}
+
+auto TypeTraits::is_constexpr_static_data_member_redeclaration(
+    Symbol* symbol) const -> bool {
+  auto variable = symbol_cast<VariableSymbol>(symbol);
+  if (!variable || !symbol_cast<ClassSymbol>(variable->parent())) return false;
+  if (variable->isConstexpr()) return true;
+  return is_redundant_static_data_member_redeclaration(variable);
+}
+
 auto TypeTraits::is_bit_field(Symbol* symbol) const -> bool {
   auto field = symbol_cast<FieldSymbol>(symbol);
   return field && field->isBitField();

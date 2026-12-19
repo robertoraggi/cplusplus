@@ -388,28 +388,34 @@ void ASTRewriter::requirePotentiallyInvokedDestructors(
 void ASTRewriter::requireCompleteDefinitionTypes(TranslationUnit* unit,
                                                  FunctionSymbol* function) {
   if (!unit || !function || function->isDeleted()) return;
-  if (!unit->config().checkTypes) return;
   auto functionType = type_cast<FunctionType>(function->type());
   if (!functionType) return;
-  TypeTraits traits{unit};
-  auto isComplete = [&](const Type* type) {
-    if (!unqualified_cast<ClassType>(type)) return true;
-    return traits.require_complete_class(type);
-  };
-  if (!isComplete(functionType->returnType()))
-    unit->error(function->location(),
-                std::format("return type '{}' of a function definition is "
-                            "incomplete",
-                            to_diag_string(functionType->returnType())));
+  requireCompleteDefinitionType(unit, "return", functionType->returnType(),
+                                function->location());
   auto parameters = function->functionParameters();
   if (!parameters) return;
-  for (auto parameter : parameters->members() | views::parameters) {
-    if (isComplete(parameter->type())) continue;
-    unit->error(parameter->location(),
-                std::format("parameter type '{}' of a function definition is "
-                            "incomplete",
-                            to_diag_string(parameter->type())));
-  }
+  for (auto parameter : parameters->members() | views::parameters)
+    requireCompleteDefinitionType(unit, "parameter", parameter->type(),
+                                  parameter->location());
+}
+
+void ASTRewriter::requireCompleteDefinitionType(TranslationUnit* unit,
+                                                std::string_view role,
+                                                const Type* type,
+                                                SourceLocation location) {
+  if (!unit->config().checkTypes) return;
+  if (!unqualified_cast<ClassType>(type)) return;
+  TypeTraits traits{unit};
+  std::string_view problem;
+  if (!traits.require_complete_class(type))
+    problem = "incomplete";
+  else if (traits.is_abstract(type))
+    problem = "abstract";
+  else
+    return;
+  unit->error(location,
+              std::format("{} type '{}' of a function definition is {}", role,
+                          to_diag_string(type), problem));
 }
 
 void ASTRewriter::requireDestructorOfType(TranslationUnit* unit,
@@ -812,7 +818,9 @@ void ASTRewriter::requireFieldInitializer(TranslationUnit* unit,
 void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
                                              VariableSymbol* variable,
                                              SourceLocation location) {
-  if (!unit || !variable || !variable->hasPendingInitializer()) return;
+  if (!unit || !variable) return;
+  variable = variable->canonical()->resolvedDefinition();
+  if (!variable->hasPendingInitializer()) return;
 
   auto pending = variable->pendingInitializer();
   auto pattern = ast_cast<InitDeclaratorAST>(pending->pattern);
@@ -865,9 +873,10 @@ void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
 void ASTRewriter::requireVariableValue(TranslationUnit* unit,
                                        VariableSymbol* variable,
                                        SourceLocation location) {
-  if (!unit || !variable || !variable->hasPendingInitializer()) return;
+  if (!unit || !variable) return;
   if (!unit->requiresDefinitions()) return;
   if (is_declared_specialization(unit, variable)) return;
+  attachPatternDefinition(unit, variable);
   requireVariableInitializer(unit, variable, location);
 }
 
@@ -897,6 +906,8 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
     parameter->setDefaultArgument(requireDefaultArgument(unit, source));
     parameter->setImmediateEscalatingDefaultArgument(
         source->hasImmediateEscalatingDefaultArgument());
+    parameter->setIllFormedDefaultArgument(
+        source->hasIllFormedDefaultArgument());
     return parameter->defaultArgument();
   }
 
@@ -932,6 +943,7 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
   if (!instance->expression) return nullptr;
 
   parameter->setDefaultArgument(instance->expression);
+  rewriter.binder_.checkDefaultArgument(parameter);
   return instance->expression;
 }
 
@@ -1012,7 +1024,8 @@ auto ASTRewriter::completedSymbolType(TranslationUnit* unit, Symbol* symbol)
   if (!symbol) return nullptr;
   if (auto field = symbol_cast<FieldSymbol>(symbol);
       field && field->isStatic()) {
-    completeStaticDataMemberType(unit, field);
+    if (type_cast<UnboundedArrayType>(field->type()))
+      instantiateStaticDataMemberDefinition(unit, field);
     if (auto definition = field->definition()) return definition->type();
   }
   completeDeducedReturnType(unit, symbol);
