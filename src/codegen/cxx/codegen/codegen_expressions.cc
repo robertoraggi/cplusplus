@@ -6016,7 +6016,7 @@ auto Codegen::emitCall(SourceLocation loc, FunctionSymbol* symbol,
                        bool isVirtualDispatch, ExpressionAST* resultOwner,
                        bool baseObjectStructor, ir::ValueRef structorVTT,
                        bool potentiallyOverlapping) -> ExpressionResult {
-  auto functionType = type_cast<FunctionType>(symbol->type());
+  auto functionType = loweredFunctionType(symbol);
 
   return emitCall(loc, functionType, symbol, isVirtualDispatch, thisValue,
                   std::move(arguments),
@@ -6307,10 +6307,40 @@ auto Codegen::emitCtorCall(SourceLocation loc, FunctionSymbol* ctor,
   if (targetClass) targetClass = targetClass->resolvedDefinition();
   if (!vtt && !completeObject && takesVTTParameter(target))
     vtt = baseStructorVTTArgument(loc, targetClass);
+
+  if (ctor->inheritedConstructorOrigin() &&
+      loweredFunctionType(target)->isVariadic()) {
+    auto definition = emittedFunctionSymbol(target)->resolvedDefinition();
+    emitInlinedConstructor(loc, definition, thisPtr,
+                           {.body = definition->declaration()->functionBody,
+                            .arguments = std::move(args),
+                            .vtt = vtt});
+    return {};
+  }
+
   return emitCall(loc, target, {thisPtr}, std::move(args),
                   /*isVirtualDispatch=*/false, /*resultOwner=*/nullptr,
                   /*baseObjectStructor=*/!completeObject, vtt,
                   potentiallyOverlapping || !completeObject);
+}
+
+void Codegen::emitInlinedConstructor(SourceLocation loc,
+                                     FunctionSymbol* constructor,
+                                     ir::ValueRef thisPtr,
+                                     InlinedConstructor inlined) {
+  auto classSymbol = constructor->enclosingClass();
+  auto thisType = traits.add_pointer(classSymbol->type());
+  auto thisValue = newTemp(thisType, loc);
+  emitter_.store(loc, thisPtr, thisValue, getAlignment(thisType));
+
+  auto guard = ThisValueGuard{*this, thisValue};
+  auto enclosingFunction = std::exchange(currentFunctionSymbol_, constructor);
+  auto enclosingConstructor = std::exchange(inlinedConstructor_, &inlined);
+
+  (void)functionBody(inlined.body);
+
+  currentFunctionSymbol_ = enclosingFunction;
+  inlinedConstructor_ = enclosingConstructor;
 }
 
 auto Codegen::ExpressionVisitor::emitArithmeticConversion(

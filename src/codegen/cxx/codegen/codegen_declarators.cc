@@ -21,12 +21,15 @@
 #include <cxx/ast.h>
 #include <cxx/codegen/codegen.h>
 #include <cxx/control.h>
+#include <cxx/function_body.h>
 #include <cxx/initialization.h>
 #include <cxx/memory_layout.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
 #include <cxx/types.h>
 #include <cxx/views/symbols.h>
+
+#include <algorithm>
 
 namespace cxx {
 struct Codegen::PtrOperatorVisitor {
@@ -72,6 +75,11 @@ struct Codegen::MemInitializerVisitor {
 
   [[nodiscard]] auto operator()(BracedMemInitializerAST* ast)
       -> MemInitializerResult;
+
+  [[nodiscard]] auto constructorArguments(MemInitializerAST* ast,
+                                          List<ExpressionAST*>* arguments,
+                                          bool completeObject)
+      -> std::vector<ExpressionResult>;
 
   [[nodiscard]] auto initializesArrayFromExpression(
       const Type* targetType, List<ExpressionAST*>* expressionList) const
@@ -397,8 +405,8 @@ auto Codegen::MemInitializerVisitor::emitDelegatingConstructorCall(
     List<ExpressionAST*>* arguments) -> MemInitializerResult {
   auto loc = ast->firstSourceLocation();
 
-  std::vector<ExpressionResult> args;
-  for (auto node : ListView{arguments}) args.push_back(gen.expression(node));
+  const bool completeObject = gen.currentFunctionSymbol_->isStructorVariant();
+  auto args = constructorArguments(ast, arguments, completeObject);
 
   auto thisPtr = gen.loadThisPointer(loc, classSymbol);
 
@@ -409,11 +417,27 @@ auto Codegen::MemInitializerVisitor::emitDelegatingConstructorCall(
     return {};
   }
 
-  const bool completeObject = gen.currentFunctionSymbol_->isStructorVariant();
   (void)gen.emitCtorCall(loc, ast->constructor, thisPtr, std::move(args),
                          completeObject);
   gen.addSubobjectCleanup(loc, thisPtr, classSymbol->type(), completeObject);
   return {};
+}
+
+auto Codegen::MemInitializerVisitor::constructorArguments(
+    MemInitializerAST* ast, List<ExpressionAST*>* arguments,
+    bool completeObject) -> std::vector<ExpressionResult> {
+  std::vector<ExpressionResult> values;
+  if (!completeObject && ast->constructor &&
+      ast->constructor->omitsInheritedConstructorInvocation())
+    return values;
+
+  if (auto inlined = gen.inlinedConstructor_;
+      inlined &&
+      std::ranges::contains(ListView{ctor_initializers(inlined->body)}, ast))
+    return inlined->arguments;
+
+  for (auto node : ListView{arguments}) values.push_back(gen.expression(node));
+  return values;
 }
 
 auto Codegen::MemInitializerVisitor::initializesArrayFromExpression(
@@ -477,11 +501,10 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
     arguments = writtenBraced ? gen.constructorArgumentList(bracedInitList)
                               : expressionList;
 
+  const auto completeObject = !is_base_class_subobject(symbol);
+
   auto evaluateArguments = [&] {
-    std::vector<ExpressionResult> values;
-    for (auto node : ListView{arguments})
-      values.push_back(gen.expression(node));
-    return values;
+    return constructorArguments(ast, arguments, completeObject);
   };
 
   auto thisPtr = gen.loadThisPointer(loc, classSymbol);
@@ -504,7 +527,6 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
   }
 
   if (ast->constructor) {
-    const auto completeObject = symbol_cast<FieldSymbol>(symbol) != nullptr;
     auto shape = gen.classSubobjectShape(targetType);
     if (!shape) return {};
     if (isWritten && !arguments &&

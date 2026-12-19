@@ -3215,7 +3215,7 @@ auto Codegen::emitMemberFunctionPointerValue(
 
 auto Codegen::computeFunctionSignature(FunctionSymbol* functionSymbol)
     -> ir::TypeRef {
-  const auto functionType = type_cast<FunctionType>(functionSymbol->type());
+  const auto functionType = loweredFunctionType(functionSymbol);
   if (!functionType) return {};
   return computeFunctionSignature(functionType, functionSymbol);
 }
@@ -3256,6 +3256,16 @@ auto Codegen::isPassedWidenedToInt(const Type* integerType) const -> bool {
   }
   return !traits.is_same(traits.promoted_integer_type(integerType),
                          integerType);
+}
+
+auto Codegen::loweredFunctionType(FunctionSymbol* function) const
+    -> const FunctionType* {
+  auto type = type_cast<FunctionType>(function->type());
+  if (!type || !function->omitsInheritedConstructorInvocation()) return type;
+  return control()->getFunctionType(type->returnType(), {},
+                                    /*isVariadic=*/false, type->cvQualifiers(),
+                                    type->refQualifier(),
+                                    type->exceptionSpecification());
 }
 
 auto Codegen::computeFunctionAbi(const FunctionType* functionType,
@@ -3454,7 +3464,7 @@ auto Codegen::findOrCreateFunction(FunctionSymbol* functionSymbol)
     return it->second;
   }
 
-  const auto functionType = type_cast<FunctionType>(emittedSymbol->type());
+  const auto functionType = loweredFunctionType(emittedSymbol);
   if (!functionType) {
     return {};
   }
@@ -3609,7 +3619,7 @@ auto Codegen::findOrCreateSecondaryFunctionName(FunctionSymbol* functionSymbol,
     return existingFunc;
   }
 
-  const auto functionType = type_cast<FunctionType>(emittedSymbol->type());
+  const auto functionType = loweredFunctionType(emittedSymbol);
   if (!functionType) return {};
 
   auto functionAbi = computeFunctionAbi(functionType, emittedSymbol);
@@ -5168,6 +5178,7 @@ auto Codegen::takesVTTParameter(FunctionSymbol* function) const -> bool {
 auto Codegen::vttParameter(FunctionSymbol* function) -> ir::ValueRef {
   constexpr unsigned kVTTParameterIndex = 1;
   if (!entryBlock_ || !takesVTTParameter(function)) return {};
+  if (inlinedConstructor_) return inlinedConstructor_->vtt;
   return emitter_.blockParameter(entryBlock_, kVTTParameterIndex);
 }
 

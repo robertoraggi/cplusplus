@@ -1179,7 +1179,7 @@ const ClassSymbolSlotBase = InjectedClassNameSymbolSlotBase + 1;
 const EnumSymbolSlotBase = ClassSymbolSlotBase + 72;
 const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
-const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
+const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 86;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
 const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 2;
@@ -10678,20 +10678,23 @@ export class FunctionSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
-  get isDeletingDtorVariant(): boolean {
+  get omitsInheritedConstructorInvocation(): boolean {
     return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 81) !== 0;
+  }
+  get isDeletingDtorVariant(): boolean {
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 82) !== 0;
   }
   get hostScope(): ScopeSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 82),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 83),
       this.modelOwner,
     );
   }
   get hasFriendDefaultArgument(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 83) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 84) !== 0;
   }
   get hasFriendDefaultTemplateArgument(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 84) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 85) !== 0;
   }
 }
 /** @category Symbols */
