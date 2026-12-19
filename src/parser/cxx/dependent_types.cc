@@ -20,6 +20,7 @@
 
 #include <cxx/ast.h>
 #include <cxx/ast_visitor.h>
+#include <cxx/control.h>
 #include <cxx/dependent_types.h>
 #include <cxx/name_lookup.h>
 #include <cxx/names.h>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <vector>
@@ -1483,10 +1485,23 @@ auto IsDependent::operator()(ConstExpressionAST* ast) -> bool {
 }
 
 auto IsDependent::operator()(BinaryExpressionAST* ast) -> bool {
-  if (isDependent(ast->leftExpression)) return true;
-  if (isDependent(ast->rightExpression)) return true;
-
-  return false;
+  std::pmr::vector<ExpressionAST*> rightOperands{
+      unit ? unit->control()->scratchMemory()
+           : std::pmr::get_default_resource()};
+  ExpressionAST* operand = ast;
+  for (;;) {
+    if (auto binary = ast_cast<BinaryExpressionAST>(operand);
+        binary && (!nonDependentExpressions ||
+                   !nonDependentExpressions->contains(binary))) {
+      rightOperands.push_back(binary->rightExpression);
+      operand = binary->leftExpression;
+      continue;
+    }
+    if (isDependent(operand)) return true;
+    if (rightOperands.empty()) return false;
+    operand = rightOperands.back();
+    rightOperands.pop_back();
+  }
 }
 
 auto IsDependent::operator()(ThreeWayComparisonExpressionAST* ast) -> bool {

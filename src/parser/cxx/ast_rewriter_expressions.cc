@@ -42,6 +42,7 @@
 #include <cxx/views/symbols.h>
 
 #include <format>
+#include <memory_resource>
 
 namespace cxx {
 namespace {
@@ -306,21 +307,29 @@ auto ASTRewriter::expression(ExpressionAST* ast) -> ExpressionAST* {
       return value;
     }
   }
-  auto position = ExpressionPosition::kOperand;
+  auto position = takeExpressionPosition(ast);
+  return finishExpressionRewrite(visit(ExpressionVisitor{*this}, ast),
+                                 position);
+}
+
+auto ASTRewriter::takeExpressionPosition(ExpressionAST* ast)
+    -> ExpressionPosition {
   if (auto operand = std::exchange(markedOperand_, {});
-      operand.expression == ast) {
-    position = operand.position;
-  } else if (rewritingCall_) {
-    position = ExpressionPosition::kCallee;
-  }
-  auto expr = visit(ExpressionVisitor{*this}, ast);
-  if (expr) {
-    expr = check(expr, position);
-    StandardConversion conversions{unit_};
-    conversions.setAccessingScope(binder_.scope());
-    conversions.foldConstantReference(expr);
-    conversions.foldConstantRead(expr);
-  }
+      operand.expression == ast)
+    return operand.position;
+  if (rewritingCall_) return ExpressionPosition::kCallee;
+  return ExpressionPosition::kOperand;
+}
+
+auto ASTRewriter::finishExpressionRewrite(ExpressionAST* expr,
+                                          ExpressionPosition position)
+    -> ExpressionAST* {
+  if (!expr) return nullptr;
+  expr = check(expr, position);
+  StandardConversion conversions{unit_};
+  conversions.setAccessingScope(binder_.scope());
+  conversions.foldConstantReference(expr);
+  conversions.foldConstantRead(expr);
   return expr;
 }
 
@@ -1769,17 +1778,53 @@ auto ASTRewriter::ExpressionVisitor::operator()(ConstExpressionAST* ast)
 
 auto ASTRewriter::ExpressionVisitor::operator()(BinaryExpressionAST* ast)
     -> ExpressionAST* {
-  auto copy = BinaryExpressionAST::create(arena());
+  struct Frame {
+    BinaryExpressionAST* source;
+    BinaryExpressionAST* copy;
+    ExpressionAST** destination;
+    ExpressionPosition position;
+    unsigned nextOperand = 0;
 
-  copy->valueCategory = ast->valueCategory;
-  copy->type = ast->type;
-  copy->isVirtualDispatch = ast->isVirtualDispatch;
-  copy->leftExpression = rewrite.expression(ast->leftExpression);
-  copy->opLoc = ast->opLoc;
-  copy->rightExpression = rewrite.expression(ast->rightExpression);
-  copy->op = ast->op;
+    Frame(Arena* arena, BinaryExpressionAST* source,
+          ExpressionAST** destination = nullptr,
+          ExpressionPosition position = ExpressionPosition::kOperand)
+        : source(source),
+          copy(BinaryExpressionAST::create(arena)),
+          destination(destination),
+          position(position) {
+      copy->valueCategory = source->valueCategory;
+      copy->type = source->type;
+      copy->isVirtualDispatch = source->isVirtualDispatch;
+      copy->opLoc = source->opLoc;
+      copy->op = source->op;
+    }
+  };
 
-  return copy;
+  Frame frame{arena(), ast};
+  std::pmr::vector<Frame> parents{control()->scratchMemory()};
+  for (;;) {
+    if (frame.nextOperand == 2) {
+      if (parents.empty()) return frame.copy;
+      *frame.destination =
+          rewrite.finishExpressionRewrite(frame.copy, frame.position);
+      frame = parents.back();
+      parents.pop_back();
+      continue;
+    }
+
+    const auto left = frame.nextOperand++ == 0;
+    auto operand =
+        left ? frame.source->leftExpression : frame.source->rightExpression;
+    auto destination =
+        left ? &frame.copy->leftExpression : &frame.copy->rightExpression;
+    if (auto binary = ast_cast<BinaryExpressionAST>(operand)) {
+      parents.push_back(frame);
+      frame = Frame{arena(), binary, destination,
+                    rewrite.takeExpressionPosition(binary)};
+      continue;
+    }
+    *destination = rewrite.expression(operand);
+  }
 }
 
 auto ASTRewriter::ExpressionVisitor::operator()(

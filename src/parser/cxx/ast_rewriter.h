@@ -478,6 +478,11 @@ class [[nodiscard]] ASTRewriter {
 
   auto unit(UnitAST* ast) -> UnitAST*;
   auto expression(ExpressionAST* ast) -> ExpressionAST*;
+  [[nodiscard]] auto takeExpressionPosition(ExpressionAST* ast)
+      -> ExpressionPosition;
+  [[nodiscard]] auto finishExpressionRewrite(ExpressionAST* expr,
+                                             ExpressionPosition position)
+      -> ExpressionAST*;
   auto contextuallyConvertedBool(ExpressionAST* ast) -> ExpressionAST*;
   auto contextuallyConvertedConstantBool(ExpressionAST* ast) -> ExpressionAST*;
   auto constantExpression(ExpressionAST* ast) -> ExpressionAST*;
