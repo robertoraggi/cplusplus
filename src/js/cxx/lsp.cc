@@ -320,6 +320,7 @@ class JsServerHost final : public cxx::lsp::ServerHost {
         prefixRequest.source = source;
         prefixRequest.fileName = producer.fileName();
         prefixRequest.config.complete = {};
+        prefixRequest.config.endsTranslationUnit = false;
         auto built = co_await cxx::js::asyncParse(std::move(prefixRequest));
         if (!built.as<bool>()) {
           document.cancel();

@@ -610,6 +610,7 @@ void Frontend::Private::parse() {
       .allowUnprototypedFunctions = cli.opt_fno_strict_prototypes,
       .exceptionsEnabled = toolchain_->exceptionsEnabled(),
       .rttiEnabled = toolchain_->rttiEnabled(),
+      .endsTranslationUnit = !cli.opt_emit_pch,
       .stopParsingPredicate = [this]() -> bool {
         return diagnosticsClient_->errorLimitReached();
       },

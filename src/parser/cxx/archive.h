@@ -71,7 +71,7 @@ class ArchiveWriter {
  public:
   static constexpr std::string_view kMagic = "CXXARCH";
   static constexpr std::uint32_t kSchemaMajor = 39;
-  static constexpr std::uint32_t kSchemaMinor = 0;
+  static constexpr std::uint32_t kSchemaMinor = 1;
 
   void setEnvelope(ArchiveEnvelope envelope) {
     envelope_ = std::move(envelope);

@@ -410,7 +410,8 @@ void StandardConversion::foldConstantReference(ExpressionAST*& expression) {
   if (!traits.is_closure_type(function->parent())) return;
   if (!traits.is_usable_in_constant_expressions(variable, function)) return;
 
-  auto address = arena_->make<ConstValue>(*variable->constValue());
+  auto address =
+      arena_->make<ConstValue>(*traits.constant_initialized_value(variable));
   expression = ConstExpressionAST::create(
       arena_, expression, address, false, ConstantEvaluationKind::kNone,
       nullptr, expression->valueCategory, expression->type);

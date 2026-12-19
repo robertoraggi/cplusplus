@@ -64,6 +64,11 @@ void SemanticEncoder::writeSession(const SemanticArchiveRoots& roots,
     session.varU32(static_cast<std::uint32_t>(symbolRef(entry)));
 
   session.varU32(
+      static_cast<std::uint32_t>(roots.pendingVariableDefinitions.size()));
+  for (auto entry : roots.pendingVariableDefinitions)
+    session.varU32(static_cast<std::uint32_t>(symbolRef(entry)));
+
+  session.varU32(
       static_cast<std::uint32_t>(roots.pendingMemberInstantiations.size()));
   for (auto entry : roots.pendingMemberInstantiations)
     session.varU32(static_cast<std::uint32_t>(symbolRef(entry)));
@@ -7423,6 +7428,14 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
       auto entry =
           symbol_cast<FunctionSymbol>(symbolAt(SymbolRef{session.varU32()}));
       if (entry) roots.pendingBodyCompletions.push_back(entry);
+    }
+  }
+  {
+    const auto count = session.varCount(1);
+    for (std::uint32_t i = 0; ok() && i < count; ++i) {
+      auto entry =
+          symbol_cast<VariableSymbol>(symbolAt(SymbolRef{session.varU32()}));
+      if (entry) roots.pendingVariableDefinitions.push_back(entry);
     }
   }
   {
