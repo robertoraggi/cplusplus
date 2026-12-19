@@ -760,6 +760,9 @@ class Binder {
   [[nodiscard]] auto scopeForBlockDecl(ScopeSymbol* scope) const
       -> ScopeSymbol*;
 
+  void nameDeclarations(UsingDeclarationSymbol* usingDeclaration,
+                        Symbol* target);
+
   void injectUsing(ScopeSymbol* scope, const Name* name, Symbol* target,
                    SourceLocation loc);
 
