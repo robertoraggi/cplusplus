@@ -200,6 +200,9 @@ struct [[nodiscard]] Binder::DeclareFunction {
   void rejectDefaultArguments();
   void checkDefaultArgumentOrder();
   void checkVirtualSpecifier();
+  [[nodiscard]] auto declaresFunctionTemplate() const -> bool;
+  [[nodiscard]] auto overriddenFunctionsIn(ClassSymbol* cls) const
+      -> std::vector<FunctionSymbol*>;
   void checkExplicitObjectParameter();
   void checkDestructorParameters();
   [[nodiscard]] auto declaresClassMember() const -> bool;
@@ -1381,6 +1384,21 @@ void Binder::DeclareFunction::checkOverriddenFunctions(
   }
 }
 
+auto Binder::DeclareFunction::declaresFunctionTemplate() const -> bool {
+  if (isExplicitSpecializationHead()) return false;
+  return TemplateEquivalence{binder.unit_}.ownFunctionTemplateHead(
+             functionSymbol->enclosingClass(), decl.specs.templateHead) !=
+         nullptr;
+}
+
+auto Binder::DeclareFunction::overriddenFunctionsIn(ClassSymbol* cls) const
+    -> std::vector<FunctionSymbol*> {
+  const auto instantiatesFunctionTemplate = !addSymbolToParentScope;
+  if (instantiatesFunctionTemplate || declaresFunctionTemplate()) return {};
+  if (binder.inExplicitInstantiation()) return {};
+  return binder.findOverriddenFunctions(cls, functionSymbol);
+}
+
 void Binder::DeclareFunction::checkVirtualSpecifier() {
   applyVirtualFlagsFromDeclarator();
 
@@ -1392,8 +1410,7 @@ void Binder::DeclareFunction::checkVirtualSpecifier() {
 
   if (functionSymbol->isConstructor()) return;
 
-  auto overriddenFunctions =
-      binder.findOverriddenFunctions(cls, functionSymbol);
+  auto overriddenFunctions = overriddenFunctionsIn(cls);
   auto overridden =
       overriddenFunctions.empty() ? nullptr : overriddenFunctions.front();
 

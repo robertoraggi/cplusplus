@@ -3600,6 +3600,10 @@ auto TypeTraits::is_corresponding_overrider(
     -> bool {
   if (!overrider || !overridden) return false;
 
+  if (overrider->isSpecialization() ||
+      overrider->canonical()->isTemplatePattern())
+    return false;
+
   if (overrider->isDestructor() || overridden->isDestructor())
     return overrider->isDestructor() && overridden->isDestructor();
 

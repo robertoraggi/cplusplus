@@ -4675,7 +4675,8 @@ auto Codegen::vtableSlotIndex(FunctionSymbol* function) -> int {
   if (auto definition = function->definition();
       definition && definition->vtableSlotIndex() >= 0)
     return definition->vtableSlotIndex();
-  return 0;
+  cxx_runtime_error(std::format("missing vtable slot for '{}'",
+                                to_diag_string(function->name())));
 }
 
 void Codegen::emitVTableOp(SourceLocation loc, std::string_view name,
