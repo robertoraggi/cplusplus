@@ -92,6 +92,7 @@ struct ParserConfiguration {
   bool allowUnprototypedFunctions = false;
   bool exceptionsEnabled = true;
   bool rttiEnabled = true;
+  bool endsTranslationUnit = true;
   std::function<bool()> stopParsingPredicate;
   std::function<void(const CodeCompletionContext&)> complete;
 };

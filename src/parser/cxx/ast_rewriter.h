@@ -249,8 +249,8 @@ class [[nodiscard]] ASTRewriter {
   static auto completedSymbolType(TranslationUnit* unit, Symbol* symbol)
       -> const Type*;
 
-  static void completeStaticDataMemberType(TranslationUnit* unit,
-                                           FieldSymbol* field);
+  static void instantiateStaticDataMemberDefinition(TranslationUnit* unit,
+                                                    Symbol* member);
 
   void setInstantiatingFunctionTemplateSpecialization(bool value) {
     instantiatingFunctionTemplateSpecialization_ = value;
@@ -264,6 +264,9 @@ class [[nodiscard]] ASTRewriter {
 
   static void attachPatternDefinition(TranslationUnit* unit,
                                       FunctionSymbol* function);
+
+  static void attachPatternDefinition(TranslationUnit* unit,
+                                      VariableSymbol* variable);
 
   [[nodiscard]] static auto evaluateSpecializationConstraints(
       TranslationUnit* unit, FunctionSymbol* symbol, FunctionSymbol* primary)
@@ -771,6 +774,8 @@ class [[nodiscard]] ASTRewriter {
                         std::span<LambdaCaptureAST* const> instances);
 
   void remapEnclosingClassPatterns(ScopeSymbol* scope);
+  void declareVariableSpecialization(VariableSymbol* primary,
+                                     VariableSymbol* instance);
   void remapEnclosingClasses(ClassSymbol* patternClass,
                              ClassSymbol* instanceClass);
 
@@ -782,6 +787,7 @@ class [[nodiscard]] ASTRewriter {
   struct MemberTemplateInstantiation;
   struct Instantiate;
   struct OutOfClassMemberDefinitions;
+  struct PendingMemberInstantiations;
 
   [[nodiscard]] static auto enclosingNonClassScope(Symbol* symbol)
       -> ScopeSymbol*;

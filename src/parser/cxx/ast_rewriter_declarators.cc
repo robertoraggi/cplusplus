@@ -520,8 +520,8 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
         auto templateVariable = symbol_cast<VariableSymbol>(ast->symbol);
         if (!addSymbolToParentScope &&
             instantiatesVariableTemplate(templateVariable, decl)) {
-          templateVariable->canonical()->addSpecialization(
-              unit_, templateArguments(), variableSymbol);
+          declareVariableSpecialization(templateVariable->canonical(),
+                                        variableSymbol);
           specialization = variableSymbol;
         }
       }
@@ -622,6 +622,19 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   }
 
   return copy;
+}
+
+void ASTRewriter::declareVariableSpecialization(VariableSymbol* primary,
+                                                VariableSymbol* instance) {
+  auto declared = symbol_cast<VariableSymbol>(
+      primary->findSpecialization(unit_, templateArguments()));
+  if (!declared) {
+    primary->addSpecialization(unit_, templateArguments(), instance);
+    return;
+  }
+  instance->restoreSpecializationInfo(primary,
+                                      declared->templateSpecializationIndex());
+  (void)binder_.mergeVariableRedeclaration(declared, instance);
 }
 
 void ASTRewriter::completePendingFieldInitializers(std::size_t mark) {

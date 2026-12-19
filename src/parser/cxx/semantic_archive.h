@@ -125,6 +125,7 @@ struct SemanticArchiveRoots {
   int uniqueClosureCount = 0;
   unsigned prefixTokenCount = 0;
   std::vector<FunctionSymbol*> pendingBodyCompletions;
+  std::vector<VariableSymbol*> pendingVariableDefinitions;
   std::vector<ClassSymbol*> pendingMemberInstantiations;
   std::vector<ClassSymbol*> instantiatedMemberClasses;
   std::vector<FunctionSymbol*> explicitInstantiationDefinitions;
