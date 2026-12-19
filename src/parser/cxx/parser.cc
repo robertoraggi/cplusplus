@@ -88,12 +88,6 @@ namespace {
 }
 }  // namespace
 namespace {
-[[nodiscard]] auto namesMemberType(NestedNameSpecifierAST* nestedNameSpecifier,
-                                   const Identifier* identifier) -> bool {
-  if (!nestedNameSpecifier->symbol) return false;
-  return is_type(qualifiedLookupType(nestedNameSpecifier->symbol, identifier));
-}
-
 void recordInjectedClassNameArgument(TemplateArgumentAST* argument,
                                      Symbol* lookupResult) {
   auto injected = symbol_cast<InjectedClassNameSymbol>(lookupResult);
@@ -6534,6 +6528,7 @@ auto Parser::parse_decl_specifiers(List<SpecifierAST*>*& yyast,
     *it = make_list_node(pool_, specifier);
     it = &(*it)->next;
     parsedSpecifier = true;
+    specs.hasDeclSpecifier = true;
   }
 
   return parsedSpecifier;
@@ -6661,7 +6656,9 @@ auto Parser::parse_type_specifier_seq(List<SpecifierAST*>*& yyast,
     return false;
   }
 
-  rejectAttributesBeforeTypeSpecifiers(leadingAttributes);
+  rejectStandardAttributes(
+      leadingAttributes,
+      "an attribute-specifier-seq cannot precede a type-specifier-seq");
 
   if (leadingAttributes) {
     auto attributes = &specs.attributeList;
@@ -6743,6 +6740,14 @@ auto Parser::parse_defining_type_specifier(SpecifierAST*& yyast,
       return true;
     }
 
+    if (parse_opaque_enum_specifier(yyast)) {
+      lookahead.commit();
+
+      specs.accept(yyast);
+
+      return true;
+    }
+
     if (ClassSpecifierAST* classSpecifier = nullptr;
         parse_class_specifier(classSpecifier, specs)) {
       lookahead.commit();
@@ -6758,13 +6763,11 @@ auto Parser::parse_defining_type_specifier(SpecifierAST*& yyast,
   return parse_type_specifier(yyast, specs, context);
 }
 
-void Parser::rejectAttributesBeforeTypeSpecifiers(
-    List<AttributeSpecifierAST*>* attributes) {
+void Parser::rejectStandardAttributes(List<AttributeSpecifierAST*>* attributes,
+                                      std::string_view message) {
   for (auto attribute : ListView{attributes}) {
     if (ast_cast<GccAttributeAST>(attribute)) continue;
-    parse_error(attribute->firstSourceLocation(),
-                "an attribute-specifier-seq cannot precede a "
-                "type-specifier-seq");
+    parse_error(attribute->firstSourceLocation(), std::string{message});
     return;
   }
 }
@@ -6786,7 +6789,9 @@ auto Parser::parse_defining_type_specifier_seq(List<SpecifierAST*>*& yyast,
     return false;
   }
 
-  rejectAttributesBeforeTypeSpecifiers(leadingAttributes);
+  rejectStandardAttributes(
+      leadingAttributes,
+      "an attribute-specifier-seq cannot precede a type-specifier-seq");
   if (leadingAttributes) {
     auto attributes = &specs.attributeList;
     while (*attributes) attributes = &(*attributes)->next;
@@ -7624,6 +7629,16 @@ auto Parser::parse_elaborated_enum_specifier(SpecifierAST*& yyast,
   SourceLocation enumLoc;
   if (!match(TokenKind::T_ENUM, enumLoc)) return false;
 
+  auto globalScopeGuard = CombinedScopeGuard{this};
+
+  if (isC()) {
+    setScope(getCurrentNonClassScope());
+  }
+
+  List<AttributeSpecifierAST*>* attributes = nullptr;
+  parse_optional_attribute_specifier_seq(attributes);
+  rejectStandardAttributes(attributes, elaboratedTypeAttributesMessage());
+
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
   parse_optional_nested_name_specifier(
       nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
@@ -7634,24 +7649,33 @@ auto Parser::parse_elaborated_enum_specifier(SpecifierAST*& yyast,
     return false;
   }
 
-  Symbol* unqualifiedCandidate = nullptr;
-  if (!nestedNameSpecifier && name->identifier)
-    unqualifiedCandidate =
-        elaboratedTypeCandidate(name->identifier, TokenKind::T_ENUM, specs);
-
   auto ast = ElaboratedTypeSpecifierAST::create(pool_);
   yyast = ast;
 
   ast->classLoc = enumLoc;
+  ast->attributeList = attributes;
   ast->nestedNameSpecifier = nestedNameSpecifier;
   ast->unqualifiedId = name;
   ast->classKey = TokenKind::T_ENUM;
+
+  Symbol* unqualifiedCandidate = nullptr;
+  if (!nestedNameSpecifier && name->identifier)
+    unqualifiedCandidate =
+        elaboratedTypeCandidate(name->identifier, TokenKind::T_ENUM, specs);
 
   specs.accept(ast);
 
   binder_.bind(ast, specs, false, unqualifiedCandidate);
 
   return true;
+}
+
+auto Parser::elaboratedTypeAttributesMessage() const -> std::string_view {
+  if (isC())
+    return "an enum specifier without an enumerator list shall not have an "
+           "attribute specifier sequence";
+  return "an elaborated-type-specifier shall not have an "
+         "attribute-specifier-seq";
 }
 
 auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
@@ -7711,6 +7735,16 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
       specs.isDeclSpecifierSeq && lookat(TokenKind::T_SEMICOLON) &&
       (specs.templateHead ||
        !ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId));
+
+  const auto isSoleConstituent = specs.isDeclSpecifierSeq &&
+                                 !specs.hasDeclSpecifier &&
+                                 lookat(TokenKind::T_SEMICOLON);
+  if (isCxx() && !isSoleConstituent)
+    rejectStandardAttributes(attributes, elaboratedTypeAttributesMessage());
+  if (isSoleConstituent && binder_.inExplicitInstantiation())
+    rejectStandardAttributes(attributes,
+                             "no attribute-specifier-seq shall appertain to "
+                             "an explicit instantiation");
 
   specs.accept(ast);
 
@@ -9137,52 +9171,93 @@ auto Parser::parse_enum_head_name(NestedNameSpecifierAST*& nestedNameSpecifier,
   return true;
 }
 
+auto Parser::parse_opaque_enum_head(OpaqueEnumDeclarationAST* ast,
+                                    DeclSpecs& underlyingTypeSpecs) -> bool {
+  if (!parse_enum_key(ast->enumLoc, ast->classLoc)) return false;
+
+  List<AttributeSpecifierAST*>* attributes = nullptr;
+  parse_optional_attribute_specifier_seq(attributes);
+  appendAttributes(ast->attributeList, attributes);
+
+  if (!parse_enum_head_name(ast->nestedNameSpecifier, ast->unqualifiedId))
+    return false;
+
+  (void)parse_enum_base(ast->colonLoc, ast->typeSpecifierList,
+                        underlyingTypeSpecs);
+
+  return true;
+}
+
+void Parser::declareOpaqueEnumeration(OpaqueEnumDeclarationAST* ast,
+                                      const DeclSpecs& underlyingTypeSpecs) {
+  binder_.bind(ast, underlyingTypeSpecs);
+  checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
+                      ast->symbol);
+}
+
 auto Parser::parse_opaque_enum_declaration(DeclarationAST*& yyast,
                                            TemplateDeclarationAST* templateHead)
     -> bool {
-  SourceLocation enumLoc;
-  SourceLocation classLoc;
-  List<AttributeSpecifierAST*>* attributes = nullptr;
-  NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
-  NameIdAST* name = nullptr;
-  SourceLocation colonLoc;
-  DeclSpecs underlyingTypeSpecs{unit_};
-  List<SpecifierAST*>* typeSpecifierList = nullptr;
-  SourceLocation semicolonLoc;
-
   if (LA(attributeSpecifierSeqEnd()).isNot(TokenKind::T_ENUM)) return false;
+
+  auto ast = OpaqueEnumDeclarationAST::create(pool_);
+  DeclSpecs underlyingTypeSpecs{unit_};
 
   auto lookat_opaque_enum_declaration = [&] {
     LookaheadParser lookahead{this};
-    parse_optional_attribute_specifier_seq(attributes);
-    if (!parse_enum_key(enumLoc, classLoc)) return false;
-    List<AttributeSpecifierAST*>* enumAttributes = nullptr;
-    parse_optional_attribute_specifier_seq(enumAttributes);
-    appendAttributes(attributes, enumAttributes);
-    if (!parse_enum_head_name(nestedNameSpecifier, name)) return false;
-    (void)parse_enum_base(colonLoc, typeSpecifierList, underlyingTypeSpecs);
-    if (!match(TokenKind::T_SEMICOLON, semicolonLoc)) return false;
+    parse_optional_attribute_specifier_seq(ast->attributeList);
+    if (!parse_opaque_enum_head(ast, underlyingTypeSpecs)) return false;
+    if (!match(TokenKind::T_SEMICOLON, ast->semicolonLoc)) return false;
     lookahead.commit();
     return true;
   };
 
   if (!lookat_opaque_enum_declaration()) return false;
 
-  auto ast = OpaqueEnumDeclarationAST::create(pool_);
   yyast = ast;
 
-  ast->enumLoc = enumLoc;
-  ast->classLoc = classLoc;
-  ast->attributeList = attributes;
-  ast->nestedNameSpecifier = nestedNameSpecifier;
-  ast->unqualifiedId = name;
-  ast->colonLoc = colonLoc;
-  ast->typeSpecifierList = typeSpecifierList;
-  ast->semicolonLoc = semicolonLoc;
+  declareOpaqueEnumeration(ast, underlyingTypeSpecs);
 
-  binder_.bind(ast, underlyingTypeSpecs);
-  checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
-                      ast->symbol);
+  return true;
+}
+
+auto Parser::parse_opaque_enum_specifier(SpecifierAST*& yyast) -> bool {
+  if (!lookat(TokenKind::T_ENUM)) return false;
+
+  LookaheadParser lookahead{this};
+
+  auto globalScopeGuard = CombinedScopeGuard{this};
+
+  if (isC()) {
+    setScope(getCurrentNonClassScope());
+  }
+
+  auto declaration = OpaqueEnumDeclarationAST::create(pool_);
+  DeclSpecs underlyingTypeSpecs{unit_};
+  if (!parse_opaque_enum_head(declaration, underlyingTypeSpecs)) return false;
+  if (!declaration->colonLoc) return false;
+  if (isC() && !declaration->typeSpecifierList) return false;
+
+  lookahead.commit();
+
+  if (isC()) {
+    rejectStandardAttributes(declaration->attributeList,
+                             elaboratedTypeAttributesMessage());
+    parse_warn(declaration->colonLoc,
+               "an enum specifier of the form 'enum identifier "
+               "enum-type-specifier' may not appear except in a declaration of "
+               "the form 'enum identifier enum-type-specifier ;'");
+  } else if (declaration->typeSpecifierList) {
+    parse_warn(declaration->colonLoc,
+               "an opaque-enum-declaration is not a defining-type-specifier");
+  }
+
+  auto ast = OpaqueEnumSpecifierAST::create(pool_);
+  yyast = ast;
+
+  ast->declaration = declaration;
+
+  declareOpaqueEnumeration(declaration, underlyingTypeSpecs);
 
   return true;
 }
@@ -12516,8 +12591,9 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
         nestedNameSpecifier, NestedNameSpecifierContext::kNonDeclarative);
     if (!nestedNameSpecifier || !lookat(TokenKind::T_IDENTIFIER)) return false;
     if (!isDependent(unit_, nestedNameSpecifier)) return false;
-    return !namesMemberType(nestedNameSpecifier,
-                            unit_->identifier(currentLocation()));
+    if (!nestedNameSpecifier->symbol) return true;
+    return !is_type(qualifiedLookupType(nestedNameSpecifier->symbol,
+                                        unit_->identifier(currentLocation())));
   };
 
   auto lookat_type_id = [&] {

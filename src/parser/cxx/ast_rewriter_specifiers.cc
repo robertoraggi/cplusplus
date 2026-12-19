@@ -132,6 +132,8 @@ struct ASTRewriter::SpecifierVisitor : VisitorBase {
 
   [[nodiscard]] auto operator()(RestrictQualifierAST* ast) -> SpecifierAST*;
 
+  [[nodiscard]] auto operator()(OpaqueEnumSpecifierAST* ast) -> SpecifierAST*;
+
   [[nodiscard]] auto operator()(EnumSpecifierAST* ast) -> SpecifierAST*;
 
   [[nodiscard]] auto operator()(ClassSpecifierAST* ast) -> SpecifierAST*;
@@ -1048,6 +1050,16 @@ auto ASTRewriter::SpecifierVisitor::operator()(RestrictQualifierAST* ast)
   auto copy = RestrictQualifierAST::create(arena());
 
   copy->restrictLoc = ast->restrictLoc;
+
+  return copy;
+}
+
+auto ASTRewriter::SpecifierVisitor::operator()(OpaqueEnumSpecifierAST* ast)
+    -> SpecifierAST* {
+  auto copy = OpaqueEnumSpecifierAST::create(arena());
+
+  copy->declaration =
+      ast_cast<OpaqueEnumDeclarationAST>(rewrite.declaration(ast->declaration));
 
   return copy;
 }

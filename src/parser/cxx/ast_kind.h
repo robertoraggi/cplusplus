@@ -233,6 +233,7 @@ enum class ASTKind {
   VolatileQualifier,
   AtomicQualifier,
   RestrictQualifier,
+  OpaqueEnumSpecifier,
   EnumSpecifier,
   ClassSpecifier,
   TypenameSpecifier,

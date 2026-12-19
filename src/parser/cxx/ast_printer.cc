@@ -2672,6 +2672,11 @@ void ASTPrinter::visit(RestrictQualifierAST* ast) {
   out_ = std::format_to(out_, "{}\n", "restrict-qualifier");
 }
 
+void ASTPrinter::visit(OpaqueEnumSpecifierAST* ast) {
+  out_ = std::format_to(out_, "{}\n", "opaque-enum-specifier");
+  accept(ast->declaration, "declaration");
+}
+
 void ASTPrinter::visit(EnumSpecifierAST* ast) {
   out_ = std::format_to(out_, "{}\n", "enum-specifier");
   if (ast->attributeList) {

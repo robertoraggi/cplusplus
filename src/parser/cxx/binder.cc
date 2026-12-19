@@ -773,9 +773,12 @@ struct MarkEnumerationDefined {
 };
 }  // namespace
 
-auto Binder::conflictsWithEnumerationName(Symbol* candidate) const -> bool {
+auto Binder::conflictsWithEnumerationName(Symbol* candidate,
+                                          Symbol* enumeration) const -> bool {
   if (symbol_cast<ClassSymbol>(candidate)) return true;
-  return isCxx() && symbol_cast<TypeAliasSymbol>(candidate);
+  auto alias = symbol_cast<TypeAliasSymbol>(candidate);
+  if (!alias || !isCxx()) return false;
+  return !enumeration || alias->type() != enumeration->type();
 }
 
 auto Binder::declareEnum(const Name* name, SourceLocation location,
@@ -829,22 +832,27 @@ auto Binder::declareEnum(const Name* name, SourceLocation location,
     return newEnumeration(name, location, head, false);
   }
 
+  auto redeclared = std::ranges::find_if(candidates, [](Symbol* candidate) {
+    return visit(EnumerationHeadOf{}, candidate).has_value();
+  });
+  Symbol* enumeration = nullptr;
+  if (redeclared != candidates.end()) enumeration = *redeclared;
+
   for (auto candidate : candidates) {
-    auto existing = visit(EnumerationHeadOf{}, candidate);
-    if (!existing) {
-      if (!conflictsWithEnumerationName(candidate)) continue;
-      error(location, std::format("conflicting declaration of '{}'",
-                                  to_diag_string(name)));
-      return newEnumeration(name, location, head, false);
-    }
-
-    if (!checkEnumerationRedeclaration(*existing, head, name, location))
-      return newEnumeration(name, location, head, false);
-
-    return candidate->asScopeSymbol();
+    if (candidate == enumeration) continue;
+    if (!conflictsWithEnumerationName(candidate, enumeration)) continue;
+    error(location,
+          std::format("conflicting declaration of '{}'", to_diag_string(name)));
+    return newEnumeration(name, location, head, false);
   }
 
-  return newEnumeration(name, location, head, true);
+  if (!enumeration) return newEnumeration(name, location, head, true);
+
+  auto existing = visit(EnumerationHeadOf{}, enumeration);
+  if (!checkEnumerationRedeclaration(*existing, head, name, location))
+    return newEnumeration(name, location, head, false);
+
+  return enumeration->asScopeSymbol();
 }
 
 namespace {
@@ -1046,8 +1054,7 @@ void Binder::bind(OpaqueEnumDeclarationAST* ast,
                             : ast->enumLoc;
   if (isC() && ast->classLoc)
     error(ast->classLoc, "scoped enums are not allowed in C");
-  const auto missingUnscopedBase =
-      isCxx() && !ast->classLoc && !ast->typeSpecifierList;
+  const auto missingUnscopedBase = isCxx() && !ast->classLoc && !ast->colonLoc;
   if (missingUnscopedBase)
     error(location,
           "opaque declaration of an unscoped enumeration requires an "

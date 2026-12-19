@@ -77,7 +77,7 @@
   {
     "name": "deprecated",
     "standardValue": 201309,
-    "spellings": ["CXX"],
+    "spellings": ["CXX", "GNU", "CXX:gnu"],
     "arguments": ["reason"],
     "optionalArguments": true,
     "subjects": "names and entities",

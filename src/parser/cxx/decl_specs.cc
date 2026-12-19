@@ -84,6 +84,8 @@ struct DeclSpecs::Visitor {
   void operator()(VolatileQualifierAST* ast);
   void operator()(RestrictQualifierAST* ast);
   void operator()(AtomicQualifierAST* ast);
+  void operator()(OpaqueEnumSpecifierAST* ast);
+
   void operator()(EnumSpecifierAST* ast);
   void operator()(ClassSpecifierAST* ast);
   void operator()(TypenameSpecifierAST* ast);
@@ -521,6 +523,11 @@ void DeclSpecs::Visitor::operator()(AtomicQualifierAST* ast) {
   specs.atomicQualifier = ast;
 }
 
+void DeclSpecs::Visitor::operator()(OpaqueEnumSpecifierAST* ast) {
+  specs.typeSpecifier_ = ast;
+  if (auto symbol = ast->declaration->symbol) specs.type_ = symbol->type();
+}
+
 void DeclSpecs::Visitor::operator()(EnumSpecifierAST* ast) {
   specs.typeSpecifier_ = ast;
   if (ast->symbol) specs.type_ = ast->symbol->type();
@@ -791,6 +798,7 @@ auto DeclSpecs::hasClassOrElaboratedTypeSpecifier() const -> bool {
   switch (typeSpecifier_->kind()) {
     case ASTKind::ClassSpecifier:
     case ASTKind::EnumSpecifier:
+    case ASTKind::OpaqueEnumSpecifier:
     case ASTKind::ElaboratedTypeSpecifier:
     case ASTKind::TypenameSpecifier:
       return true;

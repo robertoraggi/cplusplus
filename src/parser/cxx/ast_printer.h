@@ -245,6 +245,7 @@ class ASTPrinter : ASTVisitor {
   void visit(VolatileQualifierAST* ast) override;
   void visit(AtomicQualifierAST* ast) override;
   void visit(RestrictQualifierAST* ast) override;
+  void visit(OpaqueEnumSpecifierAST* ast) override;
   void visit(EnumSpecifierAST* ast) override;
   void visit(ClassSpecifierAST* ast) override;
   void visit(TypenameSpecifierAST* ast) override;

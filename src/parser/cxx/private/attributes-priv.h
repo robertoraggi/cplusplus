@@ -87,6 +87,8 @@ inline constexpr std::string_view kConstructorArguments[] = {"priority"};
 
 inline constexpr AttributeSpelling kDeprecatedSpellings[] = {
     {AttributeSyntax::kCxx, "", "deprecated", AttributeKind::kDeprecated},
+    {AttributeSyntax::kGnu, "", "deprecated", AttributeKind::kDeprecated},
+    {AttributeSyntax::kCxx, "gnu", "deprecated", AttributeKind::kDeprecated},
 };
 
 inline constexpr std::string_view kDeprecatedArguments[] = {"reason"};
@@ -805,6 +807,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kAlignedSpellings[0],
     &kAlwaysInlineSpellings[0],
     &kConstructorSpellings[0],
+    &kDeprecatedSpellings[1],
     &kDestructorSpellings[0],
     &kEnableIfSpellings[0],
     &kExcludeFromExplicitInstantiationSpellings[0],
@@ -857,6 +860,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kAlignedSpellings[1],
     &kAlwaysInlineSpellings[1],
     &kConstructorSpellings[1],
+    &kDeprecatedSpellings[2],
     &kDestructorSpellings[1],
     &kGnuInlineSpellings[1],
     &kNoinlineSpellings[1],

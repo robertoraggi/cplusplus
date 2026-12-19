@@ -127,6 +127,8 @@ struct ASTInterpreter::SpecifierVisitor {
 
   [[nodiscard]] auto operator()(AtomicQualifierAST* ast) -> SpecifierResult;
 
+  [[nodiscard]] auto operator()(OpaqueEnumSpecifierAST* ast) -> SpecifierResult;
+
   [[nodiscard]] auto operator()(EnumSpecifierAST* ast) -> SpecifierResult;
 
   [[nodiscard]] auto operator()(ClassSpecifierAST* ast) -> SpecifierResult;
@@ -459,6 +461,13 @@ auto ASTInterpreter::SpecifierVisitor::operator()(RestrictQualifierAST* ast)
 
 auto ASTInterpreter::SpecifierVisitor::operator()(AtomicQualifierAST* ast)
     -> SpecifierResult {
+  return {};
+}
+
+auto ASTInterpreter::SpecifierVisitor::operator()(OpaqueEnumSpecifierAST* ast)
+    -> SpecifierResult {
+  auto declarationResult = interp.declaration(ast->declaration);
+
   return {};
 }
 

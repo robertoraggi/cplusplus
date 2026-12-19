@@ -951,6 +951,10 @@ void ASTVisitor::visit(AtomicQualifierAST* ast) {}
 
 void ASTVisitor::visit(RestrictQualifierAST* ast) {}
 
+void ASTVisitor::visit(OpaqueEnumSpecifierAST* ast) {
+  accept(ast->declaration);
+}
+
 void ASTVisitor::visit(EnumSpecifierAST* ast) {
   for (auto node : ListView{ast->attributeList}) {
     accept(node);

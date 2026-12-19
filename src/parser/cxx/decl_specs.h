@@ -75,6 +75,7 @@ class [[nodiscard]] DeclSpecs {
   List<AttributeSpecifierAST*>* typeAttributeList = nullptr;
 
   bool isDeclSpecifierSeq = false;
+  bool hasDeclSpecifier = false;
   bool isTypedef = false;
   bool isFriend = false;
   bool isConstexpr = false;

@@ -463,6 +463,8 @@ struct ASTPrettyPrinter::SpecifierVisitor {
 
   void operator()(RestrictQualifierAST* ast);
 
+  void operator()(OpaqueEnumSpecifierAST* ast);
+
   void operator()(EnumSpecifierAST* ast);
 
   void operator()(ClassSpecifierAST* ast);
@@ -3893,6 +3895,11 @@ void ASTPrettyPrinter::SpecifierVisitor::operator()(RestrictQualifierAST* ast) {
   if (ast->restrictLoc) {
     accept.writeToken(ast->restrictLoc);
   }
+}
+
+void ASTPrettyPrinter::SpecifierVisitor::operator()(
+    OpaqueEnumSpecifierAST* ast) {
+  accept(ast->declaration);
 }
 
 void ASTPrettyPrinter::SpecifierVisitor::operator()(EnumSpecifierAST* ast) {
