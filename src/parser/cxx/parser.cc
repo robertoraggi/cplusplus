@@ -926,22 +926,39 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
                                                components.hasComplexSuffix))
         return true;
 
-      if (components.isLongDouble)
-        ast->type = control_->getLongDoubleType();
-      else if (components.isFloat)
-        ast->type = control_->getFloatType();
-      else if (components.suffix ==
-               FloatLiteral::Components::FloatingPointSuffix::kF16)
-        ast->type = control_->getFloat16Type();
-      else if (components.suffix ==
-               FloatLiteral::Components::FloatingPointSuffix::kQ)
-        ast->type = control_->getFloat128Type();
-      else
-        ast->type = control_->getDoubleType();
-
-      if (components.suffix ==
-          FloatLiteral::Components::FloatingPointSuffix::kF16)
-        check_target_type_availability(ast->literalLoc, TokenKind::T__FLOAT16);
+      using Suffix = FloatLiteral::Components::FloatingPointSuffix;
+      switch (components.suffix) {
+        case Suffix::kNone:
+          ast->type = control_->getDoubleType();
+          break;
+        case Suffix::kF:
+          ast->type = control_->getFloatType();
+          break;
+        case Suffix::kL:
+          ast->type = control_->getLongDoubleType();
+          break;
+        case Suffix::kF16:
+          ast->type = control_->getFloat16Type();
+          check_target_type_availability(ast->literalLoc,
+                                         TokenKind::T__FLOAT16);
+          break;
+        case Suffix::kBF16:
+          unit_->error(ast->literalLoc, "the target provides no __bf16 type");
+          ast->type = control_->getDoubleType();
+          break;
+        case Suffix::kQ:
+          ast->type = control_->getFloat128Type();
+          check_target_type_availability(ast->literalLoc,
+                                         TokenKind::T___FLOAT128);
+          break;
+        case Suffix::kF32:
+        case Suffix::kF64:
+        case Suffix::kF128:
+          unit_->error(ast->literalLoc,
+                       "unsupported extended floating-point literal");
+          ast->type = control_->getDoubleType();
+          break;
+      }
 
       if (components.hasComplexSuffix)
         ast->type = control_->getComplexType(ast->type);
