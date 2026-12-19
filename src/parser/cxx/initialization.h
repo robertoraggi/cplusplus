@@ -89,6 +89,11 @@ class InitializedEntity {
                                    SourceLocation location)
       -> InitializedEntity;
 
+  [[nodiscard]] static auto baseClass(const Type* type,
+                                      ClassSymbol* objectClass,
+                                      SourceLocation location)
+      -> InitializedEntity;
+
   [[nodiscard]] static auto parameter(const Type* type, Symbol* symbol,
                                       SourceLocation location)
       -> InitializedEntity;
@@ -119,6 +124,9 @@ class InitializedEntity {
 
   [[nodiscard]] auto type() const -> const Type* { return type_; }
   [[nodiscard]] auto location() const -> SourceLocation { return location_; }
+  [[nodiscard]] auto objectClass() const -> ClassSymbol* {
+    return objectClass_;
+  }
 
   [[nodiscard]] auto description() const -> std::string;
 
@@ -132,6 +140,7 @@ class InitializedEntity {
     kVariable,
     kParameter,
     kMember,
+    kBaseClass,
     kArrayElement,
     kReturnObject,
     kExceptionObject,
@@ -147,6 +156,7 @@ class InitializedEntity {
   ArrayCopyPolicy arrayCopyPolicy_ = ArrayCopyPolicy::kBracedInitializerOnly;
   const Type* type_ = nullptr;
   Symbol* symbol_ = nullptr;
+  ClassSymbol* objectClass_ = nullptr;
   SourceLocation location_;
 };
 

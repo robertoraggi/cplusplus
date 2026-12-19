@@ -2909,6 +2909,7 @@ void Parser::parse_simple_requirement(RequirementAST*& yyast) {
 
   auto _ = UnevaluatedOperandGuard{this};
   parse_expression(expression, ExprContext{});
+  check_discarded_value(expression);
 
   SourceLocation semicolonLoc;
 
@@ -4753,6 +4754,7 @@ void Parser::parse_init_statement(StatementAST*& yyast) {
 
   SourceLocation semicolonLoc;
   if (!match(TokenKind::T_SEMICOLON, semicolonLoc)) return;
+  check_discarded_value(expression);
 
   lookahead.commit();
 
