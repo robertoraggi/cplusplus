@@ -1561,6 +1561,43 @@ class Codegen {
     ir::BlockRef defaultDestination;
   };
 
+  class FunctionEmissionScope {
+   public:
+    FunctionEmissionScope(Codegen& gen, ir::FunctionRef function);
+    ~FunctionEmissionScope();
+
+    FunctionEmissionScope(const FunctionEmissionScope&) = delete;
+    auto operator=(const FunctionEmissionScope&)
+        -> FunctionEmissionScope& = delete;
+
+   private:
+    Codegen& gen_;
+    ir::FunctionBodyGuard body_;
+    ir::FunctionRef function_;
+    ir::BlockRef entryBlock_;
+    ir::BlockRef exitBlock_;
+    ir::ValueRef exitValue_;
+    const Type* returnType_ = nullptr;
+    ir::ValueRef thisValue_;
+    ir::ValueRef defaultInitializerObject_;
+    ir::ValueRef targetValue_;
+    ExpressionAST* targetExpression_ = nullptr;
+    FunctionSymbol* currentFunctionSymbol_ = nullptr;
+    std::unordered_map<Symbol*, ir::ValueRef> locals_;
+    Loop loop_;
+    Switch switch_;
+    std::vector<CleanupScope> cleanupStack_;
+    LifetimeExtension* lifetimeExtension_ = nullptr;
+    std::vector<CleanupLabel> cleanupLabels_;
+    std::vector<CleanupGoto> cleanupGotos_;
+    std::vector<ExceptionScope> exceptionScopes_;
+    ExpressionAST* resultObjectOwner_ = nullptr;
+    bool resultObjectInitialized_ = false;
+    Symbol* resultObjectSubobject_ = nullptr;
+    int conditionalEvaluationDepth_ = 0;
+    ir::ValueRef resultObjectAddress_;
+  };
+
   struct UnitVisitor;
   struct DeclarationVisitor;
   struct StatementVisitor;
@@ -1623,7 +1660,6 @@ class Codegen {
   const Type* returnType_ = nullptr;
   ir::ValueRef thisValue_;
   ir::ValueRef defaultInitializerObject_;
-  ir::ValueRef structorVTTValue_;
   ir::ValueRef targetValue_;
   ExpressionAST* targetExpression_ = nullptr;
   FunctionSymbol* currentFunctionSymbol_ = nullptr;
