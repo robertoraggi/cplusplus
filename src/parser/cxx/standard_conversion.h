@@ -47,8 +47,6 @@ enum class ClassAdjustment { kNone, kDerivedToBase, kBaseToDerived };
     TranslationUnit* unit, ScopeSymbol* accessingScope, ClassSymbol* derived,
     ClassSymbol* base, SourceLocation loc, bool checkAccess = true) -> bool;
 
-enum class ConversionContext { kImplicit, kStandardOnly };
-
 struct AggregateListConversion {
   bool viable = false;
   bool narrows = false;

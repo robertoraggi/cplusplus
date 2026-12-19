@@ -32,6 +32,17 @@ namespace cxx {
 class FunctionSymbol;
 class TypeTraits;
 
+enum class ConversionContext { kImplicit, kStandardOnly };
+
+struct FirstArgumentConversion {
+  ConversionContext context = ConversionContext::kImplicit;
+  const Type* nestedListClassType = nullptr;
+
+  [[nodiscard]] auto contextFor(const TypeTraits& traits,
+                                const Type* parameterType) const
+      -> ConversionContext;
+};
+
 enum class ConversionRank {
   kNone,
   kConversion,

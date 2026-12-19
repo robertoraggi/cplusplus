@@ -2094,7 +2094,8 @@ void StandardConversion::addConstructorCandidate(
     if (templateCandidateArityRejects(constructor, 1)) return;
     auto args = make_list_node<ExpressionAST>(arena_, expr);
     TemplateArgumentDeduction deduction(unit_);
-    auto deducedArgs = deduction.deduce(constructor, args, nullptr);
+    auto deducedArgs = deduction.deduce(constructor, args, nullptr,
+                                        {ConversionContext::kStandardOnly});
     if (!deducedArgs) return;
     constructor = ASTRewriter::instantiateOverloadCandidate(
         unit_, *deducedArgs, constructor, expr->firstSourceLocation(), false);

@@ -640,6 +640,13 @@ auto OverloadResolution::resolveConstructor(
       !initializerListConstructorsOnly && args.size() == 1 &&
       ast_cast<BracedInitListAST>(args.front()) != nullptr;
 
+  const FirstArgumentConversion firstArgumentConversion{
+      .context = excludesExplicitConstructors ? ConversionContext::kStandardOnly
+                                              : ConversionContext::kImplicit,
+      .nestedListClassType =
+          singleNestedBracedElement ? classSymbol->type() : nullptr,
+  };
+
   auto isInitializerListConstructor = [&](FunctionSymbol* ctor) {
     if (!is_callable_with_one_argument(ctor)) return false;
     auto type = type_cast<FunctionType>(ctor->type());
@@ -676,7 +683,8 @@ auto OverloadResolution::resolveConstructor(
       const auto loc = args.empty() ? classSymbol->location()
                                     : args.front()->firstSourceLocation();
 
-      auto deduced = deduceTemplateCandidate(ctor, args, loc);
+      auto deduced =
+          deduceTemplateCandidate(ctor, args, loc, firstArgumentConversion);
       if (!deduced) {
         reject(ctor, std::move(deduced.error()));
         continue;
@@ -734,11 +742,6 @@ auto OverloadResolution::resolveConstructor(
     auto paramIt = type->parameterTypes().begin();
     auto paramEnd = type->parameterTypes().end();
     for (size_t i = 0; i < args.size() && paramIt != paramEnd; ++i, ++paramIt) {
-      const auto convertsFirstCopyInitializationArgument =
-          (excludesExplicitConstructors && i == 0) ||
-          (singleNestedBracedElement && i == 0 &&
-           bindsReferenceToInitializedClass(*paramIt));
-
       const auto admitsExplicitConversionFunctions =
           i == 0 && args.size() == 1 &&
           isDirectInitialization(initializationKind) &&
@@ -749,9 +752,8 @@ auto OverloadResolution::resolveConstructor(
           admitsExplicitConversionFunctions
               ? InitializationKind::kDirectInitialization
               : InitializationKind::kCopyInitialization,
-          convertsFirstCopyInitializationArgument
-              ? ConversionContext::kStandardOnly
-              : ConversionContext::kImplicit);
+          i == 0 ? firstArgumentConversion.contextFor(traits, *paramIt)
+                 : ConversionContext::kImplicit);
       if (!conv) {
         cand.viable = false;
         reject(ctor, failedArgumentConversion(args[i], *paramIt, i));
@@ -924,7 +926,7 @@ auto OverloadResolution::buildCallCandidate(
 
 auto OverloadResolution::deduceTemplateCandidate(
     FunctionSymbol* pattern, std::span<ExpressionAST* const> args,
-    SourceLocation location)
+    SourceLocation location, FirstArgumentConversion firstArgumentConversion)
     -> std::expected<DeducedCandidate, CandidateRejection> {
   List<ExpressionAST*>* expressionList = nullptr;
   auto tail = &expressionList;
@@ -934,8 +936,8 @@ auto OverloadResolution::deduceTemplateCandidate(
   }
 
   TemplateArgumentDeduction deduction(unit_);
-  auto deducedArgs = deduction.deduce(pattern, expressionList,
-                                      /*explicitTemplateArguments=*/{});
+  auto deducedArgs =
+      deduction.deduce(pattern, expressionList, {}, firstArgumentConversion);
   if (!deducedArgs.has_value())
     return std::unexpected(deductionFailureRejection(
         deduction.failure(), "substitution failed for the deduced arguments"));

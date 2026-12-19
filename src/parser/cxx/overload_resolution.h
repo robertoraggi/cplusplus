@@ -296,7 +296,8 @@ class OverloadResolution {
 
   [[nodiscard]] auto deduceTemplateCandidate(
       FunctionSymbol* pattern, std::span<ExpressionAST* const> args,
-      SourceLocation location)
+      SourceLocation location,
+      FirstArgumentConversion firstArgumentConversion = {})
       -> std::expected<DeducedCandidate, CandidateRejection>;
 
   [[nodiscard]] auto nonMemberOperatorCandidates(

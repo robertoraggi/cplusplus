@@ -66,7 +66,8 @@ void TemplateArgumentDeduction::begin(TemplateDeclarationAST* templateDecl) {
 
 auto TemplateArgumentDeduction::deduce(
     FunctionSymbol* func, List<ExpressionAST*>* args,
-    List<TemplateArgumentAST*>* explicitTemplateArgs)
+    List<TemplateArgumentAST*>* explicitTemplateArgs,
+    FirstArgumentConversion firstArgumentConversion)
     -> std::optional<List<TemplateArgumentAST*>*> {
   auto templateDecl = func->templateDeclaration();
   if (!templateDecl) return std::nullopt;
@@ -79,8 +80,8 @@ auto TemplateArgumentDeduction::deduce(
   if (!deduceFromCall(functionType, args)) return std::nullopt;
   auto deduced = deducedArguments();
   if (!deduced) return std::nullopt;
-  if (!argumentsConvertToNonDependentParameters(func, functionType, args,
-                                                *deduced))
+  if (!argumentsConvertToNonDependentParameters(
+          func, functionType, args, *deduced, firstArgumentConversion))
     return std::nullopt;
   return deduced;
 }
@@ -95,7 +96,7 @@ auto TemplateArgumentDeduction::deduceForGuide(
   auto deduced = deducedArguments();
   if (!deduced) return std::nullopt;
   if (!argumentsConvertToNonDependentParameters(nullptr, functionType, args,
-                                                *deduced))
+                                                *deduced, {}))
     return std::nullopt;
   return deduced;
 }
@@ -299,25 +300,26 @@ auto TemplateArgumentDeduction::nonDependentParameters(
     -> std::vector<NonDependentParameter> {
   std::vector<NonDependentParameter> result;
   const auto& parameters = functionType->parameterTypes();
-  std::size_t index = 0;
+  std::size_t argumentIndex = 0;
+  auto argument = args;
 
-  for (auto it = args; it && index < parameters.size();) {
-    auto P = parameters[index];
+  for (std::size_t index = 0; argument && index < parameters.size(); ++index) {
+    const auto P = parameters[index];
 
     if (auto expansion = type_cast<PackExpansionType>(P)) {
       if (index + 1 == parameters.size()) break;
       auto slots = deduction_->packSlots(expansion->pattern());
       auto count =
           slots.empty() ? 0uz : deduction_->specifiedPackLength(slots.front());
-      for (; count && it; --count) it = it->next;
-      ++index;
+      for (; count && argument; --count, ++argumentIndex)
+        argument = argument->next;
       continue;
     }
 
-    if (isCheckedAgainstNonDependentParameter(P, it->value))
-      result.push_back({it->value, P, index});
-    it = it->next;
-    ++index;
+    if (isCheckedAgainstNonDependentParameter(P, argument->value))
+      result.push_back({argument->value, P, argumentIndex});
+    argument = argument->next;
+    ++argumentIndex;
   }
 
   return result;
@@ -355,14 +357,19 @@ auto TemplateArgumentDeduction::substitutesIntoTemplateParameters(
 
 auto TemplateArgumentDeduction::argumentsConvertToNonDependentParameters(
     FunctionSymbol* function, const FunctionType* functionType,
-    List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced) -> bool {
+    List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced,
+    FirstArgumentConversion firstArgumentConversion) -> bool {
   auto parameters = nonDependentParameters(functionType, args);
   if (parameters.empty()) return true;
   if (!substitutesIntoTemplateParameters(function, deduced)) return false;
 
   for (const auto& parameter : parameters) {
+    auto context = parameter.index == 0 ? firstArgumentConversion.contextFor(
+                                              traits, parameter.type)
+                                        : ConversionContext::kImplicit;
     if (StandardConversion{unit_}.parameterConversionSequence(
-            function, parameter.argument, parameter.type))
+            function, parameter.argument, parameter.type,
+            InitializationKind::kCopyInitialization, context))
       continue;
     failure_ = {.kind = DeductionFailureKind::kNonDependentParameter,
                 .argument = parameter.argument,
