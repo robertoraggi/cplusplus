@@ -158,6 +158,7 @@ struct [[nodiscard]] Binder::DeclareFunction {
       -> bool;
   [[nodiscard]] auto mergeWithDeclarationIn(ScopeSymbol* scope) -> bool;
   [[nodiscard]] auto declaresQualifiedName() const -> bool;
+  [[nodiscard]] auto bindsNameInTargetScope() const -> bool;
   [[nodiscard]] auto mergeWithNominableDeclaration() -> bool;
   void reportConflictingDeclaration(FunctionSymbol* previous);
   void checkOutOfClassMemberRedeclaration();
@@ -413,15 +414,14 @@ void Binder::DeclareFunction::checkFriendTargetScope() {
     return;
 
   auto canonical = functionSymbol->canonical();
-  auto inhabitsInnermostBlock = [canonical](Symbol* candidate) {
-    if (auto local = symbol_cast<UsingDeclarationSymbol>(candidate))
-      candidate = local->target();
-    auto function = symbol_cast<FunctionSymbol>(candidate);
-    return function && function->canonical() == canonical;
+  auto declaresSameFunction = [canonical](FunctionSymbol* function) {
+    return function->canonical() == canonical;
   };
-  if (std::ranges::any_of(innermostBlock->find(functionSymbol->name()),
-                          inhabitsInnermostBlock))
-    return;
+  for (auto candidate : innermostBlock->find(functionSymbol->name())) {
+    if (std::ranges::any_of(views::each_function(candidate),
+                            declaresSameFunction))
+      return;
+  }
 
   binder.error(decl.location(),
                "a friend declaration contained by a block scope shall "
@@ -937,6 +937,11 @@ auto Binder::DeclareFunction::declaresQualifiedName() const -> bool {
   if (decl.specs.isFriend) return false;
   auto id = ast_cast<IdDeclaratorAST>(declarator->coreDeclarator);
   return id && id->nestedNameSpecifier;
+}
+
+auto Binder::DeclareFunction::bindsNameInTargetScope() const -> bool {
+  if (functionSymbol->isFriend()) return false;
+  return !functionSymbol->hostScope()->isBlock();
 }
 
 auto Binder::DeclareFunction::mergeWithNominableDeclaration() -> bool {
@@ -1690,7 +1695,7 @@ void Binder::DeclareFunction::mergeRedeclaration() {
                    "argument must be the only declaration");
   }
 
-  if (!functionSymbol->isFriend() && canonical->isHidden()) {
+  if (bindsNameInTargetScope() && canonical->isHidden()) {
     binder.setSpeculativeValue(
         canonical->isHidden(), false,
         [canonical](bool value) { canonical->setHidden(value); });

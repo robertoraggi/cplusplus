@@ -3614,17 +3614,6 @@ views::each_function::each_function(const OverloadSetSymbol* overloadSet) {
   expand(overloadSet);
 }
 
-void views::each_function::expand(const OverloadSetSymbol* overloadSet) {
-  if (overloadSet->usingDeclarations().empty()) {
-    declaredFunctions_ = &overloadSet->declaredFunctions();
-    return;
-  }
-
-  composedFunctions_ =
-      overloadSet->functionsWithin(overloadSet->declaredFunctions().size(),
-                                   overloadSet->usingDeclarations().size());
-}
-
 namespace {
 
 [[nodiscard]] auto excludesWhenInherited(const ClassSymbol* inheritingClass,
@@ -3637,19 +3626,20 @@ namespace {
 
 }  // namespace
 
-auto OverloadSetSymbol::functionsWithin(std::size_t functionCount,
-                                        std::size_t usingDeclarationCount) const
-    -> std::vector<FunctionSymbol*> {
-  const auto localMembers = std::span{declaredFunctions_}.first(functionCount);
+void views::each_function::expand(const OverloadSetSymbol* overloadSet) {
+  const auto& declaredFunctions = overloadSet->declaredFunctions();
+  if (overloadSet->usingDeclarations().empty()) {
+    declaredFunctions_ = &declaredFunctions;
+    return;
+  }
 
-  std::vector<FunctionSymbol*> result(localMembers.begin(), localMembers.end());
-  if (!usingDeclarationCount) return result;
+  composedFunctions_ = declaredFunctions;
 
   std::vector<FunctionSymbol*> canonicals;
-  canonicals.reserve(result.size());
+  canonicals.reserve(declaredFunctions.size());
   std::vector<FunctionSymbol*> declaredLocalMembers;
-  declaredLocalMembers.reserve(localMembers.size());
-  for (auto member : localMembers) {
+  declaredLocalMembers.reserve(declaredFunctions.size());
+  for (auto member : declaredFunctions) {
     if (auto origin = member->inheritedConstructorOrigin()) {
       if (!origin->isSpecialization())
         canonicals.push_back(origin->canonical());
@@ -3661,26 +3651,22 @@ auto OverloadSetSymbol::functionsWithin(std::size_t functionCount,
   InsertionOrderedSet<FunctionSymbol*> found{std::move(canonicals)};
 
   ParameterTypeListIndex hiding{declaredLocalMembers};
-  const auto hidesIntroducedMembers = parent()->isClass();
-  auto inheritingClass = symbol_cast<ClassSymbol>(parent());
+  auto inheritingClass = symbol_cast<ClassSymbol>(overloadSet->parent());
 
-  for (std::size_t i = 0; i < usingDeclarationCount; ++i) {
-    for (auto introduced : usingDeclarations_[i]->introducedFunctions()) {
+  for (auto usingDeclaration : overloadSet->usingDeclarations()) {
+    for (auto introduced : usingDeclaration->introducedFunctions()) {
       if (introduced->isSpecialization()) continue;
       auto origin = introduced->inheritedConstructorOrigin();
       if (origin && origin->isSpecialization()) continue;
       auto key = origin ? origin->canonical() : introduced->canonical();
       if (found.contains(key)) continue;
-      if (hidesIntroducedMembers && hiding.containsEquivalent(introduced))
-        continue;
+      if (inheritingClass && hiding.containsEquivalent(introduced)) continue;
       if (inheritingClass && excludesWhenInherited(inheritingClass, introduced))
         continue;
       found.insert(key);
-      result.push_back(introduced);
+      composedFunctions_.push_back(introduced);
     }
   }
-
-  return result;
 }
 
 LambdaSymbol::LambdaSymbol(ScopeSymbol* enclosingScope)
@@ -4194,50 +4180,16 @@ UsingDeclarationSymbol::~UsingDeclarationSymbol() {}
 
 auto UsingDeclarationSymbol::target() const -> Symbol* { return target_; }
 
-void UsingDeclarationSymbol::setTarget(Symbol* symbol) {
-  target_ = symbol;
-  introducedFunctions_.reset();
-  targetFunctionCount_ = 0;
-  targetUsingDeclarationCount_ = 0;
-  auto overloadSet = symbol_cast<OverloadSetSymbol>(symbol);
-  if (!overloadSet) return;
-  targetFunctionCount_ =
-      static_cast<int>(overloadSet->declaredFunctions().size());
-  targetUsingDeclarationCount_ =
-      static_cast<int>(overloadSet->usingDeclarations().size());
-}
-
-auto UsingDeclarationSymbol::targetFunctionCount() const -> int {
-  return targetFunctionCount_;
-}
-
-void UsingDeclarationSymbol::setTargetFunctionCount(int count) {
-  targetFunctionCount_ = count;
-  introducedFunctions_.reset();
-}
-
-auto UsingDeclarationSymbol::targetUsingDeclarationCount() const -> int {
-  return targetUsingDeclarationCount_;
-}
-
-void UsingDeclarationSymbol::setTargetUsingDeclarationCount(int count) {
-  targetUsingDeclarationCount_ = count;
-  introducedFunctions_.reset();
-}
+void UsingDeclarationSymbol::setTarget(Symbol* symbol) { target_ = symbol; }
 
 auto UsingDeclarationSymbol::introducedFunctions() const
     -> const std::vector<FunctionSymbol*>& {
-  if (!introducedFunctions_) introducedFunctions_ = findIntroducedFunctions();
-  return *introducedFunctions_;
+  return introducedFunctions_;
 }
 
-auto UsingDeclarationSymbol::findIntroducedFunctions() const
-    -> std::vector<FunctionSymbol*> {
-  if (auto overloadSet = symbol_cast<OverloadSetSymbol>(target_))
-    return overloadSet->functionsWithin(targetFunctionCount_,
-                                        targetUsingDeclarationCount_);
-  if (auto function = symbol_cast<FunctionSymbol>(target_)) return {function};
-  return {};
+void UsingDeclarationSymbol::setIntroducedFunctions(
+    std::vector<FunctionSymbol*> functions) {
+  introducedFunctions_ = std::move(functions);
 }
 
 auto UsingDeclarationSymbol::isUnresolved() const -> bool {

@@ -3003,12 +3003,14 @@ void SemanticEncoder::writeSymbolUnresolvedSymbol(
 void SemanticEncoder::writeSymbolUsingDeclarationSymbol(
     ByteWriter& out, [[maybe_unused]] cxx::UsingDeclarationSymbol* self) {
   writeSymbolSymbol(out, self);
+  // ::cxx::UsingDeclarationSymbol::introducedFunctions_
+  out.varU32(static_cast<std::uint32_t>(
+      std::ranges::size(self->introducedFunctions())));
+  for (const auto& element1 : self->introducedFunctions()) {
+    out.varU32(static_cast<std::uint32_t>(symbolRef(element1)));
+  }
   // ::cxx::UsingDeclarationSymbol::target_
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->target())));
-  // ::cxx::UsingDeclarationSymbol::targetFunctionCount_
-  out.varI32(static_cast<std::int32_t>(self->targetFunctionCount()));
-  // ::cxx::UsingDeclarationSymbol::targetUsingDeclarationCount_
-  out.varI32(static_cast<std::int32_t>(self->targetUsingDeclarationCount()));
   // ::cxx::UsingDeclarationSymbol::declarator_
   out.varU32(static_cast<std::uint32_t>(astRef(self->declarator())));
   // ::cxx::UsingDeclarationSymbol::isUsingIfExists_
@@ -11630,22 +11632,27 @@ void SemanticDecoder::readSymbolUsingDeclarationSymbol(
     [[maybe_unused]] ByteReader& in,
     [[maybe_unused]] cxx::UsingDeclarationSymbol* self) {
   readSymbolSymbol(in, self);
+  // ::cxx::UsingDeclarationSymbol::introducedFunctions_
+  std::remove_cvref_t<decltype(self->introducedFunctions())> value1;
+  {
+    const auto count2 = in.varCount(1);
+    for (std::uint32_t i3 = 0; ok() && i3 < count2; ++i3) {
+      decltype(value1)::value_type element4 =
+          symbol_cast<FunctionSymbol>(symbolAt(SymbolRef{in.varU32()}));
+      value1.push_back(std::move(element4));
+    }
+  }
+  self->setIntroducedFunctions(std::move(value1));
   // ::cxx::UsingDeclarationSymbol::target_
-  cxx::Symbol* value1 = symbolAt(SymbolRef{in.varU32()});
-  self->setTarget(std::move(value1));
-  // ::cxx::UsingDeclarationSymbol::targetFunctionCount_
-  int value2 = static_cast<int>(in.varI32());
-  self->setTargetFunctionCount(std::move(value2));
-  // ::cxx::UsingDeclarationSymbol::targetUsingDeclarationCount_
-  int value3 = static_cast<int>(in.varI32());
-  self->setTargetUsingDeclarationCount(std::move(value3));
+  cxx::Symbol* value5 = symbolAt(SymbolRef{in.varU32()});
+  self->setTarget(std::move(value5));
   // ::cxx::UsingDeclarationSymbol::declarator_
-  cxx::UsingDeclaratorAST* value4 =
+  cxx::UsingDeclaratorAST* value6 =
       ast_cast<UsingDeclaratorAST>(astAt(AstRef{in.varU32()}));
-  self->setDeclarator(std::move(value4));
+  self->setDeclarator(std::move(value6));
   // ::cxx::UsingDeclarationSymbol::isUsingIfExists_
-  bool value5 = in.boolean();
-  self->setUsingIfExists(std::move(value5));
+  bool value7 = in.boolean();
+  self->setUsingIfExists(std::move(value7));
 }
 
 void SemanticDecoder::readAstManaged([[maybe_unused]] ByteReader& in,

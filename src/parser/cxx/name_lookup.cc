@@ -776,16 +776,6 @@ auto designatedFunction(Symbol* symbol) -> FunctionSymbol* {
   return function;
 }
 
-auto isPureFriend(FunctionSymbol* func) -> bool {
-  if (!func) return false;
-  auto canonical = func->canonical();
-  if (!canonical->isFriend()) return false;
-  auto isClassParented = [](FunctionSymbol* f) {
-    return f->parent() && f->parent()->isClass();
-  };
-  return std::ranges::all_of(canonical->declarations(), isClassParented);
-}
-
 auto inlineNamespaceSet(NamespaceSymbol* namespaceSymbol)
     -> std::vector<NamespaceSymbol*> {
   std::vector<NamespaceSymbol*> result;
@@ -810,12 +800,12 @@ auto bindsName(Symbol* symbol) -> bool {
   if (!symbol) return false;
 
   if (auto function = symbol_cast<FunctionSymbol>(symbol))
-    return !isPureFriend(function);
+    return !function->canonical()->isHidden();
 
   if (auto overloadSet = symbol_cast<OverloadSetSymbol>(symbol)) {
     const auto& functions = overloadSet->declaredFunctions();
     if (functions.empty()) return true;
-    return !std::ranges::all_of(functions, isPureFriend);
+    return std::ranges::any_of(functions, bindsName);
   }
 
   return true;
@@ -829,10 +819,22 @@ void addOverloadCandidate(OverloadCandidateSet& candidates,
 }
 
 void addLookupCandidates(OverloadCandidateSet& candidates, Symbol* found) {
-  for (auto function : views::each_function(found)) {
-    if (isPureFriend(function)) continue;
+  auto overloadSet = symbol_cast<OverloadSetSymbol>(found);
+  if (!overloadSet) {
+    for (auto function : views::each_function(found))
+      addOverloadCandidate(candidates, function);
+    return;
+  }
+
+  const auto& declaredFunctions = overloadSet->declaredFunctions();
+  for (auto function : declaredFunctions) {
+    if (!bindsName(function)) continue;
     addOverloadCandidate(candidates, function);
   }
+
+  for (auto function :
+       overloadSet->functions() | std::views::drop(declaredFunctions.size()))
+    addOverloadCandidate(candidates, function);
 }
 
 void addLookupCandidates(std::vector<FunctionSymbol*>& candidates,
@@ -861,18 +863,22 @@ auto argumentDependentLookup(TranslationUnit* unit, const Name* name,
     collector.collect(argType);
   }
 
-  auto addCandidate = [&](FunctionSymbol* func) {
-    if (!func->templateDeclaration() && isDependent(unit, func->type())) return;
-    if (isPureFriend(func)) {
-      auto befriending = symbol_cast<ClassSymbol>(func->parent());
-      if (!befriending || !std::ranges::contains(classes, befriending)) return;
-    }
-    addOverloadCandidate(result, func);
+  const auto isFriendOfAssociatedClass = [&classes](FunctionSymbol* function) {
+    if (!function->isFriend()) return false;
+    auto befriending = symbol_cast<ClassSymbol>(function->parent());
+    return befriending && std::ranges::contains(classes, befriending);
   };
 
   for (auto ns : namespaces) {
     for (auto symbol : ns->find(name)) {
-      for (auto func : views::each_function(symbol)) addCandidate(func);
+      for (auto func : views::each_function(symbol)) {
+        if (!func->templateDeclaration() && isDependent(unit, func->type()))
+          continue;
+        if (bindsName(func) ||
+            std::ranges::any_of(func->canonical()->declarations(),
+                                isFriendOfAssociatedClass))
+          addOverloadCandidate(result, func);
+      }
     }
   }
 
