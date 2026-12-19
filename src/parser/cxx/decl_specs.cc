@@ -342,10 +342,7 @@ void DeclSpecs::Visitor::operator()(IntegralTypeSpecifierAST* ast) {
       break;
 
     case TokenKind::T___INT64:
-      if (control()->memoryLayout()->sizeOfLong() == 8)
-        specs.type_ = control()->getLongIntType();
-      else if (control()->memoryLayout()->sizeOfLongLong() == 8)
-        specs.type_ = control()->getLongLongIntType();
+      specs.type_ = control()->getLongLongIntType();
       break;
 
     case TokenKind::T___INT128_T:
