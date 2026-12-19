@@ -208,9 +208,10 @@ class StandardConversion {
                      ImplicitCastExpressionAST* read,
                      BinaryExpressionAST* comma);
 
-  void appendDefaultArguments(FunctionSymbol* function,
-                              List<ExpressionAST*>** list,
-                              SourceLocation location = {});
+  [[nodiscard]] auto appendDefaultArguments(FunctionSymbol* function,
+                                            List<ExpressionAST*>** list,
+                                            SourceLocation location = {})
+      -> bool;
 
   void recordConversionFunction(ImplicitCastExpressionAST* cast,
                                 const ImplicitConversionSequence& sequence);

@@ -2147,7 +2147,9 @@ struct ClassInitChecker {
   void checkNarrowingArguments(const std::vector<ExpressionAST*>& args,
                                FunctionSymbol* constructor);
 
-  void appendDefaultArguments(Target& target, FunctionSymbol* constructor);
+  [[nodiscard]] auto appendDefaultArguments(Target& target,
+                                            FunctionSymbol* constructor)
+      -> bool;
 
   [[nodiscard]] auto argumentListSlot(Target& target, Arena* arena)
       -> List<ExpressionAST*>**;
@@ -2360,7 +2362,8 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
 
   if (resolution.fromInitializerListConstructor) {
     checkInitializerListElements(target, bracedInitList, target.constructor);
-    appendDefaultArguments(target, target.constructor);
+    if (!appendDefaultArguments(target, target.constructor))
+      return InitializationStatus::kFailed;
     return InitializationStatus::kComplete;
   }
 
@@ -2368,7 +2371,8 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
   applyInitializerConversions(ctx.checker, target.initializer,
                               target.argumentList,
                               resolution.best->conversions);
-  appendDefaultArguments(target, target.constructor);
+  if (!appendDefaultArguments(target, target.constructor))
+    return InitializationStatus::kFailed;
   return InitializationStatus::kComplete;
 }
 
@@ -2426,20 +2430,23 @@ void ClassInitChecker::checkNarrowingArguments(
   }
 }
 
-void ClassInitChecker::appendDefaultArguments(Target& target,
-                                              FunctionSymbol* constructor) {
+auto ClassInitChecker::appendDefaultArguments(Target& target,
+                                              FunctionSymbol* constructor)
+    -> bool {
   auto params = constructor->parameters();
-  if (params.empty()) return;
+  if (params.empty()) return true;
 
   const auto argCount = static_cast<int>(target.arguments().size());
   const auto parameterCount = static_cast<int>(params.size());
-  if (argCount >= parameterCount) return;
-  if (required_parameter_count(constructor, parameterCount) > argCount) return;
+  if (argCount >= parameterCount) return true;
+  if (required_parameter_count(constructor, parameterCount) > argCount)
+    return true;
 
   auto tail = argumentListSlot(target, ctx.unit->arena());
-  if (!tail) return;
+  if (!tail) return true;
 
-  ctx.checker.append_default_arguments(constructor, tail, target.location);
+  return ctx.checker.append_default_arguments(constructor, tail,
+                                              target.location);
 }
 
 auto ClassInitChecker::argumentListSlot(Target& target, Arena* arena)
@@ -3114,6 +3121,12 @@ auto InitializedEntity::member(const Type* type, Symbol* symbol,
   return {Kind::kMember, type, location, symbol};
 }
 
+auto InitializedEntity::parameter(const Type* type, Symbol* symbol,
+                                  SourceLocation location)
+    -> InitializedEntity {
+  return {Kind::kParameter, type, location, symbol};
+}
+
 auto InitializedEntity::arrayElement(const Type* type, SourceLocation location)
     -> InitializedEntity {
   return {Kind::kArrayElement, type, location};
@@ -3177,6 +3190,10 @@ auto InitializedEntity::description() const -> std::string {
       if (symbol_ && symbol_->name())
         return std::format("variable '{}'", to_diag_string(symbol_->name()));
       return "variable";
+    case Kind::kParameter:
+      if (symbol_ && symbol_->name())
+        return std::format("parameter '{}'", to_diag_string(symbol_->name()));
+      return "parameter";
     case Kind::kMember:
       if (symbol_ && symbol_->name())
         return std::format("member '{}'", to_diag_string(symbol_->name()));

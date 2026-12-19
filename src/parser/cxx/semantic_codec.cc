@@ -2311,9 +2311,6 @@ void SemanticEncoder::writeSymbolClassSymbol(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->selectedDestructor())));
   // ::cxx::ClassSymbol::capturedThisField_
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->capturedThisField())));
-  // ::cxx::ClassSymbol::closureInitializerOwner_
-  out.varU32(
-      static_cast<std::uint32_t>(symbolRef(self->closureInitializerOwner())));
   // ::cxx::ClassSymbol::sizeInBytes_
   out.varI32(static_cast<std::int32_t>(self->sizeInBytes()));
   // ::cxx::ClassSymbol::alignment_
@@ -2833,6 +2830,8 @@ void SemanticEncoder::writeSymbolParameterSymbol(
   out.boolean(self->isParameterPack());
   // ::cxx::ParameterSymbol::hasImmediateEscalatingDefaultArgument_
   out.boolean(self->hasImmediateEscalatingDefaultArgument());
+  // ::cxx::ParameterSymbol::hasIllFormedDefaultArgument_
+  out.boolean(self->hasIllFormedDefaultArgument());
 }
 
 void SemanticEncoder::writeSymbolParameterPackSymbol(
@@ -2891,6 +2890,8 @@ void SemanticEncoder::writeSymbolLambdaSymbol(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->containingFunction())));
   // ::cxx::LambdaSymbol::thisType_
   out.varU32(static_cast<std::uint32_t>(typeRef(self->thisType())));
+  // ::cxx::LambdaSymbol::initializerOwner_
+  out.varU32(static_cast<std::uint32_t>(symbolRef(self->initializerOwner())));
   // ::cxx::LambdaSymbol::isConstexpr_
   out.varU32(static_cast<std::uint32_t>(self->isConstexpr()));
   // ::cxx::LambdaSymbol::isConsteval_
@@ -10475,57 +10476,54 @@ void SemanticDecoder::readSymbolClassSymbol(
   cxx::FieldSymbol* value56 =
       symbol_cast<FieldSymbol>(symbolAt(SymbolRef{in.varU32()}));
   self->setCapturedThisField(std::move(value56));
-  // ::cxx::ClassSymbol::closureInitializerOwner_
-  cxx::Symbol* value57 = symbolAt(SymbolRef{in.varU32()});
-  self->setClosureInitializerOwner(std::move(value57));
   // ::cxx::ClassSymbol::sizeInBytes_
-  int value58 = static_cast<int>(in.varI32());
-  self->setSizeInBytes(std::move(value58));
+  int value57 = static_cast<int>(in.varI32());
+  self->setSizeInBytes(std::move(value57));
   // ::cxx::ClassSymbol::alignment_
-  int value59 = static_cast<int>(in.varI32());
-  self->setAlignment(std::move(value59));
+  int value58 = static_cast<int>(in.varI32());
+  self->setAlignment(std::move(value58));
   // ::cxx::ClassSymbol::explicitAlignment_
-  int value60 = static_cast<int>(in.varI32());
-  self->setExplicitAlignment(std::move(value60));
+  int value59 = static_cast<int>(in.varI32());
+  self->setExplicitAlignment(std::move(value59));
   // ::cxx::ClassSymbol::packAlignment_
-  int value61 = static_cast<int>(in.varI32());
-  self->setPackAlignment(std::move(value61));
+  int value60 = static_cast<int>(in.varI32());
+  self->setPackAlignment(std::move(value60));
   // ::cxx::ClassSymbol::isUnion_
-  unsigned int value62 = static_cast<unsigned int>(in.varU32());
-  self->setIsUnion(std::move(value62));
+  unsigned int value61 = static_cast<unsigned int>(in.varU32());
+  self->setIsUnion(std::move(value61));
   // ::cxx::ClassSymbol::isFinal_
-  unsigned int value63 = static_cast<unsigned int>(in.varU32());
-  self->setFinal(std::move(value63));
+  unsigned int value62 = static_cast<unsigned int>(in.varU32());
+  self->setFinal(std::move(value62));
   // ::cxx::ClassSymbol::isComplete_
-  unsigned int value64 = static_cast<unsigned int>(in.varU32());
-  self->setComplete(std::move(value64));
+  unsigned int value63 = static_cast<unsigned int>(in.varU32());
+  self->setComplete(std::move(value63));
   // ::cxx::ClassSymbol::isFriend_
-  unsigned int value65 = static_cast<unsigned int>(in.varU32());
-  self->setFriend(std::move(value65));
+  unsigned int value64 = static_cast<unsigned int>(in.varU32());
+  self->setFriend(std::move(value64));
   // ::cxx::ClassSymbol::isAccessControlDisabled_
-  unsigned int value66 = static_cast<unsigned int>(in.varU32());
-  self->setAccessControlDisabled(std::move(value66));
+  unsigned int value65 = static_cast<unsigned int>(in.varU32());
+  self->setAccessControlDisabled(std::move(value65));
   // ::cxx::ClassSymbol::isPolymorphic_
-  unsigned int value67 = static_cast<unsigned int>(in.varU32());
-  self->setPolymorphic(std::move(value67));
+  unsigned int value66 = static_cast<unsigned int>(in.varU32());
+  self->setPolymorphic(std::move(value66));
   // ::cxx::ClassSymbol::isAbstract_
-  unsigned int value68 = static_cast<unsigned int>(in.varU32());
-  self->setAbstract(std::move(value68));
+  unsigned int value67 = static_cast<unsigned int>(in.varU32());
+  self->setAbstract(std::move(value67));
   // ::cxx::ClassSymbol::hasVirtualDestructor_
-  unsigned int value69 = static_cast<unsigned int>(in.varU32());
-  self->setHasVirtualDestructor(std::move(value69));
+  unsigned int value68 = static_cast<unsigned int>(in.varU32());
+  self->setHasVirtualDestructor(std::move(value68));
   // ::cxx::ClassSymbol::isClosureType_
-  unsigned int value70 = static_cast<unsigned int>(in.varU32());
-  self->setIsClosureType(std::move(value70));
+  unsigned int value69 = static_cast<unsigned int>(in.varU32());
+  self->setIsClosureType(std::move(value69));
   // ::cxx::ClassSymbol::hasLambdaCapture_
-  unsigned int value71 = static_cast<unsigned int>(in.varU32());
-  self->setHasLambdaCapture(std::move(value71));
+  unsigned int value70 = static_cast<unsigned int>(in.varU32());
+  self->setHasLambdaCapture(std::move(value70));
   // ::cxx::ClassSymbol::hasUserDeclaredConstructors_
-  unsigned int value72 = static_cast<unsigned int>(in.varU32());
-  self->setHasUserDeclaredConstructors(std::move(value72));
+  unsigned int value71 = static_cast<unsigned int>(in.varU32());
+  self->setHasUserDeclaredConstructors(std::move(value71));
   // ::cxx::ClassSymbol::isConstevalBlockClosure_
-  unsigned int value73 = static_cast<unsigned int>(in.varU32());
-  self->setConstevalBlockClosure(std::move(value73));
+  unsigned int value72 = static_cast<unsigned int>(in.varU32());
+  self->setConstevalBlockClosure(std::move(value72));
 }
 
 void SemanticDecoder::readSymbolEnumSymbol(
@@ -11360,6 +11358,9 @@ void SemanticDecoder::readSymbolParameterSymbol(
   // ::cxx::ParameterSymbol::hasImmediateEscalatingDefaultArgument_
   bool value12 = in.boolean();
   self->setImmediateEscalatingDefaultArgument(std::move(value12));
+  // ::cxx::ParameterSymbol::hasIllFormedDefaultArgument_
+  bool value13 = in.boolean();
+  self->setIllFormedDefaultArgument(std::move(value13));
 }
 
 void SemanticDecoder::readSymbolParameterPackSymbol(
@@ -11452,27 +11453,30 @@ void SemanticDecoder::readSymbolLambdaSymbol(
   // ::cxx::LambdaSymbol::thisType_
   const cxx::Type* value5 = typeAt(TypeRef{in.varU32()});
   self->setThisType(std::move(value5));
+  // ::cxx::LambdaSymbol::initializerOwner_
+  cxx::Symbol* value6 = symbolAt(SymbolRef{in.varU32()});
+  self->setInitializerOwner(std::move(value6));
   // ::cxx::LambdaSymbol::isConstexpr_
-  unsigned int value6 = static_cast<unsigned int>(in.varU32());
-  self->setConstexpr(std::move(value6));
-  // ::cxx::LambdaSymbol::isConsteval_
   unsigned int value7 = static_cast<unsigned int>(in.varU32());
-  self->setConsteval(std::move(value7));
-  // ::cxx::LambdaSymbol::isMutable_
+  self->setConstexpr(std::move(value7));
+  // ::cxx::LambdaSymbol::isConsteval_
   unsigned int value8 = static_cast<unsigned int>(in.varU32());
-  self->setMutable(std::move(value8));
-  // ::cxx::LambdaSymbol::isStatic_
+  self->setConsteval(std::move(value8));
+  // ::cxx::LambdaSymbol::isMutable_
   unsigned int value9 = static_cast<unsigned int>(in.varU32());
-  self->setStatic(std::move(value9));
-  // ::cxx::LambdaSymbol::isTemplate_
+  self->setMutable(std::move(value9));
+  // ::cxx::LambdaSymbol::isStatic_
   unsigned int value10 = static_cast<unsigned int>(in.varU32());
-  self->setTemplate(std::move(value10));
-  // ::cxx::LambdaSymbol::isInTemplate_
+  self->setStatic(std::move(value10));
+  // ::cxx::LambdaSymbol::isTemplate_
   unsigned int value11 = static_cast<unsigned int>(in.varU32());
-  self->setInTemplate(std::move(value11));
-  // ::cxx::LambdaSymbol::isThisOdrUsable_
+  self->setTemplate(std::move(value11));
+  // ::cxx::LambdaSymbol::isInTemplate_
   unsigned int value12 = static_cast<unsigned int>(in.varU32());
-  self->setThisOdrUsable(std::move(value12));
+  self->setInTemplate(std::move(value12));
+  // ::cxx::LambdaSymbol::isThisOdrUsable_
+  unsigned int value13 = static_cast<unsigned int>(in.varU32());
+  self->setThisOdrUsable(std::move(value13));
 }
 
 void SemanticDecoder::readSymbolTypeParameterSymbol(

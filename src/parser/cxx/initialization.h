@@ -89,6 +89,10 @@ class InitializedEntity {
                                    SourceLocation location)
       -> InitializedEntity;
 
+  [[nodiscard]] static auto parameter(const Type* type, Symbol* symbol,
+                                      SourceLocation location)
+      -> InitializedEntity;
+
   [[nodiscard]] static auto arrayElement(const Type* type,
                                          SourceLocation location)
       -> InitializedEntity;
@@ -126,6 +130,7 @@ class InitializedEntity {
  private:
   enum class Kind {
     kVariable,
+    kParameter,
     kMember,
     kArrayElement,
     kReturnObject,

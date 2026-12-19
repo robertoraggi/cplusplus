@@ -161,6 +161,12 @@ class TranslationUnit {
   [[nodiscard]] auto isFunctionBodyUnparsed(
       FunctionDefinitionAST* definition) const -> bool;
 
+  void markDefaultArgumentUnparsed(ParameterSymbol* parameter,
+                                   ClassSymbol* outermostClass);
+  void markDefaultArgumentParsed(ParameterSymbol* parameter);
+  [[nodiscard]] auto outermostClassOfUnparsedDefaultArgument(
+      ParameterSymbol* parameter) const -> ClassSymbol*;
+
   [[nodiscard]] auto isPotentiallyEvaluated() const -> bool {
     return potentiallyEvaluated_;
   }
@@ -184,7 +190,10 @@ class TranslationUnit {
   };
 
   [[nodiscard]] auto isOdrUseContext() const -> bool {
-    return potentiallyEvaluated_ && !templatedContext_ && !definitionsDeferred_;
+    return potentiallyEvaluated_ && !templatedContext_ &&
+           !definitionsDeferred_ && !isDefaultArgument() &&
+           deferredInitializer_ !=
+               DeferredInitializer::kDefaultMemberInitializer;
   }
 
   [[nodiscard]] auto requiresDefinitions() const -> bool {
@@ -670,6 +679,7 @@ class TranslationUnit {
   std::vector<Symbol*> cLanguageLinkageEntities_;
   std::unordered_map<const Name*, Symbol*> cLanguageLinkageEntityIndex_;
   std::unordered_set<FunctionDefinitionAST*> unparsedFunctionBodies_;
+  std::unordered_map<ParameterSymbol*, ClassSymbol*> unparsedDefaultArguments_;
   std::unordered_map<Symbol*, ConstraintSatisfactionCache>
       constraintSatisfactionCaches_;
   PointerMap<UnqualifiedIdAST*, TemplateParametersSymbol*>

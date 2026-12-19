@@ -757,6 +757,23 @@ auto TranslationUnit::isFunctionBodyUnparsed(
   return definition && unparsedFunctionBodies_.contains(definition);
 }
 
+void TranslationUnit::markDefaultArgumentUnparsed(ParameterSymbol* parameter,
+                                                  ClassSymbol* outermostClass) {
+  if (parameter && outermostClass)
+    unparsedDefaultArguments_[parameter] = outermostClass;
+}
+
+void TranslationUnit::markDefaultArgumentParsed(ParameterSymbol* parameter) {
+  unparsedDefaultArguments_.erase(parameter);
+}
+
+auto TranslationUnit::outermostClassOfUnparsedDefaultArgument(
+    ParameterSymbol* parameter) const -> ClassSymbol* {
+  auto it = unparsedDefaultArguments_.find(parameter);
+  if (it == unparsedDefaultArguments_.end()) return nullptr;
+  return it->second;
+}
+
 namespace {
 
 auto snippetKey(SourceLocationRange range) -> std::uint64_t {

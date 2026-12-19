@@ -771,6 +771,35 @@ void TypeChecker::check_condition_declaration(ConditionExpressionAST* ast) {
   ast->valueCategory = ValueCategory::kLValue;
 }
 
+auto TypeChecker::check_default_argument(ParameterSymbol* parameter)
+    -> ExpressionAST* {
+  if (!parameter || !parameter->type()) return nullptr;
+  auto defaultArgument = parameter->defaultArgument();
+  if (!defaultArgument || isUntypedAfterError(defaultArgument)) return nullptr;
+  if (isDependent(unit_, parameter->type())) return nullptr;
+  if (isDependent(unit_, defaultArgument)) return nullptr;
+
+  auto initializer = defaultArgument->clone(unit_->arena());
+  TranslationUnit::DeferredInitializerScope deferredInitializer{unit_,
+                                                                parameter};
+  InitContext ctx{*this};
+  auto entity = InitializedEntity::parameter(
+      parameter->type(), parameter, defaultArgument->firstSourceLocation());
+  CapturingDiagnosticsScope diagnostics{unit_};
+  diagnostics.forwardToPreviousClient();
+  auto result = initialize(ctx, entity, InitializationKind::kCopyInitialization,
+                           initializer);
+  diagnostics.finish();
+  auto isError = [](const Diagnostic& diagnostic) {
+    return diagnostic.severity() == Severity::Error;
+  };
+  if (result.status != InitializationStatus::kFailed &&
+      !std::ranges::any_of(diagnostics.diagnostics(), isError))
+    return initializer;
+  parameter->setIllFormedDefaultArgument(true);
+  return nullptr;
+}
+
 void TypeChecker::check_field_initializer(FieldSymbol* field) {
   if (!field || !field->initializer()) return;
   if (field->isStatic()) {

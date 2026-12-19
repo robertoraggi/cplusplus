@@ -2763,8 +2763,8 @@ void Binder::CompleteClass::synthesizeCompleteObjectCtor(FunctionSymbol* ctor) {
     } else if (vbaseCtor) {
       TypeChecker check{binder.unit_};
       check.setScope(ctor);
-      check.append_default_arguments(vbaseCtor, &init->expressionList,
-                                     ctor->location());
+      (void)check.append_default_arguments(vbaseCtor, &init->expressionList,
+                                           ctor->location());
     }
 
     *memInitsTail = make_list_node<MemInitializerAST>(pool, init);

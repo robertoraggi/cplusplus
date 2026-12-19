@@ -122,6 +122,8 @@ class TypeChecker {
       -> FunctionSymbol*;
   void check_condition_declaration(ConditionExpressionAST* ast);
   void check_field_initializer(FieldSymbol* field);
+  [[nodiscard]] auto check_default_argument(ParameterSymbol* parameter)
+      -> ExpressionAST*;
   void check_mem_initializers(FunctionBodyAST* ast,
                               ArrayCopyPolicy arrayCopyPolicy =
                                   ArrayCopyPolicy::kBracedInitializerOnly);
@@ -130,9 +132,9 @@ class TypeChecker {
                               InitializationKind initializationKind);
   void check_list_initialization(const Type* type, ExpressionAST*& expression,
                                  InitializationKind initializationKind);
-  void append_default_arguments(FunctionSymbol* function,
-                                List<ExpressionAST*>** list,
-                                SourceLocation location);
+  [[nodiscard]] auto append_default_arguments(FunctionSymbol* function,
+                                              List<ExpressionAST*>** list,
+                                              SourceLocation location) -> bool;
 
   void checkConstructorAccess(FunctionSymbol* constructor,
                               SourceLocation location);

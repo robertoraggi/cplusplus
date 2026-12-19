@@ -2551,8 +2551,11 @@ void StandardConversion::materializeConstructorArguments(
                                                 parameterTypes[0]);
     applyConversionSequence(sequence, arguments->value);
 
-    appendDefaultArguments(constructor, &arguments,
-                           cast->firstSourceLocation());
+    if (!appendDefaultArguments(constructor, &arguments,
+                                cast->firstSourceLocation())) {
+      cast->type = nullptr;
+      return;
+    }
   }
 
   auto paren = ParenInitializerAST::create(
@@ -2632,11 +2635,12 @@ auto StandardConversion::selectListInitializationConstructor(
                                           initializationKind);
 }
 
-void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
+auto StandardConversion::appendDefaultArguments(FunctionSymbol* function,
                                                 List<ExpressionAST*>** list,
-                                                SourceLocation location) {
+                                                SourceLocation location)
+    -> bool {
   auto params = function->parameters();
-  if (params.empty() || !list) return;
+  if (params.empty() || !list) return true;
 
   auto tail = list;
   std::size_t argCount = 0;
@@ -2646,9 +2650,22 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
   }
 
   for (auto i = argCount; i < params.size(); ++i) {
+    if (auto outermostClass =
+            unit_->outermostClassOfUnparsedDefaultArgument(params[i])) {
+      error(location,
+            std::format("default argument of '{}' is used before the end of "
+                        "the class-specifier of '{}'",
+                        to_diag_string(function->name()),
+                        to_diag_string(outermostClass->name())));
+      return false;
+    }
     auto defaultArgument =
         ASTRewriter::requireDefaultArgument(unit_, params[i]);
     if (!defaultArgument) break;
+    if (params[i]->hasIllFormedDefaultArgument()) return false;
+    if (isUntypedAfterError(defaultArgument) &&
+        !isDependent(unit_, defaultArgument))
+      return false;
     *tail =
         make_list_node<ExpressionAST>(arena_, defaultArgument->clone(arena_));
     auto sequence =
@@ -2662,6 +2679,7 @@ void StandardConversion::appendDefaultArguments(FunctionSymbol* function,
     if (checker_) checker_->evaluateDefaultInitializer((*tail)->value);
     tail = &(*tail)->next;
   }
+  return true;
 }
 
 auto StandardConversion::nonAddressableDesignation(ExpressionAST* expr)

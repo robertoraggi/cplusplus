@@ -108,6 +108,9 @@ class Binder {
 
   void assignDiscriminator(Symbol* symbol);
 
+  [[nodiscard]] static auto writtenDefaultArgumentOwner(Symbol* parameter)
+      -> Symbol*;
+
   class InitializerGuard {
    public:
     InitializerGuard(Binder* binder, Symbol* owner);
@@ -549,6 +552,7 @@ class Binder {
 
   void complete(ConstevalBlockDeclarationAST* ast,
                 LambdaExpressionAST* expression);
+  void checkDefaultArgument(ParameterSymbol* parameter);
   void resolveDeferredCaptures(FunctionSymbol* callOperator,
                                CompoundStatementAST* body);
   [[nodiscard]] auto declareClosureMemberFunction(ClassSymbol* classSymbol,
@@ -947,6 +951,7 @@ class Binder {
   void declareInitCapturesInLambdaScope(LambdaExpressionAST* ast);
 
   void bindSimpleCaptures(LambdaExpressionAST* ast);
+  [[nodiscard]] static auto localEntityName(Symbol* entity) -> std::string;
 
   struct CopyCapture {
     LambdaExpressionAST* lambda = nullptr;

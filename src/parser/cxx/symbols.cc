@@ -1721,10 +1721,18 @@ struct InitializerManglingContext {
 
 }  // namespace
 
-auto closure_mangling_context(ClassSymbol* closure) -> Symbol* {
-  if (auto owner = closure->closureInitializerOwner()) {
-    if (auto context = visit(InitializerManglingContext{}, owner))
+auto LambdaSymbol::manglingContext() const -> Symbol* {
+  if (initializerOwner_) {
+    if (auto context = visit(InitializerManglingContext{}, initializerOwner_))
       return context;
+  }
+  if (!is_inline_or_templated(containingFunction_)) return nullptr;
+  return containingFunction_;
+}
+
+auto closure_mangling_context(ClassSymbol* closure) -> Symbol* {
+  if (auto lambda = closure->closureLambda()) {
+    if (auto context = lambda->manglingContext()) return context;
   }
   auto function = closure->enclosingFunction();
   if (!is_inline_or_templated(function)) return nullptr;
@@ -3085,16 +3093,15 @@ auto ClassSymbol::closureLambda() const -> LambdaSymbol* {
   return lambda ? lambda->symbol : nullptr;
 }
 
+auto ClassSymbol::isLocalClass() const -> bool {
+  auto enclosingScope = parent();
+  while (enclosingScope && enclosingScope->isClass())
+    enclosingScope = enclosingScope->parent();
+  return symbol_cast<BlockSymbol>(enclosingScope) != nullptr;
+}
+
 void ClassSymbol::setCapturedThisField(FieldSymbol* capturedThisField) {
   capturedThisField_ = capturedThisField;
-}
-
-auto ClassSymbol::closureInitializerOwner() const -> Symbol* {
-  return closureInitializerOwner_;
-}
-
-void ClassSymbol::setClosureInitializerOwner(Symbol* owner) {
-  closureInitializerOwner_ = owner;
 }
 
 auto ClassSymbol::definingPattern() const -> ClassSymbol* {
