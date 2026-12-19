@@ -4378,30 +4378,56 @@ auto isDefinedEnumeration(Symbol* symbol) -> bool {
 }
 
 namespace {
-struct IsConstantInitialized {
-  auto operator()(VariableSymbol* symbol) const -> bool {
-    return symbol->constValue().has_value();
+struct InitializingDeclaration {
+  auto operator()(VariableSymbol* variable) const -> Symbol* {
+    return variable->canonical()->resolvedDefinition();
   }
 
-  auto operator()(FieldSymbol* symbol) const -> bool {
-    return symbol->isStatic() && symbol->constValue().has_value();
+  auto operator()(FieldSymbol* field) const -> Symbol* {
+    if (!field->isStatic()) return field;
+    if (field->initializer() || field->hasPendingInitializer()) return field;
+    if (auto definition = field->definition()) return definition;
+    return field;
   }
 
-  auto operator()(Symbol*) const -> bool { return false; }
+  auto operator()(Symbol* symbol) const -> Symbol* { return symbol; }
+};
+
+struct ConstantInitializedValue {
+  auto operator()(VariableSymbol* symbol) const -> const ConstValue* {
+    if (!symbol->constValue()) return nullptr;
+    return &*symbol->constValue();
+  }
+
+  auto operator()(FieldSymbol* symbol) const -> const ConstValue* {
+    if (!symbol->isStatic() || !symbol->constValue()) return nullptr;
+    return &*symbol->constValue();
+  }
+
+  auto operator()(Symbol*) const -> const ConstValue* { return nullptr; }
 };
 }  // namespace
+
+auto TypeTraits::initializing_declaration(Symbol* variable) const -> Symbol* {
+  if (!variable) return nullptr;
+  return visit(InitializingDeclaration{}, variable);
+}
+
+auto TypeTraits::constant_initialized_value(Symbol* variable) const
+    -> const ConstValue* {
+  auto declaration = initializing_declaration(variable);
+  if (!declaration) return nullptr;
+  return visit(ConstantInitializedValue{}, declaration);
+}
 
 auto TypeTraits::is_usable_in_constant_expressions(Symbol* symbol,
                                                    ScopeSymbol* point) const
     -> bool {
-  if (!symbol || !visit(IsConstantInitialized{}, symbol)) return false;
-  if (!is_potentially_constant(symbol)) return false;
+  auto value = constant_initialized_value(symbol);
+  if (!value) return false;
+  if (!is_potentially_constant(initializing_declaration(symbol))) return false;
   if (!point) return true;
-  if (auto variable = symbol_cast<VariableSymbol>(symbol))
-    return is_constexpr_representable(*variable->constValue(), variable->type(),
-                                      point);
-  auto field = symbol_cast<FieldSymbol>(symbol);
-  return is_constexpr_representable(*field->constValue(), field->type(), point);
+  return is_constexpr_representable(*value, symbol->type(), point);
 }
 
 auto TypeTraits::is_usable_in_non_odr_read(Symbol* symbol, ScopeSymbol* point)

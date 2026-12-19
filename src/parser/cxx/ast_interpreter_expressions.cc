@@ -965,11 +965,17 @@ auto ASTInterpreter::expression(ExpressionAST* ast,
   return visit(ExpressionVisitor{*this, std::move(destination)}, ast);
 }
 
+auto ASTInterpreter::definitionNeededForConstantEvaluation(FieldSymbol* field)
+    -> Symbol* {
+  if (traits.is_potentially_constant(field))
+    ASTRewriter::instantiateStaticDataMemberDefinition(unit_, field);
+  return traits.initializing_declaration(field);
+}
+
 auto ASTInterpreter::isPotentiallyConstantStaticField(FieldSymbol* field)
     -> bool {
-  Symbol* declaration = field;
-  if (auto definition = field->definition()) declaration = definition;
-  return traits.is_potentially_constant(declaration);
+  return traits.is_potentially_constant(
+      definitionNeededForConstantEvaluation(field));
 }
 
 auto ASTInterpreter::evaluateStaticField(FieldSymbol* field)
@@ -1311,7 +1317,7 @@ auto ASTInterpreter::loadAddress(const ConstAddress& address,
 
   std::optional<ConstValue> storage;
   if (auto var = symbol_cast<VariableSymbol>(sym)) {
-    var = var->resolvedDefinition();
+    var = definitionNeededForConstantEvaluation(var);
     if (!isPotentiallyUsableInConstantExpressions(var)) return std::nullopt;
     if (auto cv = var->constValue())
       storage = cv;
@@ -1991,10 +1997,15 @@ auto ASTInterpreter::extendedReferenceBinding(const Type* referenceType,
   return address;
 }
 
+auto ASTInterpreter::definitionNeededForConstantEvaluation(
+    VariableSymbol* variable) -> VariableSymbol* {
+  ASTRewriter::attachPatternDefinition(unit_, variable);
+  return variable->canonical()->resolvedDefinition();
+}
+
 auto ASTInterpreter::isPotentiallyUsableInConstantExpressions(
     VariableSymbol* var) -> bool {
-  auto definition = var->resolvedDefinition();
-  if (!definition) definition = var;
+  auto definition = definitionNeededForConstantEvaluation(var);
   if (definition->hasPendingInitializer() &&
       traits.is_potentially_constant(definition) &&
       !is_declared_specialization(unit_, definition))
@@ -2881,11 +2892,12 @@ auto ASTInterpreter::variableAddress(Symbol* variable)
   if (auto binding = activeReference(variable); binding && binding->address)
     return binding->address;
   if (auto declared = symbol_cast<VariableSymbol>(variable)) {
-    if (declared->hasPendingInitializer() &&
-        traits.is_potentially_constant(declared) &&
-        !is_declared_specialization(unit_, declared))
-      ASTRewriter::requireVariableInitializer(unit_, declared);
-    if (declared->constValue()) return declared->constValue();
+    auto definition = definitionNeededForConstantEvaluation(declared);
+    if (definition->hasPendingInitializer() &&
+        traits.is_potentially_constant(definition) &&
+        !is_declared_specialization(unit_, definition))
+      ASTRewriter::requireVariableInitializer(unit_, definition);
+    if (definition->constValue()) return definition->constValue();
   }
   return std::nullopt;
 }
@@ -3256,8 +3268,7 @@ auto ASTInterpreter::ExpressionVisitor::constantVariable(Symbol* symbol)
     -> VariableSymbol* {
   auto declared = symbol_cast<VariableSymbol>(symbol);
   if (!declared) return nullptr;
-  auto var = declared->resolvedDefinition();
-  if (!var) var = declared;
+  auto var = interp.definitionNeededForConstantEvaluation(declared);
   if (!interp.isPotentiallyUsableInConstantExpressions(var)) return nullptr;
   if (!var->constValue().has_value()) return nullptr;
   return var;
@@ -3772,6 +3783,7 @@ auto ASTInterpreter::ExpressionVisitor::operator()(MemberExpressionAST* ast)
     }
     if (auto var = symbol_cast<VariableSymbol>(ast->symbol);
         var && var->isConstexpr()) {
+      var = interp.definitionNeededForConstantEvaluation(var);
       if (var->hasPendingInitializer() &&
           !is_declared_specialization(unit(), var))
         ASTRewriter::requireVariableInitializer(unit(), var);

@@ -1189,6 +1189,7 @@ auto Parser::continueParsing() -> ParsingState {
 void Parser::endParsing() {
   TimeTrace::Scope trace{unit_->timeTrace(), "Complete pending instantiations"};
   topLevelDeclarationSequence_.reset();
+  if (!unit_->config().endsTranslationUnit) return;
   ASTRewriter::completePendingMemberInstantiations(unit_);
 }
 

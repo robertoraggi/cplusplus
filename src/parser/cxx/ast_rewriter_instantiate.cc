@@ -1075,10 +1075,14 @@ struct ASTRewriter::OutOfClassMemberDefinitions {
     }
   }
 
-  void instantiateStaticDataMemberDefinitionOf(FieldSymbol* instanceField) {
-    for (auto field : views::members(pattern) | views::static_fields) {
-      if (rewrite.remapSymbol(field) != instanceField) continue;
-      instantiateStaticDataMemberDefinition(field, instanceField);
+  void instantiateStaticDataMemberDefinitionOf(Symbol* instanceMember) {
+    for (auto member : pattern->members()) {
+      if (rewrite.remapSymbol(member) != instanceMember) continue;
+      if (auto field = symbol_cast<FieldSymbol>(member))
+        instantiateStaticDataMemberDefinition(
+            field, symbol_cast<FieldSymbol>(instanceMember));
+      if (auto variable = symbol_cast<VariableSymbol>(member))
+        instantiateMemberVariableTemplateDefinition(variable);
       return;
     }
   }
@@ -1271,17 +1275,17 @@ void ASTRewriter::instantiateOutOfClassMemberDefinitions(
       .instantiate();
 }
 
-void ASTRewriter::completeStaticDataMemberType(TranslationUnit* unit,
-                                               FieldSymbol* field) {
-  if (field->definition()) return;
-  if (!type_cast<UnboundedArrayType>(field->type())) return;
-  if (is_declared_specialization(unit, field)) return;
-  auto instanceClass = symbol_cast<ClassSymbol>(field->parent());
+void ASTRewriter::instantiateStaticDataMemberDefinition(TranslationUnit* unit,
+                                                        Symbol* member) {
+  if (member->definition()) return;
+  if (is_declared_specialization(unit, member)) return;
+  auto instanceClass = symbol_cast<ClassSymbol>(member->parent());
   if (!instanceClass) return;
   if (isEnclosedInDependentTemplate(unit, instanceClass,
                                     /*stopAtConcreteSpecialization=*/true))
     return;
-  if (field->hasPendingInitializer()) {
+  auto field = symbol_cast<FieldSymbol>(member);
+  if (field && field->hasPendingInitializer()) {
     requireFieldInitializer(unit, field);
     return;
   }
@@ -1297,7 +1301,7 @@ void ASTRewriter::completeStaticDataMemberType(TranslationUnit* unit,
   rewriter.remapScopeMembers(pattern, instanceClass);
   OutOfClassMemberDefinitions{rewriter, pattern, instanceClass,
                               template_parameter_depth_of(pattern)}
-      .instantiateStaticDataMemberDefinitionOf(field);
+      .instantiateStaticDataMemberDefinitionOf(member);
 }
 
 auto ASTRewriter::pendingBodyFromPattern(FunctionSymbol* function)
@@ -1363,6 +1367,45 @@ void ASTRewriter::attachPatternDefinition(TranslationUnit* unit,
   unit->addPendingBodyCompletion(function);
 }
 
+void ASTRewriter::attachPatternDefinition(TranslationUnit* unit,
+                                          VariableSymbol* variable) {
+  if (!unit || !variable) return;
+  auto specialization = variable->canonical();
+  if (specialization->isExplicitSpecialization()) return;
+  if (is_declared_specialization(unit, specialization)) return;
+  if (specialization->definition()) return;
+  if (Binder::declaresVariableDefinition(specialization)) return;
+  auto primary = specialization->primaryTemplateSymbol();
+  if (!primary) return;
+  auto entry = specialization_entry_of(primary, specialization);
+  if (!entry) return;
+
+  primary = primary->canonical();
+  instantiateStaticDataMemberDefinition(unit, primary);
+  auto definition = primary->definition();
+  if (!definition && Binder::declaresVariableDefinition(primary))
+    definition = primary;
+  if (!definition) {
+    unit->addPendingVariableDefinition(specialization);
+    return;
+  }
+
+  auto templateDecl = definition->templateDeclaration();
+  if (!templateDecl) return;
+  auto declaration = ast_cast<SimpleDeclarationAST>(templateDecl->declaration);
+  if (!declaration) return;
+
+  TranslationUnit::TemplateInstantiationScope instantiation{unit};
+  if (instantiation.exceedsMaximumDepth()) return;
+  OutsideImmediateContextScope outsideImmediateContext{unit};
+  auto parentScope = primary->parent();
+  auto rewriter = ASTRewriter{unit, parentScope, entry->arguments};
+  rewriter.depth_ = templateDecl->depth;
+  rewriter.inheritEnclosingTemplateArguments(parentScope);
+  rewriter.binder_.setInstantiatingSymbol(definition);
+  (void)rewriter.declaration(declaration);
+}
+
 void ASTRewriter::notePendingBodyInstantiation(TranslationUnit* unit,
                                                FunctionSymbol* function) {
   auto client = unit->reportingDiagnosticsClient();
@@ -1389,15 +1432,24 @@ void ASTRewriter::notePendingBodyInstantiation(TranslationUnit* unit,
   }
 }
 
-void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
-  if (!unit || !unit->config().checkTypes) return;
+struct ASTRewriter::PendingMemberInstantiations {
+  TranslationUnit* unit;
 
-  auto stopRequested = [unit] {
+  void complete() {
+    for (bool progressed = true; progressed;) {
+      progressed = completeBodies();
+      progressed = instantiateMembers() || progressed;
+      progressed = attachVariableDefinitions() || progressed;
+    }
+  }
+
+ private:
+  [[nodiscard]] auto stopRequested() const -> bool {
     const auto& stopParsing = unit->config().stopParsingPredicate;
     return stopParsing && stopParsing();
-  };
+  }
 
-  auto completeBodies = [&] {
+  [[nodiscard]] auto completeBodies() -> bool {
     if (stopRequested()) return false;
     bool progressed = false;
     for (auto function : unit->takePendingBodyCompletions()) {
@@ -1412,9 +1464,9 @@ void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
         notePendingBodyInstantiation(unit, function);
     }
     return progressed;
-  };
+  }
 
-  auto instantiateMembers = [&] {
+  [[nodiscard]] auto instantiateMembers() -> bool {
     if (stopRequested()) return false;
     bool progressed = false;
     for (auto instance : unit->takePendingMemberInstantiations()) {
@@ -1431,11 +1483,23 @@ void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
       rewriter.instantiateOutOfClassMemberDefinitions(pattern, instance);
     }
     return progressed;
-  };
-
-  for (bool progressed = true; progressed;) {
-    progressed = completeBodies();
-    progressed = instantiateMembers() || progressed;
   }
+
+  [[nodiscard]] auto attachVariableDefinitions() -> bool {
+    if (stopRequested()) return false;
+    bool progressed = false;
+    for (auto variable : unit->takePendingVariableDefinitions()) {
+      attachPatternDefinition(unit, variable);
+      if (!variable->definition()) continue;
+      progressed = true;
+      requireVariableInitializer(unit, variable);
+    }
+    return progressed;
+  }
+};
+
+void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
+  if (!unit || !unit->config().checkTypes) return;
+  PendingMemberInstantiations{unit}.complete();
 }
 }  // namespace cxx

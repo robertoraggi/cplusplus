@@ -812,7 +812,9 @@ void ASTRewriter::requireFieldInitializer(TranslationUnit* unit,
 void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
                                              VariableSymbol* variable,
                                              SourceLocation location) {
-  if (!unit || !variable || !variable->hasPendingInitializer()) return;
+  if (!unit || !variable) return;
+  variable = variable->canonical()->resolvedDefinition();
+  if (!variable->hasPendingInitializer()) return;
 
   auto pending = variable->pendingInitializer();
   auto pattern = ast_cast<InitDeclaratorAST>(pending->pattern);
@@ -865,9 +867,10 @@ void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
 void ASTRewriter::requireVariableValue(TranslationUnit* unit,
                                        VariableSymbol* variable,
                                        SourceLocation location) {
-  if (!unit || !variable || !variable->hasPendingInitializer()) return;
+  if (!unit || !variable) return;
   if (!unit->requiresDefinitions()) return;
   if (is_declared_specialization(unit, variable)) return;
+  attachPatternDefinition(unit, variable);
   requireVariableInitializer(unit, variable, location);
 }
 
@@ -1015,7 +1018,8 @@ auto ASTRewriter::completedSymbolType(TranslationUnit* unit, Symbol* symbol)
   if (!symbol) return nullptr;
   if (auto field = symbol_cast<FieldSymbol>(symbol);
       field && field->isStatic()) {
-    completeStaticDataMemberType(unit, field);
+    if (type_cast<UnboundedArrayType>(field->type()))
+      instantiateStaticDataMemberDefinition(unit, field);
     if (auto definition = field->definition()) return definition->type();
   }
   completeDeducedReturnType(unit, symbol);

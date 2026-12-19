@@ -10044,6 +10044,9 @@ auto TypeChecker::Visitor::checkOperatorAccessible(FunctionSymbol* operatorFunc,
 }
 
 void TypeChecker::Visitor::requireStaticFieldValue(FieldSymbol* field) {
+  if (check.unit_->requiresDefinitions() &&
+      traits.is_potentially_constant(field))
+    ASTRewriter::instantiateStaticDataMemberDefinition(check.unit_, field);
   if (check.hasConstantValue(field)) return;
   ASTRewriter::requireFieldDefinition(check.unit_, field);
 }
@@ -11045,9 +11048,11 @@ struct DesignatesImmediateEntity {
 
   template <typename S>
   [[nodiscard]] auto refersToImmediateObject(S* variable) const -> bool {
-    if (!unit->typeTraits().is_usable_in_constant_expressions(variable))
-      return false;
-    return unit->refersToImmediateObject(variable, *variable->constValue());
+    auto traits = unit->typeTraits();
+    if (!traits.is_usable_in_constant_expressions(variable)) return false;
+    return unit->refersToImmediateObject(
+        traits.initializing_declaration(variable),
+        *traits.constant_initialized_value(variable));
   }
 };
 }  // namespace

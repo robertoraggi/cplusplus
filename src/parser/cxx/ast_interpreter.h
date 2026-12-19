@@ -559,6 +559,10 @@ class ASTInterpreter {
       -> ExpressionAST*;
   [[nodiscard]] auto isPotentiallyUsableInConstantExpressions(
       VariableSymbol* var) -> bool;
+  [[nodiscard]] auto definitionNeededForConstantEvaluation(
+      VariableSymbol* variable) -> VariableSymbol*;
+  [[nodiscard]] auto definitionNeededForConstantEvaluation(FieldSymbol* field)
+      -> Symbol*;
   [[nodiscard]] auto isUsableInConstantExpressions(VariableSymbol* definition)
       -> bool;
   [[nodiscard]] auto absentFieldPath(const std::shared_ptr<ConstObject>& object,

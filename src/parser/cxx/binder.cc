@@ -5381,6 +5381,12 @@ void Binder::recordVariableDefinition(VariableSymbol* variable) {
   if (conflictsWithDeclaredType(canonical->type(), variable->type()))
     error(variable->location(), std::format("conflicting declaration of '{}'",
                                             to_diag_string(variable->name())));
+
+  auto completedType =
+      preferredRedeclarationType(unit_, canonical->type(), variable->type());
+  setSpeculativeValue(
+      canonical->type(), completedType,
+      [canonical](const Type* value) { canonical->setType(value); });
 }
 
 void Binder::recordStaticDataMemberDefinition(FieldSymbol* field,
@@ -5639,9 +5645,11 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   auto candidates = SymbolChainView{};
   if (!targetScope->isBlock() && !name_cast<TemplateId>(name))
     candidates = targetScope->find(name);
+  auto redeclaresInTargetScope = false;
   for (auto candidate : candidates) {
     if (auto existing = symbol_cast<VariableSymbol>(candidate)) {
       if (!mergeVariableRedeclaration(existing, symbol)) continue;
+      redeclaresInTargetScope = true;
       break;
     }
   }
@@ -5650,17 +5658,27 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   if (symbol->canonical() == symbol) mergeWithLanguageLinkageEntity(symbol);
   recordCLanguageLinkageEntity(symbol->canonical());
 
-  if (speculationDepth_) {
-    auto count = targetScope->members().size();
-    recordSpeculativeMutation(
-        [targetScope, count] { targetScope->truncate(count); });
+  if (!redeclaresInTargetScope) {
+    if (speculationDepth_) {
+      auto count = targetScope->members().size();
+      recordSpeculativeMutation(
+          [targetScope, count] { targetScope->truncate(count); });
+    }
+    targetScope->addSymbol(symbol);
   }
-  targetScope->addSymbol(symbol);
   assignDiscriminator(symbol);
 
+  auto canonical = symbol->canonical();
   if (targetScope != currentScope && !qualifiedScope) {
-    if (symbol->canonical() == symbol) symbol->setHidden(true);
-    injectUsing(currentScope, name, symbol->canonical(), decl.location());
+    if (canonical == symbol) symbol->setHidden(true);
+    injectUsing(currentScope, name, canonical, decl.location());
+    return symbol;
+  }
+
+  if (redeclaresInTargetScope && canonical->isHidden()) {
+    setSpeculativeValue(canonical->isHidden(), false, [canonical](bool value) {
+      canonical->setHidden(value);
+    });
   }
   return symbol;
 }
@@ -5850,6 +5868,7 @@ void Binder::instantiateVariableExplicitly(VariableSymbol* declared,
   if (!checkExplicitInstantiationOrder(instance, isDefinition, decl.location()))
     return;
   unit_->addExplicitInstantiationDefinition(instance);
+  ASTRewriter::attachPatternDefinition(unit_, instance);
   ASTRewriter::requireVariableInitializer(unit_, instance);
 }
 

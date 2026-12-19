@@ -385,6 +385,7 @@ const rootTypes = ["alignValType", "nothrowType"];
 
 const sessionQueues = [
   { name: "pendingBodyCompletions", cpp: "cxx::FunctionSymbol" },
+  { name: "pendingVariableDefinitions", cpp: "cxx::VariableSymbol" },
   { name: "pendingMemberInstantiations", cpp: "cxx::ClassSymbol" },
   { name: "instantiatedMemberClasses", cpp: "cxx::ClassSymbol" },
   { name: "explicitInstantiationDefinitions", cpp: "cxx::FunctionSymbol" },
