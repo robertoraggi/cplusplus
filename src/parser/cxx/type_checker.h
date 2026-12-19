@@ -39,6 +39,7 @@
 
 namespace cxx {
 class TranslationUnit;
+struct BuiltinOperatorConversions;
 
 [[nodiscard]] auto isUntypedAfterError(ExpressionAST* expr) -> bool;
 
@@ -201,7 +202,7 @@ class TypeChecker {
   [[nodiscard]] auto lookupOperator(
       const Type* type, TokenKind op, const Type* rightType = nullptr,
       ExpressionAST* leftExpr = nullptr, ExpressionAST* rightExpr = nullptr,
-      ImplicitConversionSequence* builtinConversion = nullptr)
+      BuiltinOperatorConversions* builtinConversions = nullptr)
       -> FunctionSymbol*;
 
   [[nodiscard]] auto collectOverloads(Symbol* symbol) const

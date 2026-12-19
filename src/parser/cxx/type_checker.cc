@@ -744,7 +744,7 @@ struct TypeChecker::Visitor {
       const Type* leftType, TokenKind op, SourceLocation opLoc,
       const Type* rightType, FunctionSymbol*& symbolOut,
       ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-      ImplicitConversionSequence* builtinConversion = nullptr) -> bool;
+      BuiltinOperatorConversions* builtinConversions = nullptr) -> bool;
 
   [[nodiscard]] auto make_postfix_operator_argument() -> ExpressionAST*;
 
@@ -5628,17 +5628,16 @@ void TypeChecker::Visitor::check_three_way_comparison(
   auto leftType = traits.remove_cvref(ast->leftExpression->type);
   auto rightType = traits.remove_cvref(ast->rightExpression->type);
 
-  if (traits.is_pointer(leftType)) {
-    if (traits.is_pointer(rightType)) {
-      auto compositeType = stdconv_.compositePointerType(ast->leftExpression,
-                                                         ast->rightExpression);
-      if (compositeType) {
-        (void)implicit_conversion(ast->leftExpression, compositeType);
-        (void)implicit_conversion(ast->rightExpression, compositeType);
-        ast->type = comparison_category_type(ast->opLoc,
-                                             WellKnownName::T_STRONG_ORDERING);
-        return;
-      }
+  if (traits.is_object_pointer(leftType) &&
+      traits.is_object_pointer(rightType)) {
+    auto compositeType = stdconv_.compositePointerType(ast->leftExpression,
+                                                       ast->rightExpression);
+    if (compositeType) {
+      (void)implicit_conversion(ast->leftExpression, compositeType);
+      (void)implicit_conversion(ast->rightExpression, compositeType);
+      ast->type = comparison_category_type(ast->opLoc,
+                                           WellKnownName::T_STRONG_ORDERING);
+      return;
     }
   }
 
@@ -9564,12 +9563,12 @@ void TypeChecker::Visitor::check_prefix_increment_decrement(
 auto TypeChecker::Visitor::resolve_operator_overload(
     const Type* leftType, TokenKind op, SourceLocation opLoc,
     const Type* rightType, FunctionSymbol*& symbolOut, ExpressionAST* leftExpr,
-    ExpressionAST* rightExpr, ImplicitConversionSequence* builtinConversion)
+    ExpressionAST* rightExpr, BuiltinOperatorConversions* builtinConversions)
     -> bool {
   symbolOut = nullptr;
 
   if (auto symbol = check.lookupOperator(leftType, op, rightType, leftExpr,
-                                         rightExpr, builtinConversion)) {
+                                         rightExpr, builtinConversions)) {
     if (check.useFunction(symbol, opLoc)) return true;
     auto objectType = check.wasLastOperatorReversed() ? rightType : leftType;
     if (checkOperatorAccessible(symbol, objectType, opLoc)) symbolOut = symbol;
@@ -9600,12 +9599,12 @@ auto TypeChecker::Visitor::make_postfix_operator_argument() -> ExpressionAST* {
 auto TypeChecker::Visitor::resolve_unary_overload(UnaryExpressionAST* ast)
     -> bool {
   FunctionSymbol* operatorFunc = nullptr;
-  ImplicitConversionSequence builtinConversion;
+  BuiltinOperatorConversions builtinConversions;
   if (!resolve_operator_overload(ast->expression->type, ast->op, ast->opLoc,
                                  nullptr, operatorFunc, ast->expression,
-                                 nullptr, &builtinConversion)) {
-    builtinConversion.udc.secondSteps.clear();
-    stdconv_.applyConversionSequence(builtinConversion, ast->expression);
+                                 nullptr, &builtinConversions)) {
+    builtinConversions.left.udc.secondSteps.clear();
+    stdconv_.applyConversionSequence(builtinConversions.left, ast->expression);
     return false;
   }
 
@@ -9683,9 +9682,21 @@ auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast,
                                                    bool setValueCategory)
     -> bool {
   FunctionSymbol* operatorFunc = nullptr;
+  BuiltinOperatorConversions builtinConversions;
   if (!resolve_operator_overload(ast->leftExpression->type, ast->op, ast->opLoc,
                                  ast->rightExpression->type, operatorFunc,
-                                 ast->leftExpression, ast->rightExpression)) {
+                                 ast->leftExpression, ast->rightExpression,
+                                 &builtinConversions)) {
+    if (traits.is_class_or_union(ast->leftExpression->type)) {
+      builtinConversions.left.udc.secondSteps.clear();
+      stdconv_.applyConversionSequence(builtinConversions.left,
+                                       ast->leftExpression);
+    }
+    if (traits.is_class_or_union(ast->rightExpression->type)) {
+      builtinConversions.right.udc.secondSteps.clear();
+      stdconv_.applyConversionSequence(builtinConversions.right,
+                                       ast->rightExpression);
+    }
     return false;
   }
 
@@ -10851,12 +10862,12 @@ auto TypeChecker::collectOverloads(Symbol* symbol) const
 auto TypeChecker::lookupOperator(const Type* type, TokenKind op,
                                  const Type* rightType, ExpressionAST* leftExpr,
                                  ExpressionAST* rightExpr,
-                                 ImplicitConversionSequence* builtinConversion)
+                                 BuiltinOperatorConversions* builtinConversions)
     -> FunctionSymbol* {
   OverloadResolution resolution(unit_);
   resolution.excludeCandidate(excludedOperatorCandidate_);
   auto result = resolution.lookupOperator(scope_, type, op, rightType, leftExpr,
-                                          rightExpr, builtinConversion);
+                                          rightExpr, builtinConversions);
   lastOperatorLookupAmbiguous_ = resolution.wasLastLookupAmbiguous();
   lastOperatorRewritten_ = resolution.wasLastOperatorRewritten();
   lastOperatorReversed_ = resolution.wasLastOperatorReversed();

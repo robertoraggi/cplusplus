@@ -58,6 +58,11 @@ struct Candidate {
   DeductionCandidateInfo deduction;
 };
 
+struct BuiltinOperatorConversions {
+  ImplicitConversionSequence left;
+  ImplicitConversionSequence right;
+};
+
 struct OverloadResult {
   Candidate* best = nullptr;
   bool ambiguous = false;
@@ -259,7 +264,7 @@ class OverloadResolution {
       ScopeSymbol* scope, const Type* type, TokenKind op,
       const Type* rightType = nullptr, ExpressionAST* leftExpr = nullptr,
       ExpressionAST* rightExpr = nullptr,
-      ImplicitConversionSequence* builtinConversion = nullptr)
+      BuiltinOperatorConversions* builtinConversions = nullptr)
       -> FunctionSymbol*;
 
   [[nodiscard]] auto isRewriteTarget(FunctionSymbol* equalityOperator,
@@ -330,19 +335,20 @@ class OverloadResolution {
       TokenKind op, const std::vector<BinaryOperatorCandidate>& candidates,
       const Type* leftType, const Type* rightType, bool* ambiguous,
       ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-      ImplicitConversionSequence* builtinConversion) -> FunctionSymbol*;
+      BuiltinOperatorConversions* builtinConversions) -> FunctionSymbol*;
 
-  [[nodiscard]] auto builtinSubscriptPointerTypes(const Type* type)
+  [[nodiscard]] auto builtinPointerOperandTypes(const Type* type,
+                                                bool objectPointersOnly)
       -> std::vector<const Type*>;
 
   [[nodiscard]] auto builtinUnaryOperatorParameterTypes(TokenKind op,
                                                         const Type* operandType)
       -> std::vector<const Type*>;
 
-  [[nodiscard]] auto builtinBinaryOperatorParameterType(TokenKind op,
-                                                        const Type* leftType,
-                                                        const Type* rightType)
-      -> const Type*;
+  [[nodiscard]] auto builtinBinaryOperatorParameterTypes(TokenKind op,
+                                                         const Type* leftType,
+                                                         const Type* rightType)
+      -> std::vector<const Type*>;
 
   TranslationUnit* unit_;
   TypeTraits traits;

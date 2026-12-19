@@ -162,6 +162,9 @@ class StandardConversion {
   [[nodiscard]] auto compositePointerType(ExpressionAST*& expr,
                                           ExpressionAST*& other) -> const Type*;
 
+  [[nodiscard]] auto compositePointerType(const Type* left, const Type* right)
+      -> const Type*;
+
   [[nodiscard]] auto classAdjustment(const Type* sourceType,
                                      const Type* targetType) -> ClassAdjustment;
 
