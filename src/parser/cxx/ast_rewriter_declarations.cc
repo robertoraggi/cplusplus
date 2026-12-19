@@ -700,8 +700,6 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   if (rewrite.shouldStopSubstitution()) return nullptr;
 
   auto declaratorDecl = Decl{declSpecifierListCtx, copy->declarator};
-  auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,
-                                          declSpecifierListCtx.type());
 
   copy->requiresClause = rewrite.requiresClause(ast->requiresClause);
   declaratorDecl.trailingRequiresClause = copy->requiresClause;
@@ -736,7 +734,9 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
       !isFunctionTemplateSpecialization &&
       !(ast->symbol && ast->symbol->canonical()->isFriend())) {
     functionSymbol = binder()->getFunction(
-        binder()->scope(), declaratorDecl.getName(), declaratorType,
+        binder()->scope(), declaratorDecl.getName(),
+        getDeclaratorType(translationUnit(), copy->declarator,
+                          declaratorDecl.getReturnType(binder()->scope())),
         functionTemplateHead, copy->requiresClause);
   }
   if (!functionSymbol) {

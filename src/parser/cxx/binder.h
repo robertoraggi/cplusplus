@@ -297,6 +297,8 @@ class Binder {
       -> bool;
 
   void recordVariableDefinition(VariableSymbol* variable);
+  void checkOutOfClassMemberRedeclaration(VariableSymbol* variable,
+                                          const Decl& decl);
 
   void recordStaticDataMemberDefinition(FieldSymbol* field,
                                         VariableSymbol* definition);
@@ -661,10 +663,6 @@ class Binder {
   void disableAccessControlForUnsupportedFriend(
       NestedNameSpecifierAST* nestedNameSpecifier,
       ClassSymbol* befriendingClass);
-
-  [[nodiscard]] auto getSpecializedFunctionTemplate(
-      ScopeSymbol* scope, const Name* name,
-      TemplateDeclarationAST* templateHead) -> FunctionSymbol*;
 
   [[nodiscard]] auto getFunction(
       ScopeSymbol* scope, const Name* name, const Type* type,
@@ -1098,6 +1096,26 @@ class Binder {
   [[nodiscard]] auto enumerationCandidates(ScopeSymbol* qualifyingScope,
                                            const Name* name)
       -> std::vector<Symbol*>;
+
+  [[nodiscard]] auto declaredObjectType(const Type* type,
+                                        const DeclSpecs& specs) const
+      -> const Type*;
+
+  [[nodiscard]] auto conflictsWithDeclaredType(const Type* declaredType,
+                                               const Type* redeclaredType) const
+      -> bool;
+
+  [[nodiscard]] auto conflictsWithDeclaredReturnType(
+      FunctionSymbol* previous, FunctionSymbol* redeclaration) const -> bool;
+
+  [[nodiscard]] static auto nominableScopes(ScopeSymbol* scope)
+      -> std::vector<ScopeSymbol*>;
+  [[nodiscard]] static auto scopeDeclaringVariable(
+      NamespaceSymbol* namespaceSymbol, const Name* name) -> ScopeSymbol*;
+  void reportNoCorrespondingDeclaration(SourceLocation location,
+                                        const Name* name, ScopeSymbol* scope);
+  void reportOutOfClassMemberRedeclaration(SourceLocation location,
+                                           const Name* name);
 
   struct EnumerationHead {
     const Type* underlyingType = nullptr;

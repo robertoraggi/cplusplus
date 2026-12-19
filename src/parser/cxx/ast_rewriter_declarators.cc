@@ -574,10 +574,6 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
 
     if (canDeferInitializer) {
       addSymbolRemap(ast->symbol, copy->symbol);
-      if (fieldSymbol->isConstexpr())
-        fieldSymbol->setType(
-            unit_->typeTraits().add_const(fieldSymbol->type()));
-
       fieldSymbol->setPendingInitializer(
           pendingInstantiationOf(ast, copy, binder_.scope()));
       return copy;
@@ -592,9 +588,6 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   if (defersSpecializationInitializer(unit_, specialization, ast,
                                       declSpecs.typeSpecifier(),
                                       binder_.scope())) {
-    if (specialization->isConstexpr())
-      specialization->setType(
-          unit_->typeTraits().add_const(specialization->type()));
     specialization->setPendingInitializer(
         pendingInstantiationOf(ast, copy, binder_.scope()));
     binder_.recordVariableDefinition(specialization);

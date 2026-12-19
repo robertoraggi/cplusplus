@@ -46,5 +46,5 @@ struct B {
 auto f2(decltype(this) p) -> int;
 
 // expected-error@+2 {{'this' outside an implicit object member function}}
-// expected-error@+1 {{class or namespace has no member named 'f'}}
+// expected-error@+1 {{qualified name 'f' does not correspond to any declaration nominable in 'B'}}
 void B::f(decltype(this) p) {}
