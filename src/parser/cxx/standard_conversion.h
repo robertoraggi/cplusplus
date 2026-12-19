@@ -128,6 +128,13 @@ class StandardConversion {
   [[nodiscard]] auto arithmeticPromotion(ExpressionAST*& expr) -> bool;
   void decayOperand(ExpressionAST*& expr);
   void discardedValue(ExpressionAST*& expr);
+
+  void checkTemporaryObject(ExpressionAST* expr);
+
+  void checkInitializedObject(const ImplicitConversionSequence& conversion,
+                              ExpressionAST* initializer);
+
+  void passThroughEllipsis(ExpressionAST*& argument);
   void copyDiscardedClass(ExpressionAST*& expr);
 
   [[nodiscard]] auto temporaryMaterialization(ExpressionAST*& expr) -> bool;

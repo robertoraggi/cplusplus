@@ -8,6 +8,7 @@ struct BadDefaultVBase {
 };
 
 struct UsedDefault : virtual BadDefaultVBase<int> {
+  // expected-note@+1 {{in instantiation of member function 'BadDefaultVBase<int>::BadDefaultVBase' requested here}}
   UsedDefault() = default;
 };
 
