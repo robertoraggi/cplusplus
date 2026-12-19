@@ -368,6 +368,7 @@ struct GlobalInfo {
   std::string_view name;
   TypeRef type;
   Linkage linkage = Linkage::External;
+  Visibility visibility = Visibility::Default;
   bool isConstant = false;
   std::uint64_t alignment = 0;
   Initializer initializer;

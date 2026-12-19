@@ -657,6 +657,19 @@ struct CxxIREmitter::Private {
     assert(ref);
     return type(ref).text;
   }
+
+  static void addVisibilityAttr(std::string& attrs, Visibility visibility) {
+    switch (visibility) {
+      case Visibility::Default:
+        return;
+      case Visibility::Hidden:
+        addAttr(attrs, "visibility_", "#cxx.visibility<hidden>");
+        return;
+      case Visibility::Protected:
+        addAttr(attrs, "visibility_", "#cxx.visibility<protected>");
+        return;
+    }
+  }
   [[nodiscard]] auto valueType(ValueRef value) const -> TypeRef {
     return values.at(HandleAccess::id(value)).type;
   }
@@ -2678,11 +2691,7 @@ auto CxxIREmitter::declareFunction(SourceLocation loc, const FunctionInfo& info)
             std::format("#cxx.inline_kind<{}>",
                         kinds[static_cast<int>(info.inlineKind)]));
   }
-  if (info.visibility != Visibility::Default)
-    addAttr(attrs, "visibility_",
-            info.visibility == Visibility::Hidden
-                ? "#cxx.visibility<hidden>"
-                : "#cxx.visibility<protected>");
+  Private::addVisibilityAttr(attrs, info.visibility);
   addStringAttr(attrs, "wasm_import_module", info.importModule);
   addStringAttr(attrs, "wasm_import_name", info.importName);
   addStringAttr(attrs, "wasm_export_name", info.exportName);
@@ -2761,6 +2770,7 @@ auto CxxIREmitter::declareGlobal(SourceLocation loc, const GlobalInfo& info)
   addAttr(attrs, "sym_name", quote(info.name));
   addAttr(attrs, "global_type", p.typeText(info.type));
   addAttr(attrs, "linkage_kind", linkageAttr(info.linkage));
+  Private::addVisibilityAttr(attrs, info.visibility);
   if (info.isConstant) addAttr(attrs, "constant", "unit");
   if (info.isUsed) addAttr(attrs, "used", "unit");
   if (info.isThreadLocal) addAttr(attrs, "thread_local_", "unit");

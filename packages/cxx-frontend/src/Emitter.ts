@@ -413,6 +413,7 @@ export interface GlobalInfo {
   name: string;
   type: TypeRef;
   linkage: Linkage;
+  visibility: Visibility;
   isConstant: boolean;
   alignment: number;
   initializer: Initializer;

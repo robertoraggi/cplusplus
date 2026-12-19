@@ -154,6 +154,7 @@ class MemoryLayout {
   [[nodiscard]] auto structorsReturnThis() const -> bool;
   [[nodiscard]] auto aliasesStructorVariants() const -> bool;
   [[nodiscard]] auto arrayCookieHasElementSize() const -> bool;
+  [[nodiscard]] auto requiresUniqueTypeInfo() const -> bool;
   [[nodiscard]] auto defaultNewAlignment() const -> std::size_t;
   [[nodiscard]] auto alignedAttributeAlignment() const -> std::size_t;
   [[nodiscard]] auto maxAtomicInlineWidth() const -> std::size_t;

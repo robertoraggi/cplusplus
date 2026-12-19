@@ -1089,6 +1089,7 @@ inline auto toVal(const cxx::ir::GlobalInfo& value) -> val {
   result.set("name", toVal(value.name));
   result.set("type", toVal(value.type));
   result.set("linkage", toVal(value.linkage));
+  result.set("visibility", toVal(value.visibility));
   result.set("isConstant", toVal(value.isConstant));
   result.set("alignment", toVal(value.alignment));
   result.set("initializer", toVal(value.initializer));

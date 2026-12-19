@@ -918,6 +918,22 @@ class Codegen {
 
   [[nodiscard]] auto typeInfoEmission(const Type* type) -> VTableEmission;
 
+  enum class TypeInfoUniqueness {
+    kUnique,
+    kNonUniqueHidden,
+    kNonUniqueVisible,
+  };
+
+  [[nodiscard]] auto typeInfoUniqueness(ir::Linkage linkage) const
+      -> TypeInfoUniqueness;
+
+  [[nodiscard]] auto typeInfoVisibility(ir::Linkage linkage) const
+      -> ir::Visibility;
+
+  [[nodiscard]] auto typeInfoNameAddress(SourceLocation loc,
+                                         std::string_view typeInfoNameSymbol,
+                                         ir::Linkage linkage) -> ir::ValueRef;
+
   [[nodiscard]] auto findOrCreateAbiTypeInfoVTable(
       std::string_view abiClassName) -> ir::GlobalRef;
 

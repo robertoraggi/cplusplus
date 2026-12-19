@@ -450,6 +450,7 @@ test("global traces distinguish thread-local storage", () => {
     name: "plain",
     type: emitter.integerType(32),
     linkage: "Internal",
+    visibility: "Default",
     isConstant: false,
     alignment: 4,
     initializer: {

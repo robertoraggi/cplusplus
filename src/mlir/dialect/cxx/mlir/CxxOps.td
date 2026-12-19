@@ -297,6 +297,7 @@ def Cxx_GlobalOp : Cxx_SymbolOp<"global", [IsolatedFromAbove]> {
     , UnitAttr:$thread_local_
     , OptionalAttr<StrAttr>:$section
     , OptionalAttr<I32Attr>:$address_space
+    , OptionalAttr<Cxx_Visibility>:$visibility_
   );
 
   let regions = (region AnyRegion:$initializer);

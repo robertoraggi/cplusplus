@@ -234,6 +234,42 @@ auto Codegen::typeInfoEmission(const Type* type) -> VTableEmission {
   return vtableEmission(classSymbol);
 }
 
+auto Codegen::typeInfoUniqueness(ir::Linkage linkage) const
+    -> TypeInfoUniqueness {
+  if (control()->memoryLayout()->requiresUniqueTypeInfo())
+    return TypeInfoUniqueness::kUnique;
+  switch (linkage) {
+    case ir::Linkage::LinkOnceODR:
+      return TypeInfoUniqueness::kNonUniqueHidden;
+    case ir::Linkage::WeakODR:
+      return TypeInfoUniqueness::kNonUniqueVisible;
+    default:
+      return TypeInfoUniqueness::kUnique;
+  }
+}
+
+auto Codegen::typeInfoVisibility(ir::Linkage linkage) const -> ir::Visibility {
+  if (typeInfoUniqueness(linkage) == TypeInfoUniqueness::kNonUniqueHidden)
+    return ir::Visibility::Hidden;
+  return ir::Visibility::Default;
+}
+
+auto Codegen::typeInfoNameAddress(SourceLocation loc,
+                                  std::string_view typeInfoNameSymbol,
+                                  ir::Linkage linkage) -> ir::ValueRef {
+  auto i8PtrType = emitter_.pointerType(emitter_.integerType(8));
+  auto address = emitter_.addressOfSymbol(loc, i8PtrType, typeInfoNameSymbol);
+  if (typeInfoUniqueness(linkage) == TypeInfoUniqueness::kUnique)
+    return address;
+  auto wordType = pointerSizedIntType();
+  const auto nonUniqueBit =
+      static_cast<std::int64_t>(std::uint64_t{1} << (pointerSize() * 8 - 1));
+  auto tagged = emitter_.binaryOp(
+      loc, ir::BinaryOp::AddInt, emitter_.pointerToInt(loc, wordType, address),
+      emitter_.constantInt(loc, wordType, nonUniqueBit));
+  return emitter_.intToPointer(loc, i8PtrType, tagged);
+}
+
 auto Codegen::findOrCreateAbiTypeInfoVTable(std::string_view abiClassName)
     -> ir::GlobalRef {
   auto name =
@@ -278,12 +314,12 @@ auto Codegen::findOrCreateTypeInfoName(const Type* type) -> std::string {
   auto i8Type = emitter_.integerType(8);
   auto arrayType = this->arrayType(i8Type, content.size());
   auto linkage = typeInfoEmission(type).linkage;
-  auto linkageAttr = linkage;
 
   (void)this->declareGlobal(
       SourceLocation{}, {.name = name,
                          .type = arrayType,
-                         .linkage = linkageAttr,
+                         .linkage = linkage,
+                         .visibility = typeInfoVisibility(linkage),
                          .isConstant = true,
                          .alignment = static_cast<std::uint64_t>(0),
                          .initializer = ir::Initializer::byteString(
@@ -310,12 +346,11 @@ auto Codegen::emitTypeInfoObject(
   auto guard = ir::InsertionGuard(emitter_);
   emitter_.setModuleInsertionPoint(true);
 
-  auto linkageAttr = linkage;
-
   auto global =
       this->declareGlobal(loc, {.name = name,
                                 .type = recordType,
-                                .linkage = linkageAttr,
+                                .linkage = linkage,
+                                .visibility = typeInfoVisibility(linkage),
                                 .isConstant = true,
                                 .alignment = static_cast<std::uint64_t>(0),
                                 .initializer = ir::Initializer(),
@@ -332,7 +367,7 @@ auto Codegen::emitTypeInfoObject(
   std::vector<ir::TypeRef> fieldTypes{i8PtrType, i8PtrType};
   std::vector<ir::ValueRef> fields{
       emitter_.pointerAdd(loc, wordPtrType, abiVTableAddr, addressPointIndex),
-      emitter_.addressOfSymbol(loc, i8PtrType, typeInfoNameSymbol)};
+      typeInfoNameAddress(loc, typeInfoNameSymbol, linkage)};
 
   emitTrailingFields(fieldTypes, fields);
 
