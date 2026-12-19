@@ -4975,7 +4975,7 @@ auto TypeChecker::Visitor::check_dynamic_cast(ExpressionAST*& expression,
 
   for (auto objectType : {targetObjectType, sourceObjectType}) {
     auto classType = unqualified_cast<ClassType>(objectType);
-    if (!classType || traits.is_complete(classType)) continue;
+    if (!classType || traits.require_complete_class(classType)) continue;
     error(expression->firstSourceLocation(),
           std::format(
               "'{}' is an incomplete class type",
