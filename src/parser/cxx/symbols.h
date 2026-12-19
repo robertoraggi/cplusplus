@@ -2078,10 +2078,6 @@ class OverloadSetSymbol final : public Symbol {
 
   [[nodiscard]] auto functions() const -> views::each_function;
 
-  [[nodiscard]] auto functionsWithin(std::size_t functionCount,
-                                     std::size_t usingDeclarationCount) const
-      -> std::vector<FunctionSymbol*>;
-
   [[nodiscard]] auto declaredFunctions() const
       -> const std::vector<FunctionSymbol*>&;
 
@@ -2707,14 +2703,9 @@ class UsingDeclarationSymbol final : public Symbol {
   [[nodiscard]] auto target() const -> Symbol*;
   void setTarget(Symbol* symbol);
 
-  [[nodiscard]] auto targetFunctionCount() const -> int;
-  void setTargetFunctionCount(int count);
-
-  [[nodiscard]] auto targetUsingDeclarationCount() const -> int;
-  void setTargetUsingDeclarationCount(int count);
-
   [[nodiscard]] auto introducedFunctions() const
       -> const std::vector<FunctionSymbol*>&;
+  void setIntroducedFunctions(std::vector<FunctionSymbol*> functions);
 
   [[nodiscard]] auto isUnresolved() const -> bool;
 
@@ -2722,13 +2713,8 @@ class UsingDeclarationSymbol final : public Symbol {
   void setUsingIfExists(bool isUsingIfExists);
 
  private:
-  [[nodiscard]] auto findIntroducedFunctions() const
-      -> std::vector<FunctionSymbol*>;
-
-  mutable std::optional<std::vector<FunctionSymbol*>> introducedFunctions_;
+  std::vector<FunctionSymbol*> introducedFunctions_;
   Symbol* target_ = nullptr;
-  int targetFunctionCount_ = 0;
-  int targetUsingDeclarationCount_ = 0;
   UsingDeclaratorAST* declarator_ = nullptr;
   bool isUsingIfExists_ = false;
 };

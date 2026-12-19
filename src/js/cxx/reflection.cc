@@ -8982,17 +8982,7 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(self->target())));
     }
-    case UsingDeclarationSymbolSlotBase + 3: {
-      auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
-          reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(self->targetFunctionCount());
-    }
     case UsingDeclarationSymbolSlotBase + 4: {
-      auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
-          reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(self->targetUsingDeclarationCount());
-    }
-    case UsingDeclarationSymbolSlotBase + 6: {
       auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->isUsingIfExists());
@@ -10830,7 +10820,7 @@ auto readSymbolSize(std::intptr_t handle, std::intptr_t unit, int slot) -> int {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(self->elements()));
     }
-    case UsingDeclarationSymbolSlotBase + 5: {
+    case UsingDeclarationSymbolSlotBase + 3: {
       auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(self->introducedFunctions()));
@@ -11065,7 +11055,7 @@ auto readSymbolItem(std::intptr_t handle, std::intptr_t unit, int slot,
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(item)));
     }
-    case UsingDeclarationSymbolSlotBase + 5: {
+    case UsingDeclarationSymbolSlotBase + 3: {
       auto self = static_cast<const ::cxx::UsingDeclarationSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->introducedFunctions();

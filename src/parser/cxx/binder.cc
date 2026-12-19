@@ -652,13 +652,25 @@ auto Binder::scopeForBlockDecl(ScopeSymbol* scope) const -> ScopeSymbol* {
   return scope;
 }
 
+void Binder::nameDeclarations(UsingDeclarationSymbol* usingDeclaration,
+                              Symbol* target) {
+  usingDeclaration->setTarget(target);
+  std::vector<FunctionSymbol*> functions;
+  addLookupCandidates(functions, target);
+  usingDeclaration->setIntroducedFunctions(std::move(functions));
+}
+
 void Binder::injectUsing(ScopeSymbol* scope, const Name* name, Symbol* target,
                          SourceLocation loc) {
   auto u = control()->newUsingDeclarationSymbol(scope, loc);
   u->setName(name);
-  u->setTarget(target);
+  nameDeclarations(u, target);
   if (target) u->setType(target->type());
-  scope->addSymbol(u);
+  if (!symbol_cast<FunctionSymbol>(target)) {
+    scope->addSymbol(u);
+    return;
+  }
+  overloadSetFor(scope, name, loc)->addUsingDeclaration(u);
 }
 
 auto Binder::scope() const -> ScopeSymbol* { return scope_; }
@@ -1953,7 +1965,7 @@ void Binder::bind(EnumeratorAST* ast, EnumeratorSymbol* previous) {
     auto u =
         control()->newUsingDeclarationSymbol(parentScope, ast->identifierLoc);
     u->setName(ast->identifier);
-    u->setTarget(symbol);
+    nameDeclarations(u, symbol);
     parentScope->addSymbol(u);
     applyAccessSpecifier(u);
   }
@@ -2149,7 +2161,7 @@ auto Binder::bindInheritedConstructors(UsingDeclaratorAST* ast) -> bool {
   ast->symbol = symbol;
   symbol->setName(derived->name());
   symbol->setDeclarator(ast);
-  symbol->setTarget(base->constructorOverloadSet());
+  nameDeclarations(symbol, base->constructorOverloadSet());
 
   derived->constructorOverloadSet()->addUsingDeclaration(symbol);
   return true;
@@ -2214,7 +2226,7 @@ void Binder::bind(UsingDeclaratorAST* ast, Symbol* target, bool usingIfExists) {
   applyAccessSpecifier(symbol);
   symbol->setName(name);
   symbol->setDeclarator(ast);
-  symbol->setTarget(target);
+  nameDeclarations(symbol, target);
   symbol->setUsingIfExists(unresolvedUsingIfExists);
 
   if (!dependentQualifier) checkUsingDeclaratorAccess(ast, symbol);

@@ -11430,23 +11430,17 @@ export class UsingDeclarationSymbol extends Symbol {
       this.modelOwner,
     );
   }
-  get targetFunctionCount(): number {
-    return cxx.readSymbol(this.handle, UsingDeclarationSymbolSlotBase + 3);
-  }
-  get targetUsingDeclarationCount(): number {
-    return cxx.readSymbol(this.handle, UsingDeclarationSymbolSlotBase + 4);
-  }
   get introducedFunctions(): Iterable<FunctionSymbol | undefined> {
     return symbolItems(
       this.modelOwner,
       this.handle,
-      UsingDeclarationSymbolSlotBase + 5,
+      UsingDeclarationSymbolSlotBase + 3,
       (item: any) => symbolOf(item, this.modelOwner),
     );
   }
   get isUsingIfExists(): boolean {
     return (
-      cxx.readSymbol(this.handle, UsingDeclarationSymbolSlotBase + 6) !== 0
+      cxx.readSymbol(this.handle, UsingDeclarationSymbolSlotBase + 4) !== 0
     );
   }
 }

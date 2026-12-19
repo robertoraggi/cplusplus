@@ -239,8 +239,6 @@ template <typename Predicate>
 
 [[nodiscard]] auto isArgumentDependentCallee(Symbol* symbol) -> bool;
 
-[[nodiscard]] auto isPureFriend(FunctionSymbol* func) -> bool;
-
 using OverloadCandidateSet = InsertionOrderedSet<FunctionSymbol*>;
 
 void addOverloadCandidate(OverloadCandidateSet& candidates,
