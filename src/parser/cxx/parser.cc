@@ -7869,9 +7869,12 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
 
   binder_.bind(ast, specs, isDeclaration, unqualifiedCandidate);
 
-  if (!specs.isFriend)
+  if (!specs.isFriend) {
     checkTagNameBinding(nestedNameSpecifier, ast->unqualifiedId,
                         ast->declaredSymbol);
+    if (isDeclaration && ast->declaredSymbol)
+      flushDeferredAccessChecks(ast->declaredSymbol->asScopeSymbol());
+  }
 
   return true;
 }
@@ -9270,8 +9273,10 @@ auto Parser::parse_enum_specifier(SpecifierAST*& yyast, DeclSpecs& specs)
   checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
                       ast->symbol);
 
-  if (auto enumScope = ast->symbol ? ast->symbol->asScopeSymbol() : nullptr)
+  if (auto enumScope = ast->symbol ? ast->symbol->asScopeSymbol() : nullptr) {
     pushScope(enumScope);
+    flushDeferredAccessChecks(enumScope);
+  }
 
   if (!match(TokenKind::T_RBRACE, ast->rbraceLoc)) {
     parse_enumerator_list(ast->enumeratorList);
@@ -9326,6 +9331,7 @@ void Parser::declareOpaqueEnumeration(OpaqueEnumDeclarationAST* ast,
   binder_.bind(ast, underlyingTypeSpecs);
   checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
                       ast->symbol);
+  if (ast->symbol) flushDeferredAccessChecks(ast->symbol->asScopeSymbol());
 }
 
 auto Parser::parse_opaque_enum_declaration(DeclarationAST*& yyast,
@@ -10911,6 +10917,7 @@ auto Parser::parse_class_specifier(ClassSpecifierAST*& yyast, DeclSpecs& specs)
       this, ast->symbol, defaultAccessSpecifierOfClassKey(ast->classKey));
 
   (void)parse_base_clause(ast);
+  flushDeferredAccessChecks(ast->symbol);
 
   expect(TokenKind::T_LBRACE, ast->lbraceLoc);
 
