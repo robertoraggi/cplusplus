@@ -817,8 +817,10 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto check_pseudo_destructor_access(MemberExpressionAST* ast)
       -> bool;
 
-  [[nodiscard]] auto resolveDestructorIdType(MemberExpressionAST* ast,
-                                             DestructorIdAST* dtor) -> Symbol*;
+  void reportDestroyedTypeMismatch(DestructorIdAST* dtor);
+  [[nodiscard]] auto namesDestroyedType(MemberExpressionAST* ast,
+                                        DestructorIdAST* dtor,
+                                        const Type* destroyedType) -> bool;
 
   void check_static_assert(StaticAssertDeclarationAST* ast);
 
@@ -3820,8 +3822,12 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
 
   if (auto access = ast_cast<MemberExpressionAST>(ast->baseExpression)) {
     if (ast_cast<DestructorIdAST>(access->unqualifiedId)) {
+      if (ast->expressionList)
+        error(ast->expressionList->value->firstSourceLocation(),
+              "too many arguments to destructor, expected 0");
       if (auto destructor = symbol_cast<FunctionSymbol>(access->symbol))
         (void)check.useFunction(destructor, ast->firstSourceLocation());
+      mark_virtual_dispatch(ast);
       ast->type = control()->getVoidType();
       return;
     }
@@ -10080,7 +10086,8 @@ struct TypeChecker::Visitor::CheckMemberAccess {
   [[nodiscard]] static auto namesResolvedMember(Symbol* symbol) -> bool;
   [[nodiscard]] auto bindObjectClass() -> bool;
   [[nodiscard]] auto dereferenceObject() -> bool;
-  [[nodiscard]] auto checkDestructorId(DestructorIdAST* dtor) -> bool;
+  [[nodiscard]] auto checkDestructorId(DestructorIdAST* dtor,
+                                       ClassSymbol* destroyedClass) -> bool;
   void reportMissingMember(Symbol* lookupScope);
   void setMemberResult(Symbol* symbol);
 
@@ -10143,9 +10150,6 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
 
   traits.require_complete_class(classSymbol);
 
-  if (auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId))
-    return checkDestructorId(dtor);
-
   if (visitor.in_template() &&
       isDependent(check.unit_, ast->nestedNameSpecifier)) {
     ast->type = visitor.dependent_type();
@@ -10172,6 +10176,9 @@ auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
                     to_diag_string(classSymbol->name())));
     return true;
   }
+
+  if (auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId))
+    return checkDestructorId(dtor, designatingClass);
 
   auto symbol = ast->symbol;
   if (!symbol || visitor.is_dependent_type(ast->type) ||
@@ -10247,31 +10254,38 @@ auto TypeChecker::Visitor::CheckMemberAccess::bindObjectClass() -> bool {
 }
 
 auto TypeChecker::Visitor::CheckMemberAccess::checkDestructorId(
-    DestructorIdAST* dtor) -> bool {
-  auto destructor = symbol_cast<FunctionSymbol>(ast->symbol);
-  auto destroyedClass = destructor ? declaringClassOf(destructor) : nullptr;
-  if (!destroyedClass) {
-    auto typeSymbol = visitor.resolveDestructorIdType(ast, dtor);
-    auto classType =
-        typeSymbol ? unqualified_cast<ClassType>(typeSymbol->type()) : nullptr;
-    destroyedClass = classType ? classType->symbol() : nullptr;
-  }
+    DestructorIdAST* dtor, ClassSymbol* destroyedClass) -> bool {
+  destroyedClass = destroyedClass->resolvedDefinition();
+  traits.require_complete_class(destroyedClass);
 
-  if (!destroyedClass ||
-      !traits.is_same(destroyedClass->type(), unqualified_type(objectType))) {
-    visitor.error(dtor->firstSourceLocation(),
-                  "the type of object expression does not match the type "
-                  "being destroyed");
+  auto destructor = destroyedClass->destructor();
+  const auto isResolved = destructor && ast->symbol == destructor;
+
+  if (!isResolved &&
+      !visitor.namesDestroyedType(ast, dtor, destroyedClass->type())) {
+    visitor.reportDestroyedTypeMismatch(dtor);
     return true;
   }
 
-  auto symbol = classSymbol->destructor();
+  if (!destructor && !isDependent(check.unit_, destroyedClass->type())) {
+    visitor.error(dtor->firstSourceLocation(),
+                  std::format("incomplete type '{}' where a complete type is "
+                              "required",
+                              to_diag_string(destroyedClass->type(), "",
+                                             check.diagnosticPrintOptions())));
+    return true;
+  }
 
-  ast->symbol = symbol;
+  ast->symbol = destructor;
 
-  ast->type = symbol ? visitor.named_symbol_type(symbol)
-                     : visitor.control()->getFunctionType(
-                           visitor.control()->getVoidType(), {});
+  if (destructor) {
+    if (!visitor.checkMemberSelection(ast, destructor)) return true;
+    visitor.convertMemberObject(ast, destroyedClass);
+  }
+
+  ast->type = destructor ? visitor.named_symbol_type(destructor)
+                         : visitor.control()->getFunctionType(
+                               visitor.control()->getVoidType(), {});
   ast->valueCategory = memberValueCategory();
 
   return true;
@@ -10336,31 +10350,67 @@ void TypeChecker::Visitor::CheckMemberAccess::setMemberResult(Symbol* symbol) {
   ast->type = traits.add_qualifiers(ast->type, cv, address_space(objectType));
 }
 
-auto TypeChecker::Visitor::resolveDestructorIdType(MemberExpressionAST* ast,
-                                                   DestructorIdAST* dtor)
-    -> Symbol* {
+void TypeChecker::Visitor::reportDestroyedTypeMismatch(DestructorIdAST* dtor) {
+  error(dtor->firstSourceLocation(),
+        "the type of object expression does not match the type "
+        "being destroyed");
+}
+
+auto TypeChecker::Visitor::namesDestroyedType(MemberExpressionAST* ast,
+                                              DestructorIdAST* dtor,
+                                              const Type* destroyedType)
+    -> bool {
+  auto denotes = [&](const Type* type) {
+    return type && traits.is_same(unqualified_type(type),
+                                  unqualified_type(destroyedType));
+  };
+  auto destroyedClass = unqualified_cast<ClassType>(destroyedType);
+  auto classTemplate = destroyedClass
+                           ? destroyedClass->symbol()->primaryTemplateSymbol()
+                           : nullptr;
+  auto designates = [&](Symbol* symbol) {
+    if (!symbol) return false;
+    return symbol == classTemplate || denotes(symbol->type());
+  };
+
+  if (auto id = ast_cast<DecltypeIdAST>(dtor->id))
+    return id->decltypeSpecifier && denotes(id->decltypeSpecifier->type);
+
+  auto enclosing =
+      Binder::enclosingNestedNameSpecifier(ast->nestedNameSpecifier);
+
+  if (auto id = ast_cast<SimpleTemplateIdAST>(dtor->id)) {
+    Binder binder{check.unit_};
+    binder.setScope(scope());
+    return designates(binder.resolve(enclosing, id, /*checkTemplates=*/true));
+  }
+
   auto name = ast_cast<NameIdAST>(dtor->id);
-  if (!name) return nullptr;
+  if (!name) return false;
 
-  if (ast->nestedNameSpecifier && ast->nestedNameSpecifier->symbol) {
-    return qualifiedLookupType(ast->nestedNameSpecifier->symbol,
-                               name->identifier);
+  auto unqualifiedLookupDesignates = [&] {
+    for (auto current = scope(); current; current = current->parent()) {
+      if (auto found = qualifiedLookupType(current, name->identifier))
+        return designates(found);
+    }
+    return false;
+  };
+
+  if (!enclosing) {
+    auto objectClass = objectClassOf(ast);
+    return designates(qualifiedLookupType(objectClass, name->identifier)) ||
+           unqualifiedLookupDesignates();
   }
 
-  auto objectType = ast->baseExpression->type;
-  if (ast->accessOp == TokenKind::T_MINUS_GREATER)
-    objectType = traits.remove_pointer(objectType);
-  if (auto objectClass = unqualified_cast<ClassType>(objectType)) {
-    if (auto found =
-            qualifiedLookupType(objectClass->definition(), name->identifier))
-      return found;
-  }
+  if (designates(qualifiedLookupType(enclosing->symbol, name->identifier)))
+    return true;
+  if (!unqualifiedLookupDesignates()) return false;
 
-  for (auto s = check.scope_; s; s = s->parent()) {
-    if (auto found = qualifiedLookupType(s, name->identifier)) return found;
-  }
-
-  return nullptr;
+  warning(name->firstSourceLocation(),
+          std::format("'{}' is not found in the scope nominated by the "
+                      "nested-name-specifier",
+                      name->identifier->value()));
+  return true;
 }
 
 auto TypeChecker::Visitor::check_pseudo_destructor_access(
@@ -10383,17 +10433,22 @@ auto TypeChecker::Visitor::check_pseudo_destructor_access(
   auto dtor = ast_cast<DestructorIdAST>(ast->unqualifiedId);
   if (!dtor) return false;
 
-  auto symbol = resolveDestructorIdType(ast, dtor);
-  if (!symbol) return true;
+  if (ast->type) return true;
 
-  if (!traits.is_same(symbol->type(), objectType)) {
-    error(ast->unqualifiedId->firstSourceLocation(),
-          "the type of object expression does not match the type "
-          "being destroyed");
+  if (auto qualifier = ast->nestedNameSpecifier) {
+    if (!qualifier->symbol) return true;
+    if (!traits.is_same(unqualified_type(qualifier->symbol->type()),
+                        objectType)) {
+      reportDestroyedTypeMismatch(dtor);
+      return true;
+    }
+  }
+
+  if (!namesDestroyedType(ast, dtor, objectType)) {
+    reportDestroyedTypeMismatch(dtor);
     return true;
   }
 
-  ast->symbol = symbol;
   ast->type = control()->getPseudoDestructorType();
 
   return true;

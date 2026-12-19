@@ -694,7 +694,8 @@ class Parser final {
 
   [[nodiscard]] auto parse_type_name(
       UnqualifiedIdAST*& yyast, NestedNameSpecifierAST* nestedNameSpecifier,
-      bool isTemplateIntroduced, TypeNameContext context) -> bool;
+      bool isTemplateIntroduced, TypeNameContext context,
+      MemberAccess memberAccess = {}) -> bool;
   [[nodiscard]] auto parse_elaborated_type_specifier(SpecifierAST*& yyast,
                                                      DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_elaborated_enum_specifier(SpecifierAST*& yyast,
@@ -1277,6 +1278,9 @@ class Parser final {
       MemberAccess memberAccess) const -> std::optional<std::string>;
 
   void reportNonScopeQualifier(const Type* type, SourceLocation loc);
+
+  [[nodiscard]] auto resolveQualifier(Symbol* symbol, SourceLocation loc,
+                                      MemberAccess memberAccess) -> Symbol*;
 
   void reportUnsuitableDeclaratorQualifier(
       NestedNameSpecifierAST* nestedNameSpecifier);
