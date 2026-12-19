@@ -5919,10 +5919,30 @@ void Binder::checkSpecifierPlacement(const DeclSpecs& specs, Symbol* declared,
 
   for (auto [specified, keyword] : specifiers) {
     if (!specified) continue;
+    if (specs.isDirectlyInLinkageSpecification &&
+        isStorageClassSpecifier(keyword)) {
+      error(location, std::format("a declaration directly contained in a "
+                                  "linkage-specification cannot have the "
+                                  "storage-class-specifier '{}'",
+                                  Token::spell(keyword)));
+      continue;
+    }
     if (admitsDeclarationKeyword(scope_, parameterDeclaration, keyword) &&
         admitsSpecifierOn(declared, keyword))
       continue;
     reportMisplacedSpecifier(location, keyword);
+  }
+}
+
+auto Binder::isStorageClassSpecifier(TokenKind keyword) -> bool {
+  switch (keyword) {
+    case TokenKind::T_STATIC:
+    case TokenKind::T_THREAD_LOCAL:
+    case TokenKind::T_EXTERN:
+    case TokenKind::T_MUTABLE:
+      return true;
+    default:
+      return false;
   }
 }
 
@@ -5960,7 +5980,7 @@ void Binder::checkDeclarationSpecifiers(const DeclSpecs& specs,
 void Binder::applySpecifiers(FunctionSymbol* symbol, const DeclSpecs& specs) {
   applyAccessSpecifier(symbol);
   symbol->setStatic(specs.isStatic);
-  symbol->setExtern(specs.isExtern);
+  symbol->setExtern(specs.isTreatedAsExtern());
   symbol->setFriend(specs.isFriend);
   symbol->setConstexpr(specs.isConstexpr);
   symbol->setConsteval(specs.isConsteval);
@@ -5973,7 +5993,7 @@ void Binder::applySpecifiers(VariableSymbol* symbol, const DeclSpecs& specs) {
   applyAccessSpecifier(symbol);
   symbol->setStatic(specs.isStatic);
   symbol->setThreadLocalKind(specs.threadLocalKind);
-  symbol->setExtern(specs.isExtern);
+  symbol->setExtern(specs.isTreatedAsExtern());
   symbol->setConstexpr(specs.isConstexpr);
   symbol->setConstinit(specs.isConstinit);
   symbol->setInline(specs.isInline);

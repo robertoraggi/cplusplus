@@ -948,6 +948,7 @@ class Binder {
   [[nodiscard]] auto admitsSpecifierOn(Symbol* declared,
                                        TokenKind keyword) const -> bool;
   void reportMisplacedSpecifier(SourceLocation location, TokenKind keyword);
+  [[nodiscard]] static auto isStorageClassSpecifier(TokenKind keyword) -> bool;
 
   void declareInitCapturesInLambdaScope(LambdaExpressionAST* ast);
 
