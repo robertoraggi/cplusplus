@@ -476,6 +476,15 @@ using ReferenceBinding = ImplicitConversionSequence::ReferenceBinding;
 
 }  // namespace
 
+auto FirstArgumentConversion::contextFor(const TypeTraits& traits,
+                                         const Type* parameterType) const
+    -> ConversionContext {
+  if (nestedListClassType &&
+      traits.is_same(traits.remove_cvref(parameterType), nestedListClassType))
+    return ConversionContext::kStandardOnly;
+  return context;
+}
+
 auto ImplicitConversionSequence::isBetterThan(
     const ImplicitConversionSequence& other, TypeTraits& traits) const -> bool {
   if (isStaticMemberObjectParameter || other.isStaticMemberObjectParameter)

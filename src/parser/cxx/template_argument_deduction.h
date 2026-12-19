@@ -23,6 +23,7 @@
 #include <cxx/ast_fwd.h>
 #include <cxx/const_value.h>
 #include <cxx/diagnostic.h>
+#include <cxx/implicit_conversion_sequence.h>
 #include <cxx/names_fwd.h>
 #include <cxx/symbols_fwd.h>
 #include <cxx/type_deduction.h>
@@ -69,8 +70,10 @@ class TemplateArgumentDeduction {
     return failure_;
   }
 
-  [[nodiscard]] auto deduce(FunctionSymbol* func, List<ExpressionAST*>* args,
-                            List<TemplateArgumentAST*>* explicitTemplateArgs)
+  [[nodiscard]] auto deduce(
+      FunctionSymbol* func, List<ExpressionAST*>* args,
+      List<TemplateArgumentAST*>* explicitTemplateArgs,
+      FirstArgumentConversion firstArgumentConversion = {})
       -> std::optional<List<TemplateArgumentAST*>*>;
 
   [[nodiscard]] auto deduceForGuide(TemplateDeclarationAST* templateDecl,
@@ -124,7 +127,8 @@ class TemplateArgumentDeduction {
 
   [[nodiscard]] auto argumentsConvertToNonDependentParameters(
       FunctionSymbol* function, const FunctionType* functionType,
-      List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced) -> bool;
+      List<ExpressionAST*>* args, List<TemplateArgumentAST*>* deduced,
+      FirstArgumentConversion firstArgumentConversion) -> bool;
 
   [[nodiscard]] auto deduceFromFunctionParameterPack(const Type* P,
                                                      List<ExpressionAST*>* args)
