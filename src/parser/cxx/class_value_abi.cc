@@ -136,7 +136,10 @@ struct ClassValueAbiRules {
                                      ClassValueAbiContext context)
       -> ClassValueAbi;
   [[nodiscard]] auto isX87ExtendedPrecision(const Type* type) const -> bool;
-  [[nodiscard]] auto isX86SseType(const Type* type) const -> bool;
+  [[nodiscard]] auto x86VectorClass(const VectorType* type) const -> X86Class;
+  [[nodiscard]] auto classifyX86Vector(const VectorType* type,
+                                       ClassValueAbiContext context) const
+      -> ClassValueAbi;
   [[nodiscard]] auto isComplexLongDouble(const Type* type) const -> bool;
   [[nodiscard]] auto x86BasicTypeClasses(const Subobject& sub) const
       -> X86BasicTypeClasses;
@@ -453,11 +456,37 @@ auto ClassValueAbiRules::isX87ExtendedPrecision(const Type* type) const
   return format && format->explicitIntegerBit;
 }
 
-auto ClassValueAbiRules::isX86SseType(const Type* type) const -> bool {
-  if (traits.is_floating_point(type)) return true;
-  if (!traits.is_vector(type)) return false;
+auto ClassValueAbiRules::x86VectorClass(const VectorType* type) const
+    -> X86Class {
   const auto size = sizeOf(type);
-  return size == 8 || size == 16;
+  if (size < 8) return X86Class::Integer;
+  if (size == 8 && type->elementCount() == 1) {
+    auto element = type->elementType();
+    if (type_cast<DoubleType>(element)) return X86Class::Memory;
+    if (memoryLayout->isDarwin() && traits.is_integral(element))
+      return X86Class::Integer;
+  }
+  if (size <= 16) return X86Class::Sse;
+  return X86Class::Memory;
+}
+
+auto ClassValueAbiRules::classifyX86Vector(const VectorType* type,
+                                           ClassValueAbiContext context) const
+    -> ClassValueAbi {
+  const auto size = sizeOf(type);
+  if (!size || size == 16) return {};
+  switch (x86VectorClass(type)) {
+    case X86Class::Integer:
+      return coerceTo({control->getUnsignedBitIntType(size * 8)});
+    case X86Class::Sse:
+      return coerceTo({control->getDoubleType()});
+    case X86Class::Memory:
+      if (context == ClassValueAbiContext::Argument)
+        return indirect(context, type, true, 8);
+      return {};
+    default:
+      return {};
+  }
 }
 
 auto ClassValueAbiRules::isComplexLongDouble(const Type* type) const -> bool {
@@ -473,7 +502,13 @@ auto ClassValueAbiRules::x86BasicTypeClasses(const Subobject& sub) const
   if (isX87ExtendedPrecision(sub.type))
     return {.leastSignificant = X86Class::X87,
             .mostSignificant = X86Class::X87Up};
-  if (isX86SseType(sub.type))
+  if (auto vector = unqualified_cast<VectorType>(sub.type)) {
+    auto classification = x86VectorClass(vector);
+    auto upper =
+        classification == X86Class::Sse ? X86Class::SseUp : classification;
+    return {.leastSignificant = classification, .mostSignificant = upper};
+  }
+  if (traits.is_floating_point(sub.type))
     return {.leastSignificant = X86Class::Sse,
             .mostSignificant = X86Class::SseUp};
   return {.leastSignificant = X86Class::Integer,
@@ -591,11 +626,9 @@ auto classifyClassValueAbi(TranslationUnit* unit, const Type* type,
                            ClassValueAbiContext context) -> ClassValueAbi {
   ClassValueAbiRules rules{unit};
   const auto abiKind = rules.memoryLayout->classValueAbiKind();
-  if (context == ClassValueAbiContext::Argument &&
-      unqualified_cast<VectorType>(type)) {
-    if (abiKind == ClassValueAbiKind::kX86_64 && rules.sizeOf(type) > 16)
-      return rules.indirect(context, type, true, 8);
-  }
+  if (auto vector = unqualified_cast<VectorType>(type);
+      vector && abiKind == ClassValueAbiKind::kX86_64)
+    return rules.classifyX86Vector(vector, context);
   if (!usesClassValueAbi(type)) return {};
 
   auto classType = unqualified_cast<ClassType>(type);

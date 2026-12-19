@@ -1852,9 +1852,24 @@ auto StandardConversion::computeConversionSequenceSteps(
     return valueSequence;
   }
 
-  if (!traits.is_class_or_union(unqualFrom) &&
-      !traits.is_class_or_union(unqualTo) &&
-      (traits.is_complex(unqualFrom) || traits.is_complex(unqualTo))) {
+  if (traits.is_class_or_union(unqualFrom) ||
+      traits.is_class_or_union(unqualTo)) {
+    if (isC_) return seq;
+    if (classAdjustment(unqualFrom, unqualTo) ==
+        ClassAdjustment::kDerivedToBase) {
+      seq.requiresCopyConstruction = requiresCopyConstruction(expr, targetType);
+      seq.copyConstructor =
+          selectCopyConstructor(expr, targetType, initializationKind);
+      bindResultToReference(seq, targetType, currentValCat);
+      return completedSequence(std::move(seq),
+                               ImplicitCastKind::kDerivedToBaseConversion,
+                               comparisonTargetType);
+    }
+    if (context == ConversionContext::kStandardOnly) return seq;
+    return userDefinedConversionSequence(expr, targetType, initializationKind);
+  }
+
+  if (traits.is_complex(unqualFrom) || traits.is_complex(unqualTo)) {
     if (traits.is_complex(unqualFrom) && traits.is_complex(unqualTo)) {
       return completedSequence(std::move(seq),
                                ImplicitCastKind::kComplexConversion,
@@ -1916,17 +1931,6 @@ auto StandardConversion::computeConversionSequenceSteps(
 
   if (unqualified_cast<VectorType>(unqualFrom)) return seq;
 
-  if (!isC_ && classAdjustment(unqualFrom, unqualTo) ==
-                   ClassAdjustment::kDerivedToBase) {
-    seq.requiresCopyConstruction = requiresCopyConstruction(expr, targetType);
-    seq.copyConstructor =
-        selectCopyConstructor(expr, targetType, initializationKind);
-    bindResultToReference(seq, targetType, currentValCat);
-    return completedSequence(std::move(seq),
-                             ImplicitCastKind::kDerivedToBaseConversion,
-                             comparisonTargetType);
-  }
-
   if (isNullPointerConstant(expr) && traits.is_null_pointer(unqualTo)) {
     return completedSequence(std::move(seq),
                              ImplicitCastKind::kPointerConversion,
@@ -1978,9 +1982,7 @@ auto StandardConversion::computeConversionSequenceSteps(
                              comparisonTargetType);
   }
 
-  if (context == ConversionContext::kStandardOnly) return seq;
-
-  return userDefinedConversionSequence(expr, targetType, initializationKind);
+  return seq;
 }
 
 auto StandardConversion::conversionFunctionResultType(

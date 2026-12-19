@@ -1379,7 +1379,8 @@ auto Codegen::ExpressionVisitor::operator()(TypeConstructionAST* ast)
         return {op};
       }
 
-      case ir::TypeKind::Floating: {
+      case ir::TypeKind::Floating:
+      case ir::TypeKind::Vector: {
         auto op = gen.emitter_.constantZero(loc, resultType);
         return {op};
       }
