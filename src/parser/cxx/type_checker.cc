@@ -8585,8 +8585,7 @@ struct TypeChecker::CheckMemInitializers {
   void operator()();
 
   void resolveWrittenInitializer(MemInitializerAST* memInit);
-  [[nodiscard]] auto resolveDelegatingConstructor(MemInitializerAST* memInit)
-      -> bool;
+  void resolveDelegatingConstructor(MemInitializerAST* memInit);
   [[nodiscard]] auto findMember(MemInitializerAST* memInit, const Name* name,
                                 NestedNameSpecifierAST* qualifier,
                                 bool namesBaseClassType,
@@ -8903,7 +8902,7 @@ void TypeChecker::CheckMemInitializers::resolveWrittenInitializer(
   if (!memInit->symbol &&
       (namesBaseClassType ? qualifiedType == classSymbol->type()
                           : name == classSymbol->name())) {
-    if (resolveDelegatingConstructor(memInit)) return;
+    resolveDelegatingConstructor(memInit);
     return;
   }
 
@@ -8930,25 +8929,13 @@ void TypeChecker::CheckMemInitializers::resolveWrittenInitializer(
   checkMemberInitialization(memInit, member);
 }
 
-auto TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
-    MemInitializerAST* memInit) -> bool {
-  auto args = memInitializerArgumentSlots(memInit);
-
-  std::vector<ExpressionAST*> argValues;
-  argValues.reserve(args.size());
-  for (auto arg : args) argValues.push_back(*arg);
-
-  auto resolution =
-      OverloadResolution(unit).resolveConstructor(classSymbol, argValues);
-
-  auto delegate = resolution.selected();
-  if (!delegate) {
-    check.error(memInit->firstSourceLocation(),
-                resolution.failure == ConstructorSelectionFailure::kAmbiguous
-                    ? "delegating constructor call is ambiguous"
-                    : "no matching constructor for delegation");
-    return true;
-  }
+void TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
+    MemInitializerAST* memInit) {
+  auto& initializer = memInit->initialization.expression;
+  auto delegate = check.check_delegating_initializer(
+      classSymbol->type(), initializer, memInit->firstSourceLocation(),
+      memInitializerListSlot(memInit));
+  if (!delegate) return;
 
   std::unordered_set<FunctionSymbol*> visited;
   auto reached = delegate;
@@ -8957,7 +8944,7 @@ auto TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
   if (reached == functionSymbol) {
     check.error(memInit->firstSourceLocation(),
                 "constructor delegates to itself");
-    return true;
+    return;
   }
 
   functionSymbol->setDelegatingConstructor(delegate);
@@ -8965,15 +8952,7 @@ auto TypeChecker::CheckMemInitializers::resolveDelegatingConstructor(
   memInit->symbol = classSymbol;
   memInit->constructor = delegate;
 
-  for (size_t i = 0; i < args.size(); ++i)
-    check.applyImplicitConversion(resolution.best->conversions[i], *args[i]);
-
-  check.append_default_arguments(delegate, memInitializerListSlot(memInit),
-                                 memInit->firstSourceLocation());
-
   delegatingInit = memInit;
-
-  return true;
 }
 
 auto TypeChecker::CheckMemInitializers::findInAnonymousMember(
