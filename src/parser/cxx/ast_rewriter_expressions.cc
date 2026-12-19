@@ -1297,10 +1297,12 @@ auto ASTRewriter::ExpressionVisitor::operator()(MemberExpressionAST* ast)
   }
   auto classType = unqualified_cast<ClassType>(objectType);
   auto memberScope = classType ? classType->symbol() : nullptr;
-  copy->nestedNameSpecifier =
-      rewrite.nestedNameSpecifier(ast->nestedNameSpecifier, memberScope);
+  const auto namesDestructor =
+      ast_cast<DestructorIdAST>(copy->unqualifiedId) != nullptr;
+  copy->nestedNameSpecifier = rewrite.nestedNameSpecifier(
+      ast->nestedNameSpecifier, memberScope, namesDestructor);
 
-  if (ast_cast<DestructorIdAST>(copy->unqualifiedId)) {
+  if (namesDestructor) {
     bindDestroyedType(copy, objectType);
     return copy;
   }
@@ -1333,9 +1335,16 @@ void ASTRewriter::ExpressionVisitor::bindDestroyedType(
     return;
   }
 
-  auto classSymbol = classType->symbol();
-  translationUnit()->typeTraits().require_complete_class(classSymbol);
-  copy->symbol = classSymbol->destructor();
+  if (auto qualifier = copy->nestedNameSpecifier) {
+    auto designated = qualifier->symbol;
+    classType =
+        designated ? unqualified_cast<ClassType>(designated->type()) : nullptr;
+  }
+  if (!classType) return;
+
+  auto destroyedClass = classType->symbol()->resolvedDefinition();
+  translationUnit()->typeTraits().require_complete_class(destroyedClass);
+  copy->symbol = destroyedClass->destructor();
 }
 
 auto ASTRewriter::ExpressionVisitor::operator()(PostIncrExpressionAST* ast)
