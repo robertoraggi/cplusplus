@@ -438,6 +438,9 @@ struct TypeChecker::Visitor {
 
   void report_unresolved_qualified_id(IdExpressionAST* ast);
 
+  [[nodiscard]] auto callsThroughImplicitThis(CallExpressionAST* ast,
+                                              FunctionSymbol* function) -> bool;
+  [[nodiscard]] auto check_this_odr_use(SourceLocation loc) -> bool;
   [[nodiscard]] auto callsWithoutImplicitObject(CallExpressionAST* ast,
                                                 FunctionSymbol* function)
       -> bool;
@@ -1003,8 +1006,11 @@ void TypeChecker::Visitor::operator()(ObjectLiteralExpressionAST* ast) {
 void TypeChecker::Visitor::operator()(ThisExpressionAST* ast) {
   Binder binder{check.unit_};
   ast->type = binder.enclosingThisType(check.scope_);
-  if (ast->type) return;
-  error(ast->thisLoc, "'this' outside an implicit object member function");
+  if (!ast->type) {
+    error(ast->thisLoc, "'this' outside an implicit object member function");
+    return;
+  }
+  (void)check_this_odr_use(ast->thisLoc);
 }
 
 void TypeChecker::Visitor::operator()(PackIndexExpressionAST* ast) {
@@ -1164,8 +1170,11 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
   auto thisType = Binder{check.unit_}.enclosingThisType(scope());
   if (thisType && is_dependent_type(thisType)) return true;
   if (thisType &&
-      traits.is_member_of_object_type(traits.remove_pointer(thisType), field))
-    return true;
+      traits.is_member_of_object_type(traits.remove_pointer(thisType), field)) {
+    if (check_this_odr_use(get_name_location(ast))) return true;
+    ast->type = nullptr;
+    return false;
+  }
   error(get_name_location(ast),
         std::format("invalid use of non-static data member '{}'",
                     to_diag_string(field->name())));
@@ -1173,12 +1182,27 @@ auto TypeChecker::Visitor::check_non_static_data_member_use(
   return false;
 }
 
+auto TypeChecker::Visitor::check_this_odr_use(SourceLocation loc) -> bool {
+  if (!check.unit_->isPotentiallyEvaluated()) return true;
+  if (Binder{check.unit_}.isThisOdrUsable(scope())) return true;
+  error(loc,
+        "'*this' cannot be implicitly captured in a lambda with no "
+        "capture-default specified");
+  return false;
+}
+
+auto TypeChecker::Visitor::callsThroughImplicitThis(CallExpressionAST* ast,
+                                                    FunctionSymbol* function)
+    -> bool {
+  if (!function->isImplicitObjectMemberFunction()) return false;
+  return ast_cast<IdExpressionAST>(stripParentheses(ast->baseExpression)) !=
+         nullptr;
+}
+
 auto TypeChecker::Visitor::callsWithoutImplicitObject(CallExpressionAST* ast,
                                                       FunctionSymbol* function)
     -> bool {
-  if (!function->isImplicitObjectMemberFunction()) return false;
-  if (!ast_cast<IdExpressionAST>(stripParentheses(ast->baseExpression)))
-    return false;
+  if (!callsThroughImplicitThis(ast, function)) return false;
   auto thisType = Binder{check.unit_}.enclosingThisType(scope());
   if (!thisType) return true;
   if (is_dependent_type(thisType)) return false;
@@ -3863,6 +3887,12 @@ void TypeChecker::Visitor::operator()(CallExpressionAST* ast) {
             std::format("call to implicit object member function '{}' without "
                         "an object",
                         to_diag_string(funcSym->name())));
+      ast->type = nullptr;
+      return;
+    }
+
+    if (callsThroughImplicitThis(ast, funcSym) &&
+        !check_this_odr_use(get_name_location(ast->baseExpression))) {
       ast->type = nullptr;
       return;
     }

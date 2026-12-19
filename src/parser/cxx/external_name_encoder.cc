@@ -157,8 +157,18 @@ namespace {
   return symbol_cast<ParameterSymbol>(closure_context_of(symbol->parent()));
 }
 
+struct ClosureInFunctionBody {
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const -> bool {
+    auto lambda = classSymbol->closureLambda();
+    return lambda && lambda->containingFunction() != nullptr;
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> bool { return false; }
+};
+
 [[nodiscard]] auto mangling_parent(Symbol* symbol) -> Symbol* {
   if (symbol_cast<ParameterSymbol>(closure_context_of(symbol))) return nullptr;
+  if (visit(ClosureInFunctionBody{}, symbol)) return nullptr;
 
   auto parent = enclosing_class_or_namespace(symbol);
 

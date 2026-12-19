@@ -2885,6 +2885,12 @@ void SemanticEncoder::writeSymbolLambdaSymbol(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->closureType())));
   // ::cxx::LambdaSymbol::declaration_
   out.varU32(static_cast<std::uint32_t>(astRef(self->declaration())));
+  // ::cxx::LambdaSymbol::enclosingLambda_
+  out.varU32(static_cast<std::uint32_t>(symbolRef(self->enclosingLambda())));
+  // ::cxx::LambdaSymbol::containingFunction_
+  out.varU32(static_cast<std::uint32_t>(symbolRef(self->containingFunction())));
+  // ::cxx::LambdaSymbol::thisType_
+  out.varU32(static_cast<std::uint32_t>(typeRef(self->thisType())));
   // ::cxx::LambdaSymbol::isConstexpr_
   out.varU32(static_cast<std::uint32_t>(self->isConstexpr()));
   // ::cxx::LambdaSymbol::isConsteval_
@@ -2897,6 +2903,8 @@ void SemanticEncoder::writeSymbolLambdaSymbol(
   out.varU32(static_cast<std::uint32_t>(self->isTemplate()));
   // ::cxx::LambdaSymbol::isInTemplate_
   out.varU32(static_cast<std::uint32_t>(self->isInTemplate()));
+  // ::cxx::LambdaSymbol::isThisOdrUsable_
+  out.varU32(static_cast<std::uint32_t>(self->isThisOdrUsable()));
 }
 
 void SemanticEncoder::writeSymbolTypeParameterSymbol(
@@ -11433,24 +11441,38 @@ void SemanticDecoder::readSymbolLambdaSymbol(
   cxx::LambdaExpressionAST* value2 =
       ast_cast<LambdaExpressionAST>(astAt(AstRef{in.varU32()}));
   self->setDeclaration(std::move(value2));
+  // ::cxx::LambdaSymbol::enclosingLambda_
+  cxx::LambdaSymbol* value3 =
+      symbol_cast<LambdaSymbol>(symbolAt(SymbolRef{in.varU32()}));
+  self->setEnclosingLambda(std::move(value3));
+  // ::cxx::LambdaSymbol::containingFunction_
+  cxx::FunctionSymbol* value4 =
+      symbol_cast<FunctionSymbol>(symbolAt(SymbolRef{in.varU32()}));
+  self->setContainingFunction(std::move(value4));
+  // ::cxx::LambdaSymbol::thisType_
+  const cxx::Type* value5 = typeAt(TypeRef{in.varU32()});
+  self->setThisType(std::move(value5));
   // ::cxx::LambdaSymbol::isConstexpr_
-  unsigned int value3 = static_cast<unsigned int>(in.varU32());
-  self->setConstexpr(std::move(value3));
-  // ::cxx::LambdaSymbol::isConsteval_
-  unsigned int value4 = static_cast<unsigned int>(in.varU32());
-  self->setConsteval(std::move(value4));
-  // ::cxx::LambdaSymbol::isMutable_
-  unsigned int value5 = static_cast<unsigned int>(in.varU32());
-  self->setMutable(std::move(value5));
-  // ::cxx::LambdaSymbol::isStatic_
   unsigned int value6 = static_cast<unsigned int>(in.varU32());
-  self->setStatic(std::move(value6));
-  // ::cxx::LambdaSymbol::isTemplate_
+  self->setConstexpr(std::move(value6));
+  // ::cxx::LambdaSymbol::isConsteval_
   unsigned int value7 = static_cast<unsigned int>(in.varU32());
-  self->setTemplate(std::move(value7));
-  // ::cxx::LambdaSymbol::isInTemplate_
+  self->setConsteval(std::move(value7));
+  // ::cxx::LambdaSymbol::isMutable_
   unsigned int value8 = static_cast<unsigned int>(in.varU32());
-  self->setInTemplate(std::move(value8));
+  self->setMutable(std::move(value8));
+  // ::cxx::LambdaSymbol::isStatic_
+  unsigned int value9 = static_cast<unsigned int>(in.varU32());
+  self->setStatic(std::move(value9));
+  // ::cxx::LambdaSymbol::isTemplate_
+  unsigned int value10 = static_cast<unsigned int>(in.varU32());
+  self->setTemplate(std::move(value10));
+  // ::cxx::LambdaSymbol::isInTemplate_
+  unsigned int value11 = static_cast<unsigned int>(in.varU32());
+  self->setInTemplate(std::move(value11));
+  // ::cxx::LambdaSymbol::isThisOdrUsable_
+  unsigned int value12 = static_cast<unsigned int>(in.varU32());
+  self->setThisOdrUsable(std::move(value12));
 }
 
 void SemanticDecoder::readSymbolTypeParameterSymbol(

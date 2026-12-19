@@ -1176,12 +1176,12 @@ const DeductionGuideSymbolSlotBase = ConceptSymbolSlotBase + 11;
 const BaseClassSymbolSlotBase = DeductionGuideSymbolSlotBase + 12;
 const InjectedClassNameSymbolSlotBase = BaseClassSymbolSlotBase + 2;
 const ClassSymbolSlotBase = InjectedClassNameSymbolSlotBase + 1;
-const EnumSymbolSlotBase = ClassSymbolSlotBase + 71;
+const EnumSymbolSlotBase = ClassSymbolSlotBase + 72;
 const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
-const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 8;
+const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 12;
 const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 1;
 const BlockSymbolSlotBase = TemplateParametersSymbolSlotBase + 1;
 const TypeAliasSymbolSlotBase = BlockSymbolSlotBase + 2;
@@ -10082,27 +10082,33 @@ export class ClassSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
-  get closureInitializerOwner(): Symbol | undefined {
+  get closureLambda(): LambdaSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 65),
       this.modelOwner,
     );
   }
-  get definingPattern(): ClassSymbol | undefined {
+  get closureInitializerOwner(): Symbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 66),
       this.modelOwner,
     );
   }
-  get instantiationTemplate(): ClassSymbol | undefined {
+  get definingPattern(): ClassSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 67),
       this.modelOwner,
     );
   }
-  get templatePattern(): ClassSymbol | undefined {
+  get instantiationTemplate(): ClassSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, ClassSymbolSlotBase + 68),
+      this.modelOwner,
+    );
+  }
+  get templatePattern(): ClassSymbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 69),
       this.modelOwner,
     );
   }
@@ -10110,7 +10116,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolValItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 69,
+      ClassSymbolSlotBase + 70,
       (item: any) => decodeTemplateArgument(item, this.modelOwner),
     );
   }
@@ -10118,7 +10124,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolStringItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 70,
+      ClassSymbolSlotBase + 71,
       (item: any) => item,
     );
   }
@@ -10752,6 +10758,27 @@ export class LambdaSymbol extends ScopeSymbol {
       cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 7),
       this.modelOwner,
     );
+  }
+  get enclosingLambda(): LambdaSymbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 8),
+      this.modelOwner,
+    );
+  }
+  get containingFunction(): FunctionSymbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 9),
+      this.modelOwner,
+    );
+  }
+  get thisType(): Type | undefined {
+    return typeOf(
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 10),
+      this.modelOwner,
+    );
+  }
+  get isThisOdrUsable(): boolean {
+    return cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 11) !== 0;
   }
 }
 /** @category Symbols */

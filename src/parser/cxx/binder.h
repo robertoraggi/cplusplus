@@ -760,6 +760,28 @@ class Binder {
   void injectUsing(ScopeSymbol* scope, const Name* name, Symbol* target,
                    SourceLocation loc);
 
+  [[nodiscard]] static auto delimitsFunctionScope(ScopeSymbol* scope) -> bool;
+
+  [[nodiscard]] static auto enclosingFunctionScope(ScopeSymbol* scope)
+      -> ScopeSymbol*;
+
+  [[nodiscard]] static auto enclosingLambda(ScopeSymbol* scope)
+      -> LambdaSymbol*;
+
+  void recordLambdaContext(LambdaSymbol* lambda);
+
+  [[nodiscard]] static auto introducingFunctionScope(Symbol* entity) -> Symbol*;
+
+  [[nodiscard]] auto lambdaThisType(LambdaSymbol* lambda) -> const Type*;
+
+  [[nodiscard]] auto memberFunctionThisType(FunctionSymbol* function)
+      -> const Type*;
+
+  [[nodiscard]] auto isThisOdrUsable(ScopeSymbol* scope) -> bool;
+
+  [[nodiscard]] auto thisCaptureType(LambdaSymbol* lambda, SourceLocation loc)
+      -> const Type*;
+
   [[nodiscard]] auto lookupCaptureName(ScopeSymbol* scope, const Name* name)
       -> Symbol*;
 
@@ -973,6 +995,9 @@ class Binder {
 
   [[nodiscard]] auto functionParameterScope(ScopeSymbol* scope) const
       -> ScopeSymbol*;
+
+  [[nodiscard]] auto functionWhoseBodyContains(ScopeSymbol* scope) const
+      -> FunctionSymbol*;
 
   [[nodiscard]] auto declarePredefinedVariable(ScopeSymbol* owner,
                                                const Identifier* name,
