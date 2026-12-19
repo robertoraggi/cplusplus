@@ -436,7 +436,12 @@ auto ElementInitChecker::checkClassElementInit(ExpressionAST*& expr,
   auto constructor = ctx.checker.check_class_initializer(
       targetType, initializer, expr->firstSourceLocation());
 
-  if (!constructor) return false;
+  if (!constructor) {
+    auto converted = ast_cast<EqualInitializerAST>(initializer);
+    if (converted) expr = converted->expression;
+    ctx.checker.useConversionFunction(expr);
+    return true;
+  }
 
   auto arguments = constructorArguments(arena, initializer);
 
