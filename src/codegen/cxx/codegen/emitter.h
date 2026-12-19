@@ -85,6 +85,7 @@ enum class FloatPredicate {
 struct InsertionPoint {
   enum class Kind {
     BlockStart,
+    AfterAllocations,
     BlockEnd,
     ModuleStart,
     ModuleEnd,

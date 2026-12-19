@@ -223,6 +223,7 @@ class MlirEmitter final : public Emitter {
   [[nodiscard]] auto enclosingFunctionLocation() -> mlir::Location;
 
   [[nodiscard]] auto enclosingFunctionEntryBlock() -> mlir::Block*;
+  void setInsertionPointAfterAllocations(mlir::Block* block);
 
   [[nodiscard]] auto allocate(mlir::Location loc, TypeRef pointerType,
                               std::uint64_t alignment) -> ValueRef;

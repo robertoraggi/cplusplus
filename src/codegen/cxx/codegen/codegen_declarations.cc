@@ -783,6 +783,7 @@ Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
       cleanupLabels_(std::exchange(gen.cleanupLabels_, {})),
       cleanupGotos_(std::exchange(gen.cleanupGotos_, {})),
       exceptionScopes_(std::exchange(gen.exceptionScopes_, {})),
+      unwinding_(std::exchange(gen.unwinding_, {})),
       resultObjectOwner_(std::exchange(gen.resultObjectOwner_, nullptr)),
       resultObjectInitialized_(
           std::exchange(gen.resultObjectInitialized_, false)),
@@ -811,6 +812,7 @@ Codegen::FunctionEmissionScope::~FunctionEmissionScope() {
   gen_.cleanupLabels_ = std::move(cleanupLabels_);
   gen_.cleanupGotos_ = std::move(cleanupGotos_);
   gen_.exceptionScopes_ = std::move(exceptionScopes_);
+  gen_.unwinding_ = std::move(unwinding_);
   gen_.resultObjectOwner_ = resultObjectOwner_;
   gen_.resultObjectInitialized_ = resultObjectInitialized_;
   gen_.resultObjectSubobject_ = resultObjectSubobject_;
