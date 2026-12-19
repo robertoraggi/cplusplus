@@ -296,19 +296,28 @@ struct Parser::ClassSpecifierContext {
 
   Binder::ClassBodyGuard classBody;
   ClassSymbol* savedOutermostClass;
+  int savedTemplateParameterDepth;
+  TemplateDeclarationAST* savedTemplateHead;
 
   ClassSpecifierContext(Parser* p, ClassSymbol* classSymbol,
                         AccessSpecifier defaultAccessSpecifier)
       : p(p),
         classBody(&p->binder_, classSymbol, defaultAccessSpecifier),
-        savedOutermostClass(p->outermostClassBeingDefined_) {
+        savedOutermostClass(p->outermostClassBeingDefined_),
+        savedTemplateParameterDepth(p->templateParameterDepth_),
+        savedTemplateHead(
+            std::exchange(p->enclosingExplicitTemplateHead_, nullptr)) {
     if (p->classDepth_ == 0) p->outermostClassBeingDefined_ = classSymbol;
     ++p->classDepth_;
+    if (classSymbol->isExplicitSpecialization())
+      p->templateParameterDepth_ = template_parameter_depth_of(classSymbol);
   }
 
   ~ClassSpecifierContext() {
     if (--p->classDepth_ == 0) p->completePendingFunctionDefinitions();
     p->outermostClassBeingDefined_ = savedOutermostClass;
+    p->templateParameterDepth_ = savedTemplateParameterDepth;
+    p->enclosingExplicitTemplateHead_ = savedTemplateHead;
   }
 };
 
@@ -6086,8 +6095,6 @@ auto Parser::parse_simple_declaration(
       setScope(templateHead->symbol);
     }
 
-    auto functionType = getDeclaratorType(unit_, declarator, decl.specs.type());
-
     auto q = decl.getNestedNameSpecifier();
 
     if (auto scope = decl.getScope()) {
@@ -6102,26 +6109,9 @@ auto Parser::parse_simple_declaration(
         }
         rebound.finish();
         decl.specs.setType(rebound.type());
-        functionType = getDeclaratorType(unit_, declarator, rebound.type());
       }
-      functionType =
-          type_cast<FunctionType>(binder_.resolveMemberOfCurrentInstantiation(
-              functionType, currentInstantiation));
     } else {
       reportUnsuitableDeclaratorQualifier(q);
-    }
-
-    const Name* functionName = decl.getName();
-
-    if (decl.getScope()) {
-      auto existing = binder_.getFunction(scope(), functionName, functionType,
-                                          templateHead, requiresClause);
-      if (!existing && !binder_.getSpecializedFunctionTemplate(
-                           scope(), functionName, templateHead)) {
-        type_error(decl.declaratorId->unqualifiedId->firstSourceLocation(),
-                   std::format("class or namespace has no member named '{}'",
-                               to_diag_string(functionName)));
-      }
     }
 
     decl.trailingRequiresClause = requiresClause;
@@ -8079,8 +8069,10 @@ auto Parser::parse_init_declarator(InitDeclaratorAST*& yyast,
     check_init_declarator(ast, decl.specs.typeSpecifier(), &listReplacement);
   }
 
-  if (auto variable = symbol_cast<VariableSymbol>(symbol))
+  if (auto variable = symbol_cast<VariableSymbol>(symbol)) {
+    binder_.checkOutOfClassMemberRedeclaration(variable, decl);
     binder_.recordVariableDefinition(variable);
+  }
 
   return true;
 }

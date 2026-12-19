@@ -151,6 +151,16 @@ struct [[nodiscard]] Binder::DeclareFunction {
   [[nodiscard]] auto namesConversionFunction() const -> bool;
   void mergeAsCRedeclaration(FunctionSymbol* otherFunction);
   auto mergeWithMatchingOverload(OverloadSetSymbol* overloadSet) -> bool;
+  [[nodiscard]] auto mergeWithMatchingDeclaration(
+      FunctionSymbol* existingFunction) -> bool;
+  [[nodiscard]] auto mergeWithConversionFunction(ScopeSymbol* scope) -> bool;
+  [[nodiscard]] auto declaresSameName(FunctionSymbol* existingFunction) const
+      -> bool;
+  [[nodiscard]] auto mergeWithDeclarationIn(ScopeSymbol* scope) -> bool;
+  [[nodiscard]] auto declaresQualifiedName() const -> bool;
+  [[nodiscard]] auto mergeWithNominableDeclaration() -> bool;
+  void reportConflictingDeclaration(FunctionSymbol* previous);
+  void checkOutOfClassMemberRedeclaration();
   [[nodiscard]] auto hasDistinctDependentFriendContext(
       FunctionSymbol* existingFunction) const -> bool;
   void checkCRedeclaration(ScopeSymbol* declaringScope);
@@ -495,6 +505,8 @@ auto Binder::DeclareFunction::instantiateMemberExplicitly() -> bool {
             binder.unit_, candidate->type(), functionSymbol->type(),
             candidate->templateDeclaration(), nullptr))
       return;
+    if (binder.conflictsWithDeclaredReturnType(candidate, functionSymbol))
+      return;
     if (ASTRewriter::evaluateAssociatedConstraints(binder.unit_, candidate) ==
         false)
       return;
@@ -702,19 +714,15 @@ auto Binder::DeclareFunction::mostSpecializedMatch(
 
 auto Binder::DeclareFunction::declaringScopeForFunction() const
     -> ScopeSymbol* {
+  if (auto qualifiedScope = decl.getScope()) return qualifiedScope;
   auto declaringScope = binder.declaringScope();
 
   if (!functionSymbol->isFriend()) {
-    if (auto qualifier = symbol_cast<ClassSymbol>(decl.getScope()))
-      return qualifier;
-
     if (!declaringScope->isClassOrNamespace()) {
       if (auto ns = declaringScope->enclosingNamespace()) return ns;
     }
     return declaringScope;
   }
-
-  if (auto qualifiedScope = decl.getScope()) return qualifiedScope;
 
   if (declaringScope->isNamespace()) return declaringScope;
 
@@ -757,48 +765,82 @@ auto Binder::DeclareFunction::hasDistinctDependentFriendContext(
 auto Binder::DeclareFunction::mergeWithMatchingOverload(
     OverloadSetSymbol* overloadSet) -> bool {
   for (auto existingFunction : overloadSet->declaredFunctions()) {
-    if (existingFunction->isSpecialization()) continue;
-    if (!haveSameEnableIfConditions(binder.unit_, existingFunction,
-                                    functionSymbol))
-      continue;
-    if (hasDistinctDependentFriendContext(existingFunction)) continue;
+    if (mergeWithMatchingDeclaration(existingFunction)) return true;
+  }
+  return false;
+}
 
-    auto existingTemplateDecl = existingFunction->templateDeclaration();
-    auto newTemplateHead = decl.specs.templateHead;
-    auto headsEquivalent = areFunctionTemplateHeadsEquivalentForRedeclaration(
-        binder.unit_, symbol_cast<ClassSymbol>(declaringScopeForFunction()),
-        existingTemplateDecl, newTemplateHead);
-    if (!headsEquivalent) {
-      auto instantiatingFunction =
-          symbol_cast<FunctionSymbol>(binder.instantiatingSymbol());
-      headsEquivalent =
-          instantiatingFunction &&
-          instantiatingFunction->canonical() == existingFunction->canonical() &&
-          (existingTemplateDecl != nullptr) != (newTemplateHead != nullptr);
+auto Binder::DeclareFunction::mergeWithConversionFunction(ScopeSymbol* scope)
+    -> bool {
+  if (!namesConversionFunction()) return false;
+  auto classSymbol = symbol_cast<ClassSymbol>(scope);
+  if (!classSymbol) return false;
+  for (auto existingFunction : classSymbol->conversionFunctions()) {
+    if (mergeWithMatchingDeclaration(existingFunction)) return true;
+  }
+  return false;
+}
+
+auto Binder::DeclareFunction::declaresSameName(
+    FunctionSymbol* existingFunction) const -> bool {
+  auto existingName = name_cast<ConversionFunctionId>(existingFunction->name());
+  auto declaredName = name_cast<ConversionFunctionId>(functionSymbol->name());
+  if (!existingName || !declaredName)
+    return existingFunction->name() == functionSymbol->name();
+  return TemplateEquivalence{binder.unit_}.corresponds(
+      existingName->type(), declaredName->type(), {});
+}
+
+auto Binder::DeclareFunction::mergeWithMatchingDeclaration(
+    FunctionSymbol* existingFunction) -> bool {
+  if (existingFunction->isSpecialization()) return false;
+  if (!haveSameEnableIfConditions(binder.unit_, existingFunction,
+                                  functionSymbol))
+    return false;
+  if (hasDistinctDependentFriendContext(existingFunction)) return false;
+
+  auto existingTemplateDecl = existingFunction->templateDeclaration();
+  auto newTemplateHead = decl.specs.templateHead;
+  auto headsEquivalent = areFunctionTemplateHeadsEquivalentForRedeclaration(
+      binder.unit_, symbol_cast<ClassSymbol>(declaringScopeForFunction()),
+      existingTemplateDecl, newTemplateHead);
+  if (!headsEquivalent) {
+    auto instantiatingFunction =
+        symbol_cast<FunctionSymbol>(binder.instantiatingSymbol());
+    headsEquivalent =
+        instantiatingFunction &&
+        instantiatingFunction->canonical() == existingFunction->canonical() &&
+        (existingTemplateDecl != nullptr) != (newTemplateHead != nullptr);
+  }
+  if (!headsEquivalent) return false;
+
+  if (!areFunctionSignaturesEquivalentForRedeclaration(
+          binder.unit_, existingFunction->type(), functionSymbol->type(),
+          existingTemplateDecl, newTemplateHead))
+    return false;
+
+  if (!TemplateEquivalence{binder.unit_}.same(
+          existingFunction->trailingRequiresClause(),
+          functionSymbol->trailingRequiresClause()))
+    return false;
+
+  const auto signaturesIncludeReturnTypes =
+      existingTemplateDecl || newTemplateHead;
+  if (!signaturesIncludeReturnTypes) {
+    if (!declaresSameName(existingFunction)) return false;
+    if (binder.conflictsWithDeclaredReturnType(existingFunction,
+                                               functionSymbol)) {
+      reportConflictingDeclaration(existingFunction);
+      return true;
     }
-    if (!headsEquivalent) {
-      continue;
-    }
-
-    if (!areFunctionSignaturesEquivalentForRedeclaration(
-            binder.unit_, existingFunction->type(), functionSymbol->type(),
-            existingTemplateDecl, newTemplateHead))
-      continue;
-
-    if (!TemplateEquivalence{binder.unit_}.same(
-            existingFunction->trailingRequiresClause(),
-            functionSymbol->trailingRequiresClause()))
-      continue;
-
-    reportMemberRedeclaration(existingFunction);
-
-    auto canonical = existingFunction->canonical();
-    binder.addRedeclaration(canonical, functionSymbol);
-    mergeRedeclaration();
-    return true;
   }
 
-  return false;
+  reportMemberRedeclaration(existingFunction);
+
+  auto canonical = existingFunction->canonical();
+  binder.addRedeclaration(canonical, functionSymbol);
+  mergeRedeclaration();
+  return true;
 }
 
 void Binder::DeclareFunction::reportDifferentKindOfSymbol(
@@ -867,18 +909,74 @@ void Binder::DeclareFunction::checkRedeclaration() {
 
   reportDifferentKindOfSymbol(declaringScope);
 
-  auto overloadSet = binder.overloadSetFor(
-      declaringScope, functionSymbol->name(), functionSymbol->location());
+  if (declaresQualifiedName()) {
+    if (!mergeWithNominableDeclaration()) {
+      if (!binder.inExplicitInstantiation())
+        binder.reportNoCorrespondingDeclaration(
+            decl.nameLocation(), functionSymbol->name(), declaringScope);
+      return;
+    }
+    checkOutOfClassMemberRedeclaration();
+  } else if (!mergeWithConversionFunction(declaringScope)) {
+    auto overloadSet = binder.overloadSetFor(
+        declaringScope, functionSymbol->name(), functionSymbol->location());
 
-  if (!mergeWithMatchingOverload(overloadSet)) {
-    binder.recordSpeculativeOverload(overloadSet);
-    overloadSet->addFunction(functionSymbol);
-    mergeWithLanguageLinkageEntity();
+    if (!mergeWithMatchingOverload(overloadSet)) {
+      binder.recordSpeculativeOverload(overloadSet);
+      overloadSet->addFunction(functionSymbol);
+      mergeWithLanguageLinkageEntity();
+    }
   }
 
   binder.recordCLanguageLinkageEntity(functionSymbol->canonical());
 
   checkDefaultArgumentOrder();
+}
+
+auto Binder::DeclareFunction::declaresQualifiedName() const -> bool {
+  if (decl.specs.isFriend) return false;
+  auto id = ast_cast<IdDeclaratorAST>(declarator->coreDeclarator);
+  return id && id->nestedNameSpecifier;
+}
+
+auto Binder::DeclareFunction::mergeWithNominableDeclaration() -> bool {
+  for (auto scope : Binder::nominableScopes(declaringScopeForFunction())) {
+    if (!mergeWithDeclarationIn(scope)) continue;
+    functionSymbol->setParent(scope);
+    functionSymbol->setHostScope(scope);
+    return true;
+  }
+  return false;
+}
+
+auto Binder::DeclareFunction::mergeWithDeclarationIn(ScopeSymbol* scope)
+    -> bool {
+  if (namesConversionFunction()) return mergeWithConversionFunction(scope);
+  for (auto candidate : scope->find(functionSymbol->name())) {
+    if (!symbol_cast<OverloadSetSymbol>(candidate) &&
+        !symbol_cast<FunctionSymbol>(candidate))
+      continue;
+    return mergeWithMatchingOverload(binder.overloadSetFor(
+        scope, functionSymbol->name(), functionSymbol->location()));
+  }
+  return false;
+}
+
+void Binder::DeclareFunction::reportConflictingDeclaration(
+    FunctionSymbol* previous) {
+  binder.error(functionSymbol->location(),
+               std::format("conflicting declaration of '{}'",
+                           to_diag_string(functionSymbol->name())));
+  binder.note(previous->location(), "previous declaration is here");
+}
+
+void Binder::DeclareFunction::checkOutOfClassMemberRedeclaration() {
+  if (!functionSymbol->parent()->isClass()) return;
+  if (decl.isFunctionDefinition) return;
+  if (isExplicitSpecializationHead()) return;
+  if (binder.inExplicitInstantiation()) return;
+  binder.reportOutOfClassMemberRedeclaration(decl.nameLocation(),
+                                             functionSymbol->name());
 }
 
 void Binder::DeclareFunction::mergeWithLanguageLinkageEntity() {
@@ -889,11 +987,9 @@ void Binder::DeclareFunction::mergeWithLanguageLinkageEntity() {
   auto canonical = existing->canonical();
   if (!areFunctionSignaturesEquivalentForRedeclaration(
           binder.unit_, canonical->type(), functionSymbol->type(), nullptr,
-          nullptr)) {
-    binder.error(functionSymbol->location(),
-                 std::format("conflicting declaration of '{}'",
-                             to_diag_string(functionSymbol->name())));
-    binder.note(canonical->location(), "previous declaration is here");
+          nullptr) ||
+      binder.conflictsWithDeclaredReturnType(canonical, functionSymbol)) {
+    reportConflictingDeclaration(canonical);
     return;
   }
 
@@ -913,7 +1009,8 @@ void Binder::DeclareFunction::checkCRedeclaration(ScopeSymbol* declaringScope) {
         areFunctionSignaturesEquivalentForRedeclaration(
             binder.unit_, canonical->type(), functionSymbol->type(),
             /*lhsHead=*/nullptr, /*rhsHead=*/nullptr);
-    if (canMerge) {
+    if (canMerge &&
+        !binder.conflictsWithDeclaredReturnType(canonical, functionSymbol)) {
       mergeAsCRedeclaration(otherFunction);
       checkDefaultArgumentOrder();
     } else {
@@ -943,8 +1040,18 @@ void Binder::DeclareFunction::checkConstructor() {
     cxx_runtime_error("constructor must be declared inside a class");
   }
 
-  if (addSymbolToParentScope &&
-      !mergeWithMatchingOverload(enclosingClass->constructorOverloadSet())) {
+  if (!addSymbolToParentScope) {
+    checkDefaultArgumentOrder();
+    return;
+  }
+
+  if (mergeWithMatchingOverload(enclosingClass->constructorOverloadSet())) {
+    if (declaresQualifiedName()) checkOutOfClassMemberRedeclaration();
+  } else if (declaresQualifiedName()) {
+    binder.reportNoCorrespondingDeclaration(
+        decl.nameLocation(), functionSymbol->name(), enclosingClass);
+    return;
+  } else {
     enclosingClass->addConstructor(functionSymbol);
   }
 

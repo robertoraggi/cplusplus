@@ -450,13 +450,9 @@ void Binder::setTemplateHead(ClassSymbol* symbol,
 auto Binder::declaresClassTemplate(TemplateDeclarationAST* templateHead,
                                    ClassSymbol* enclosingClass) -> bool {
   if (!templateHead || !templateHead->templateParameterList) return false;
-  auto consumedHeads = 0;
-  for (auto current = enclosingClass; current;
-       current = current->enclosingClass()) {
-    if (current->isExplicitSpecialization()) break;
-    if (current->templateParameters() || current->isSpecialization())
-      ++consumedHeads;
-  }
+  if (!enclosingClass) return true;
+  const auto consumedHeads =
+      std::ssize(enclosingClass->enclosingClassTemplates());
   return templateHead->depth + 1 > consumedHeads;
 }
 
@@ -992,9 +988,8 @@ void Binder::recordMemberEnumerationDefinition(
 auto Binder::enumerationCandidates(ScopeSymbol* qualifyingScope,
                                    const Name* name) -> std::vector<Symbol*> {
   std::vector<ScopeSymbol*> scopes{declaringScope()};
-  if (auto namespaceSymbol = symbol_cast<NamespaceSymbol>(qualifyingScope)) {
-    auto inlineSet = inlineNamespaceSet(namespaceSymbol);
-    scopes.assign(inlineSet.begin(), inlineSet.end());
+  if (symbol_cast<NamespaceSymbol>(qualifyingScope)) {
+    scopes = nominableScopes(qualifyingScope);
   } else if (auto classSymbol = symbol_cast<ClassSymbol>(qualifyingScope)) {
     scopes = {classSymbol->resolvedDefinition()};
   } else if (qualifyingScope) {
@@ -1006,6 +1001,21 @@ auto Binder::enumerationCandidates(ScopeSymbol* qualifyingScope,
     for (auto candidate : scope->find(name)) candidates.push_back(candidate);
   }
   return candidates;
+}
+
+auto Binder::nominableScopes(ScopeSymbol* scope) -> std::vector<ScopeSymbol*> {
+  auto namespaceSymbol = symbol_cast<NamespaceSymbol>(scope);
+  if (!namespaceSymbol) return {scope};
+  auto inlineSet = inlineNamespaceSet(namespaceSymbol);
+  return {inlineSet.begin(), inlineSet.end()};
+}
+
+void Binder::reportNoCorrespondingDeclaration(SourceLocation location,
+                                              const Name* name,
+                                              ScopeSymbol* scope) {
+  error(location, std::format("qualified name '{}' does not correspond to any "
+                              "declaration nominable in '{}'",
+                              to_diag_string(name), to_diag_string(scope)));
 }
 
 auto Binder::newEnumeration(const Name* name, SourceLocation location,
@@ -3031,7 +3041,12 @@ void Binder::applyFunctionDefinitionKind(FunctionSymbol* functionSymbol,
                                          FunctionBodyAST* functionBody) {
   if (!functionSymbol) return;
 
-  if (ast_cast<DeleteFunctionBodyAST>(functionBody)) {
+  if (auto deleted = ast_cast<DeleteFunctionBodyAST>(functionBody)) {
+    if (functionSymbol->canonical() != functionSymbol)
+      error(deleted->deleteLoc,
+            std::format("deleted definition of '{}' is not the first "
+                        "declaration of the function",
+                        to_diag_string(functionSymbol->name())));
     functionSymbol->setDeleted(true);
     return;
   }
@@ -4876,8 +4891,7 @@ auto areRedeclarationTypesCompatible(TranslationUnit* unit,
                                      const Type* incomingType) -> bool {
   if (!unit || !existingType || !incomingType) return false;
 
-  return redeclarationTypesEquivalent(unit, unqualified_type(existingType),
-                                      unqualified_type(incomingType));
+  return redeclarationTypesEquivalent(unit, existingType, incomingType);
 }
 
 auto areFunctionSignaturesEquivalentForRedeclaration(
@@ -4901,7 +4915,9 @@ auto areFunctionSignaturesEquivalentForRedeclaration(
       return true;
   }
 
-  if (!areRedeclarationTypesCompatible(unit, lhsFn->returnType(),
+  const auto comparesReturnTypes = lhsHead || rhsHead;
+  if (comparesReturnTypes &&
+      !areRedeclarationTypesCompatible(unit, lhsFn->returnType(),
                                        rhsFn->returnType()) &&
       !TemplateEquivalence{unit}.corresponds(lhsFn->returnType(),
                                              rhsFn->returnType(), {}))
@@ -4915,7 +4931,8 @@ auto areFunctionSignaturesEquivalentForRedeclaration(
   if (lhsParams.size() != rhsParams.size()) return false;
 
   for (std::size_t i = 0; i < lhsParams.size(); ++i) {
-    if (!areRedeclarationTypesCompatible(unit, lhsParams[i], rhsParams[i])) {
+    if (!areRedeclarationTypesCompatible(unit, unqualified_type(lhsParams[i]),
+                                         unqualified_type(rhsParams[i]))) {
       return false;
     }
   }
@@ -5148,7 +5165,8 @@ void Binder::applyExplicitAlignment(VariableSymbol* variable,
 auto Binder::declareField(DeclaratorAST* declarator, const Decl& decl)
     -> FieldSymbol* {
   auto name = decl.getName();
-  auto type = getDeclaratorType(unit_, declarator, decl.specs.type());
+  auto type = declaredObjectType(
+      getDeclaratorType(unit_, declarator, decl.specs.type()), decl.specs);
 
   if (name) {
     for (auto candidate : scope()->find(name)) {
@@ -5316,6 +5334,26 @@ auto Binder::redefinesVariable(VariableSymbol* previous,
   return previous->initializer() && variable->initializer();
 }
 
+void Binder::checkOutOfClassMemberRedeclaration(VariableSymbol* variable,
+                                                const Decl& decl) {
+  auto classSymbol = symbol_cast<ClassSymbol>(decl.getScope());
+  if (!classSymbol || inExplicitInstantiation()) return;
+  if (variable->isExplicitSpecialization()) return;
+  if (!static_data_member_of(classSymbol, variable->name()) &&
+      !variableMemberOf(classSymbol, variable->name()))
+    return;
+  if (declaresVariableDefinition(variable)) return;
+  if (traits.is_redundant_static_data_member_redeclaration(variable)) return;
+  reportOutOfClassMemberRedeclaration(decl.nameLocation(), variable->name());
+}
+
+void Binder::reportOutOfClassMemberRedeclaration(SourceLocation location,
+                                                 const Name* name) {
+  error(location, std::format("redeclaration of class member '{}' outside its "
+                              "class definition is not a definition",
+                              to_diag_string(name)));
+}
+
 void Binder::recordVariableDefinition(VariableSymbol* variable) {
   if (inExplicitInstantiation()) return;
   if (!declaresVariableDefinition(variable)) return;
@@ -5338,6 +5376,11 @@ void Binder::recordVariableDefinition(VariableSymbol* variable) {
 
   if (previous) return;
   setDefinition(canonical, variable);
+  if (canonical == variable) return;
+
+  if (conflictsWithDeclaredType(canonical->type(), variable->type()))
+    error(variable->location(), std::format("conflicting declaration of '{}'",
+                                            to_diag_string(variable->name())));
 }
 
 void Binder::recordStaticDataMemberDefinition(FieldSymbol* field,
@@ -5353,10 +5396,54 @@ void Binder::recordStaticDataMemberDefinition(FieldSymbol* field,
     note(previous->location(), "previous definition is here");
   }
 
+  if (conflictsWithDeclaredType(field->type(), definition->type()))
+    error(definition->location(), std::format("conflicting declaration of '{}'",
+                                              to_diag_string(field->name())));
+
   setSpeculativeValue(
       field->definition(), definition,
       [field](VariableSymbol* value) { field->setDefinition(value); });
   inheritDeclarationAttributes(definition, field);
+}
+
+auto Binder::declaredObjectType(const Type* type, const DeclSpecs& specs) const
+    -> const Type* {
+  if (!specs.isConstexpr) return type;
+  if (containsPlaceholderType(type)) return type;
+  return traits.add_const(type);
+}
+
+auto Binder::conflictsWithDeclaredType(const Type* declaredType,
+                                       const Type* redeclaredType) const
+    -> bool {
+  if (!declaredType || !redeclaredType) return false;
+  if (containsPlaceholderType(declaredType)) return false;
+  if (containsPlaceholderType(redeclaredType)) return false;
+  if (isDependent(unit_, declaredType)) return false;
+  if (isDependent(unit_, redeclaredType)) return false;
+  return !areRedeclarationTypesCompatible(unit_, declaredType, redeclaredType);
+}
+
+auto Binder::conflictsWithDeclaredReturnType(
+    FunctionSymbol* previous, FunctionSymbol* redeclaration) const -> bool {
+  auto previousType = type_cast<FunctionType>(previous->type());
+  auto redeclaredType = type_cast<FunctionType>(redeclaration->type());
+  if (!previousType || !redeclaredType) return false;
+  auto previousReturnType = previousType->returnType();
+  auto redeclaredReturnType = redeclaredType->returnType();
+  const auto previousIsUndeduced = containsPlaceholderType(previousReturnType);
+  const auto previousUsesPlaceholder =
+      previousIsUndeduced ||
+      previous->placeholderDeduction() != PlaceholderDeduction::kNone;
+  const auto redeclarationUsesPlaceholder =
+      containsPlaceholderType(redeclaredReturnType);
+  if (previousUsesPlaceholder != redeclarationUsesPlaceholder) return true;
+  if (redeclarationUsesPlaceholder && !previousIsUndeduced) return false;
+  if (areRedeclarationTypesCompatible(unit_, previousReturnType,
+                                      redeclaredReturnType))
+    return false;
+  return !TemplateEquivalence{unit_}.corresponds(previousReturnType,
+                                                 redeclaredReturnType, {});
 }
 
 void Binder::recordFunctionDefinition(FunctionSymbol* function) {
@@ -5460,6 +5547,7 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   symbol->setTypeSpecifier(decl.specs.typeSpecifier());
   auto type = declaratorType;
   if (!type) type = getDeclaratorType(unit_, declarator, decl.specs.type());
+  type = declaredObjectType(type, decl.specs);
   applySpecifiers(symbol, decl.specs);
   checkNonFunctionSpecifiers(decl.specs, decl.location());
   checkConstinitStorage(decl.specs, symbol, decl.location());
@@ -5515,11 +5603,37 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   }
 
   if (!addSymbolToParentScope) return symbol;
+
   if (isOutOfClassStaticMemberDef) return symbol;
 
   if (isOutOfClassMemberTemplateDef) {
     addRedeclaration(outOfClassMemberTemplate->canonical(), symbol);
     return symbol;
+  }
+
+  if (qualifiedClass && !name_cast<TemplateId>(name)) {
+    auto isNonstaticDataMember = [&traits](Symbol* candidate) {
+      return traits.is_nonstatic_data_member(candidate);
+    };
+    if (std::ranges::any_of(qualifiedClass->find(name), isNonstaticDataMember))
+      error(decl.nameLocation(),
+            "a non-static data member cannot be redeclared "
+            "outside its class definition");
+    else
+      reportNoCorrespondingDeclaration(decl.nameLocation(), name,
+                                       qualifiedClass);
+    return symbol;
+  }
+
+  if (qualifiedNamespace && !name_cast<TemplateId>(name)) {
+    auto nominated = scopeDeclaringVariable(qualifiedNamespace, name);
+    if (!nominated) {
+      reportNoCorrespondingDeclaration(decl.nameLocation(), name,
+                                       qualifiedNamespace);
+      return symbol;
+    }
+    targetScope = nominated;
+    symbol->setParent(nominated);
   }
 
   auto candidates = SymbolChainView{};
@@ -5551,8 +5665,24 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   return symbol;
 }
 
+auto Binder::scopeDeclaringVariable(NamespaceSymbol* namespaceSymbol,
+                                    const Name* name) -> ScopeSymbol* {
+  for (auto scope : nominableScopes(namespaceSymbol)) {
+    for (auto candidate : scope->find(name)) {
+      if (symbol_cast<VariableSymbol>(candidate)) return scope;
+    }
+  }
+  return nullptr;
+}
+
 auto Binder::mergeVariableRedeclaration(VariableSymbol* existing,
                                         VariableSymbol* symbol) -> bool {
+  auto canon = existing->canonical();
+  if (containsPlaceholderType(symbol->type())) {
+    addRedeclaration(canon, symbol);
+    return true;
+  }
+
   if (!areRedeclarationTypesCompatible(unit_, existing->type(),
                                        symbol->type())) {
     error(symbol->location(), std::format("conflicting declaration of '{}'",
@@ -5560,7 +5690,6 @@ auto Binder::mergeVariableRedeclaration(VariableSymbol* existing,
     return false;
   }
 
-  auto canon = existing->canonical();
   auto mergedType =
       preferredRedeclarationType(unit_, canon->type(), symbol->type());
   setSpeculativeValue(canon->type(), mergedType,
@@ -5890,6 +6019,8 @@ auto Binder::admitsSpecifierOn(Symbol* declared, TokenKind keyword) const
       return traits.is_variable(declared);
     case TokenKind::T_STATIC:
       return !traits.is_function(declared) || !declaringScope()->isBlock();
+    case TokenKind::T_EXTERN:
+      return !is_class_member(declared);
     case TokenKind::T_MUTABLE: {
       if (!traits.is_nonstatic_data_member(declared)) return false;
       auto type = declared->type();
@@ -6767,29 +6898,6 @@ auto isExplicitSpecializationHead(TemplateDeclarationAST* templateHead)
   return templateHead && !templateHead->templateParameterList;
 }
 
-auto Binder::getSpecializedFunctionTemplate(
-    ScopeSymbol* scope, const Name* name, TemplateDeclarationAST* templateHead)
-    -> FunctionSymbol* {
-  if (!scope) return nullptr;
-  if (!isExplicitSpecializationHead(templateHead) && !inExplicitInstantiation())
-    return nullptr;
-
-  auto templateName = name;
-  if (auto templateId = name_cast<TemplateId>(name))
-    templateName = templateId->name();
-
-  for (auto candidate : scope->find(templateName)) {
-    for (auto function : views::each_function(candidate)) {
-      auto templateDeclaration = function->templateDeclaration();
-      if (!templateDeclaration || !templateDeclaration->templateParameterList)
-        continue;
-      return function;
-    }
-  }
-
-  return nullptr;
-}
-
 auto Binder::getFunction(ScopeSymbol* scope, const Name* name, const Type* type,
                          TemplateDeclarationAST* templateHead,
                          RequiresClauseAST* trailingRequiresClause)
@@ -6816,7 +6924,7 @@ auto Binder::getFunction(ScopeSymbol* scope, const Name* name, const Type* type,
 
   if (auto parentClass = symbol_cast<ClassSymbol>(parentScope);
       parentClass && parentClass->name() == name) {
-    for (auto ctor : parentClass->constructors()) {
+    for (auto ctor : parentClass->declaredConstructors()) {
       if (matches(ctor)) return ctor;
     }
   }

@@ -10,14 +10,14 @@ struct S {
   const int& cf() const;
 };
 
-// expected-error@+1 {{class or namespace has no member named 'f'}}
+// expected-error@+1 {{qualified name 'f' does not correspond to any declaration nominable in 'S<C>'}}
 template <class C> long S<C>::f() { return 0; }
-// expected-error@+1 {{class or namespace has no member named 'g'}}
+// expected-error@+1 {{qualified name 'g' does not correspond to any declaration nominable in 'S<C>'}}
 template <class C> S<C>* S<C>::g() { return this; }
-// expected-error@+1 {{class or namespace has no member named 'h'}}
+// expected-error@+1 {{qualified name 'h' does not correspond to any declaration nominable in 'S<C>'}}
 template <class C> typename C::other S<C>::h() { return {}; }
-// expected-error@+2 {{class or namespace has no member named 'tf'}}
+// expected-error@+2 {{qualified name 'tf' does not correspond to any declaration nominable in 'S<C>'}}
 template <class C> template <class T>
 long S<C>::tf(T) { return 0; }
-// expected-error@+1 {{class or namespace has no member named 'cf'}}
+// expected-error@+1 {{qualified name 'cf' does not correspond to any declaration nominable in 'S<C>'}}
 template <class C> int& S<C>::cf() const { static int i; return i; }

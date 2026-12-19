@@ -12,11 +12,11 @@ struct K {
 };
 
 template <class T>
-// expected-error@+1 {{class or namespace has no member named 'd'}}
+// expected-error@+1 {{qualified name 'd' does not correspond to any declaration nominable in 'K<T>'}}
 auto K<T>::d() -> decltype(sizeof(*this), void()) {}
 
 template <class T>
-// expected-error@+1 {{class or namespace has no member named 's'}}
+// expected-error@+1 {{qualified name 's' does not correspond to any declaration nominable in 'K<T>'}}
 auto K<T>::s() -> decltype(sizeof(*this)) {
   return 0;
 }

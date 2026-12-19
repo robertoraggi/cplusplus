@@ -1129,8 +1129,10 @@ auto template_declaration_of(Symbol* symbol) -> TemplateDeclarationAST* {
 
 auto template_parameter_depth_of(Symbol* symbol) -> int {
   for (auto current = symbol; current; current = current->parent()) {
-    if (auto templateDecl = template_declaration_of(current))
-      return templateDecl->depth;
+    auto templateDecl = template_declaration_of(current);
+    if (!templateDecl) continue;
+    if (templateDecl->symbol->isExplicitTemplateSpecialization()) continue;
+    return templateDecl->depth;
   }
   return -1;
 }
@@ -2747,6 +2749,21 @@ auto ClassSymbol::visibleConversionFunctions() const
     result.push_back(declaration.function);
   }
   return result;
+}
+
+auto ClassSymbol::enclosingClassTemplates() -> std::vector<ClassSymbol*> {
+  std::vector<ClassSymbol*> classTemplates;
+  auto isExplicitlySpecialized = false;
+  for (auto current = this; current; current = current->enclosingClass()) {
+    if (current->isExplicitSpecialization()) {
+      isExplicitlySpecialized = true;
+    } else if (current->canonical()->isTemplatePattern()) {
+      classTemplates.push_back(current);
+    } else if (current->isSpecialization() && !isExplicitlySpecialized) {
+      classTemplates.push_back(current);
+    }
+  }
+  return classTemplates;
 }
 
 auto ClassSymbol::prospectiveDestructors() const
