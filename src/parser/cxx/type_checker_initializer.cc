@@ -764,8 +764,8 @@ auto TypeChecker::check_member_initialization(FieldSymbol* field,
 void TypeChecker::check_condition_declaration(ConditionExpressionAST* ast) {
   auto var = ast->symbol;
   if (!var) return;
-  InitDeclaratorChecker{*this}.checkVariable(var, ast->initializer,
-                                             var->location());
+  InitDeclaratorChecker{*this}.checkVariable(
+      var, ast->initializer, var->location(), var->typeSpecifier());
 
   ast->type = unit_->typeTraits().remove_reference(var->type());
   ast->valueCategory = ValueCategory::kLValue;

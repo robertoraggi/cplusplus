@@ -5188,6 +5188,11 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   if (symbol->canonical() == symbol) mergeWithLanguageLinkageEntity(symbol);
   recordCLanguageLinkageEntity(symbol->canonical());
 
+  if (speculationDepth_) {
+    auto count = targetScope->members().size();
+    recordSpeculativeMutation(
+        [targetScope, count] { targetScope->truncate(count); });
+  }
   targetScope->addSymbol(symbol);
   assignDiscriminator(symbol);
 
