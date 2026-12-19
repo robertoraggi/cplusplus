@@ -722,7 +722,7 @@ constexpr int InjectedClassNameSymbolSlotBase = BaseClassSymbolSlotBase + 2;
 
 constexpr int ClassSymbolSlotBase = InjectedClassNameSymbolSlotBase + 1;
 
-constexpr int EnumSymbolSlotBase = ClassSymbolSlotBase + 71;
+constexpr int EnumSymbolSlotBase = ClassSymbolSlotBase + 72;
 
 constexpr int ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 
@@ -732,7 +732,7 @@ constexpr int OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
 
 constexpr int LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 
-constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 8;
+constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 12;
 
 constexpr int TemplateParametersSymbolSlotBase =
     FunctionParametersSymbolSlotBase + 1;
@@ -7842,21 +7842,27 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->closureInitializerOwner())));
+          static_cast<const ::cxx::Symbol*>(self->closureLambda())));
     }
     case ClassSymbolSlotBase + 66: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->definingPattern())));
+          static_cast<const ::cxx::Symbol*>(self->closureInitializerOwner())));
     }
     case ClassSymbolSlotBase + 67: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->instantiationTemplate())));
+          static_cast<const ::cxx::Symbol*>(self->definingPattern())));
     }
     case ClassSymbolSlotBase + 68: {
+      auto self = static_cast<const ::cxx::ClassSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->instantiationTemplate())));
+    }
+    case ClassSymbolSlotBase + 69: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(
@@ -8401,6 +8407,29 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(self->closureType())));
+    }
+    case LambdaSymbolSlotBase + 8: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->enclosingLambda())));
+    }
+    case LambdaSymbolSlotBase + 9: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->containingFunction())));
+    }
+    case LambdaSymbolSlotBase + 10: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Type*>(self->thisType())));
+    }
+    case LambdaSymbolSlotBase + 11: {
+      auto self = static_cast<const ::cxx::LambdaSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->isThisOdrUsable());
     }
     case FunctionParametersSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::FunctionParametersSymbol*>(
@@ -10605,14 +10634,14 @@ auto readSymbolSize(std::intptr_t handle, std::intptr_t unit, int slot) -> int {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(self->templateFriendships()));
     }
-    case ClassSymbolSlotBase + 69: {
+    case ClassSymbolSlotBase + 70: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(expand_template_arguments(
           class_template_arguments(reinterpret_cast<TranslationUnit*>(unit),
                                    const_cast<ClassSymbol*>(self)))));
     }
-    case ClassSymbolSlotBase + 70: {
+    case ClassSymbolSlotBase + 71: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size([&] {
@@ -11030,7 +11059,7 @@ auto readSymbolItem(std::intptr_t handle, std::intptr_t unit, int slot,
 auto readSymbolItemString(std::intptr_t handle, std::intptr_t unit, int slot,
                           int index) -> std::string {
   switch (slot) {
-    case ClassSymbolSlotBase + 70: {
+    case ClassSymbolSlotBase + 71: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = [&] {
@@ -12488,7 +12517,7 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
         return result;
       }();
     }
-    case ClassSymbolSlotBase + 69: {
+    case ClassSymbolSlotBase + 70: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = expand_template_arguments(

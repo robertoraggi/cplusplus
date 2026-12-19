@@ -1626,6 +1626,8 @@ class ClassSymbol final : public ScopeSymbol,
 
   [[nodiscard]] auto functionCallOperator() const -> FunctionSymbol*;
 
+  [[nodiscard]] auto closureLambda() const -> LambdaSymbol*;
+
   [[nodiscard]] auto closureInitializerOwner() const -> Symbol*;
   void setClosureInitializerOwner(Symbol* owner);
 
@@ -2137,9 +2139,30 @@ class LambdaSymbol final : public ScopeSymbol {
   }
   void setClosureType(ClassSymbol* closureType) { closureType_ = closureType; }
 
+  [[nodiscard]] auto enclosingLambda() const -> LambdaSymbol* {
+    return enclosingLambda_;
+  }
+  void setEnclosingLambda(LambdaSymbol* lambda) { enclosingLambda_ = lambda; }
+
+  [[nodiscard]] auto containingFunction() const -> FunctionSymbol* {
+    return containingFunction_;
+  }
+  void setContainingFunction(FunctionSymbol* function) {
+    containingFunction_ = function;
+  }
+
+  [[nodiscard]] auto thisType() const -> const Type* { return thisType_; }
+  void setThisType(const Type* type) { thisType_ = type; }
+
+  [[nodiscard]] auto isThisOdrUsable() const -> bool;
+  void setThisOdrUsable(bool isThisOdrUsable);
+
  private:
   ClassSymbol* closureType_ = nullptr;
   LambdaExpressionAST* declaration_ = nullptr;
+  LambdaSymbol* enclosingLambda_ = nullptr;
+  FunctionSymbol* containingFunction_ = nullptr;
+  const Type* thisType_ = nullptr;
 
   union {
     std::uint32_t flags_{};
@@ -2150,6 +2173,7 @@ class LambdaSymbol final : public ScopeSymbol {
       std::uint32_t isStatic_ : 1;
       std::uint32_t isTemplate_ : 1;
       std::uint32_t isInTemplate_ : 1;
+      std::uint32_t isThisOdrUsable_ : 1;
     };
   };
 };

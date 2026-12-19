@@ -866,9 +866,28 @@ auto namespace_scope_of(Symbol* symbol) -> ScopeSymbol* {
   return parent;
 }
 
+namespace {
+struct ClosureContainingFunction {
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const
+      -> FunctionSymbol* {
+    auto lambda = classSymbol->closureLambda();
+    return lambda ? lambda->containingFunction() : nullptr;
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> FunctionSymbol* {
+    return nullptr;
+  }
+};
+}  // namespace
+
 auto Symbol::enclosingFunction() const -> FunctionSymbol* {
+  if (auto function =
+          visit(ClosureContainingFunction{}, const_cast<Symbol*>(this)))
+    return function;
   for (auto scope = parent(); scope; scope = scope->parent()) {
     if (auto func = symbol_cast<FunctionSymbol>(scope)) return func;
+    if (auto function = visit(ClosureContainingFunction{}, scope))
+      return function;
     auto lambda = symbol_cast<LambdaSymbol>(scope);
     if (!lambda || !lambda->closureType()) continue;
     if (auto callOperator = lambda->closureType()->functionCallOperator())
@@ -3060,6 +3079,12 @@ auto ClassSymbol::functionCallOperator() const -> FunctionSymbol* {
   });
 }
 
+auto ClassSymbol::closureLambda() const -> LambdaSymbol* {
+  if (!isClosureType()) return nullptr;
+  auto lambda = ast_cast<LambdaExpressionAST>(declaration());
+  return lambda ? lambda->symbol : nullptr;
+}
+
 void ClassSymbol::setCapturedThisField(FieldSymbol* capturedThisField) {
   capturedThisField_ = capturedThisField;
 }
@@ -3667,6 +3692,12 @@ auto LambdaSymbol::isInTemplate() const -> bool { return isInTemplate_; }
 
 void LambdaSymbol::setInTemplate(bool isInTemplate) {
   isInTemplate_ = isInTemplate;
+}
+
+auto LambdaSymbol::isThisOdrUsable() const -> bool { return isThisOdrUsable_; }
+
+void LambdaSymbol::setThisOdrUsable(bool isThisOdrUsable) {
+  isThisOdrUsable_ = isThisOdrUsable;
 }
 
 FunctionParametersSymbol::FunctionParametersSymbol(ScopeSymbol* enclosingScope)

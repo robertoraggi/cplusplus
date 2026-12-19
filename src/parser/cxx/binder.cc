@@ -180,6 +180,27 @@ namespace {
   return scope;
 }
 
+struct LambdaOfScope {
+  [[nodiscard]] auto operator()(LambdaSymbol* lambda) const -> LambdaSymbol* {
+    return lambda;
+  }
+
+  [[nodiscard]] auto operator()(ClassSymbol* classSymbol) const
+      -> LambdaSymbol* {
+    return classSymbol->closureLambda();
+  }
+
+  [[nodiscard]] auto operator()(FunctionSymbol* function) const
+      -> LambdaSymbol* {
+    auto closure = symbol_cast<ClassSymbol>(function->parent());
+    return closure ? (*this)(closure) : nullptr;
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> LambdaSymbol* {
+    return nullptr;
+  }
+};
+
 }  // namespace
 
 Binder::InitializerGuard::InitializerGuard(Binder* binder, Symbol* owner)
@@ -715,6 +736,17 @@ auto Binder::functionParameterScope(ScopeSymbol* scope) const -> ScopeSymbol* {
   if (scope && scope == functionBodyScope_ && functionOfBody(scope))
     return scope;
   if (auto body = functionBodyBlock(scope)) return body->parent();
+  return nullptr;
+}
+
+auto Binder::functionWhoseBodyContains(ScopeSymbol* scope) const
+    -> FunctionSymbol* {
+  for (auto current = scope; current && !current->isClassOrNamespace();
+       current = current->parent()) {
+    if (current == functionBodyScope_) return functionOfBody(current);
+    if (!symbol_cast<BlockSymbol>(current)) continue;
+    if (auto function = functionOfBody(current->parent())) return function;
+  }
   return nullptr;
 }
 
@@ -2459,21 +2491,90 @@ void Binder::bind(DeductionGuideAST* ast,
   primaryTemplate->addDeductionGuide(symbol);
 }
 
+auto Binder::delimitsFunctionScope(ScopeSymbol* scope) -> bool {
+  if (scope->isFunction() || scope->isLambda()) return true;
+  return scope->isClassOrNamespace();
+}
+
+auto Binder::enclosingFunctionScope(ScopeSymbol* scope) -> ScopeSymbol* {
+  while (scope && !delimitsFunctionScope(scope)) scope = scope->parent();
+  return scope;
+}
+
+auto Binder::enclosingLambda(ScopeSymbol* scope) -> LambdaSymbol* {
+  auto functionScope = enclosingFunctionScope(scope);
+  if (!functionScope) return nullptr;
+  return visit(LambdaOfScope{}, functionScope);
+}
+
+void Binder::recordLambdaContext(LambdaSymbol* lambda) {
+  auto context = lambda->parent();
+  auto functionScope = enclosingFunctionScope(context);
+  if (functionScope)
+    lambda->setEnclosingLambda(visit(LambdaOfScope{}, functionScope));
+  lambda->setContainingFunction(functionWhoseBodyContains(context));
+  lambda->setThisType(enclosingThisType(context));
+  lambda->setThisOdrUsable(isThisOdrUsable(context));
+}
+
+auto Binder::introducingFunctionScope(Symbol* entity) -> Symbol* {
+  auto functionScope = enclosingFunctionScope(entity->parent());
+  if (!functionScope) return nullptr;
+  if (auto lambda = visit(LambdaOfScope{}, functionScope)) return lambda;
+  return functionScope;
+}
+
+auto Binder::isThisOdrUsable(ScopeSymbol* scope) -> bool {
+  auto capturesThis = [](LambdaExpressionAST* lambda) {
+    if (lambda->captureDefault != TokenKind::T_EOF_SYMBOL) return true;
+    for (auto capture : ListView{lambda->captureList}) {
+      if (ast_cast<ThisLambdaCaptureAST>(capture)) return true;
+      if (ast_cast<DerefThisLambdaCaptureAST>(capture)) return true;
+    }
+    return false;
+  };
+
+  auto lambda = enclosingLambda(scope);
+  if (!lambda) return true;
+  if (!capturesThis(lambda->declaration())) return false;
+  return lambda->isThisOdrUsable();
+}
+
+auto Binder::thisCaptureType(LambdaSymbol* lambda, SourceLocation loc)
+    -> const Type* {
+  auto thisType = lambda->thisType();
+  if (!thisType) {
+    error(loc, "'this' cannot be captured in this context");
+    return nullptr;
+  }
+  if (lambda->isThisOdrUsable()) return thisType;
+  error(loc,
+        "'*this' cannot be implicitly captured in a lambda with no "
+        "capture-default specified");
+  return nullptr;
+}
+
 auto Binder::lookupCaptureName(ScopeSymbol* scope, const Name* name)
     -> Symbol* {
-  auto enclosingClosureCaptureField = [](ScopeSymbol* enclosingScope,
-                                         const Name* name) -> FieldSymbol* {
-    auto lambda = symbol_cast<LambdaSymbol>(enclosingScope);
-    if (!lambda || !lambda->closureType()) return nullptr;
-    for (auto candidate : lambda->closureType()->find(name)) {
+  auto captureMember = [name](LambdaSymbol* lambda) -> FieldSymbol* {
+    auto closure = lambda->closureType();
+    if (!closure) return nullptr;
+    for (auto candidate : closure->find(name)) {
       if (auto field = symbol_cast<FieldSymbol>(candidate)) return field;
     }
     return nullptr;
   };
 
-  for (auto current = scope; current; current = current->parent()) {
-    if (auto field = enclosingClosureCaptureField(current, name)) return field;
-    for (auto candidate : current->find(name)) return candidate;
+  for (auto current = scope; current;) {
+    auto lambda = visit(LambdaOfScope{}, current);
+    if (!lambda) {
+      for (auto candidate : current->find(name)) return candidate;
+      current = current->parent();
+      continue;
+    }
+    if (auto field = captureMember(lambda)) return field;
+    for (auto candidate : lambda->find(name)) return candidate;
+    current = lambda->parent();
   }
   return nullptr;
 }
@@ -2508,47 +2609,55 @@ auto Binder::checkCapturedEntity(Symbol* symbol, const Identifier* identifier,
 
 auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
   if (unit_->isDefaultArgument()) return nullptr;
-  for (auto current = scope; current; current = current->parent()) {
-    if (auto parameters = symbol_cast<FunctionParametersSymbol>(current);
-        parameters && !symbol_cast<FunctionSymbol>(parameters->parent()) &&
-        !symbol_cast<LambdaSymbol>(parameters->parent())) {
-      if (auto cls = parameters->enclosingClass())
-        return control()->getPointerType(
-            traits.add_cv(cls->type(), parameters->cvQualifiers()));
-    }
-
-    auto function = symbol_cast<FunctionSymbol>(current);
-    if (function && !is_class_member(function)) return nullptr;
-    auto classSymbol = symbol_cast<ClassSymbol>(
-        function ? function->parent() : static_cast<Symbol*>(current));
-    if (!classSymbol) continue;
-
-    if (classSymbol->isClosureType()) {
-      auto capture = classSymbol->capturedThisField();
-      if (!capture) continue;
-      auto type = capture->type();
-      if (traits.is_pointer(type)) return type;
-      if (auto call = classSymbol->functionCallOperator()) {
-        if (auto callType = type_cast<FunctionType>(call->type()))
-          type = traits.add_cv(type, callType->cvQualifiers());
-      }
-      return control()->getPointerType(type);
-    }
-
-    if (!function) {
-      auto field = unit_->defaultMemberInitializerField();
-      if (!field || field->parent() != classSymbol) return nullptr;
-      return control()->getPointerType(classSymbol->type());
-    }
-
-    if (function->isStatic() || function->hasExplicitObjectParameter())
-      return nullptr;
-
-    auto functionType = type_cast<FunctionType>(function->type());
-    auto cv = functionType ? functionType->cvQualifiers() : CvQualifiers::kNone;
-    return control()->getPointerType(traits.add_cv(classSymbol->type(), cv));
+  FunctionParametersSymbol* declarator = nullptr;
+  auto functionScope = scope;
+  for (; functionScope && !delimitsFunctionScope(functionScope);
+       functionScope = functionScope->parent()) {
+    if (auto parameters = symbol_cast<FunctionParametersSymbol>(functionScope))
+      declarator = parameters;
   }
-  return nullptr;
+  if (!functionScope) return nullptr;
+
+  if (auto lambda = visit(LambdaOfScope{}, functionScope))
+    return lambdaThisType(lambda);
+
+  if (auto function = symbol_cast<FunctionSymbol>(functionScope))
+    return memberFunctionThisType(function);
+
+  auto classSymbol = symbol_cast<ClassSymbol>(functionScope);
+  if (!classSymbol) return nullptr;
+
+  if (declarator)
+    return control()->getPointerType(
+        traits.add_cv(classSymbol->type(), declarator->cvQualifiers()));
+
+  auto field = unit_->defaultMemberInitializerField();
+  if (!field || field->parent() != classSymbol) return nullptr;
+  return control()->getPointerType(classSymbol->type());
+}
+
+auto Binder::lambdaThisType(LambdaSymbol* lambda) -> const Type* {
+  auto closure = lambda->closureType();
+  auto capture = closure ? closure->capturedThisField() : nullptr;
+  if (!capture) return lambda->thisType();
+  auto type = capture->type();
+  if (traits.is_pointer(type)) return type;
+  if (auto call = closure->functionCallOperator()) {
+    if (auto callType = type_cast<FunctionType>(call->type()))
+      type = traits.add_cv(type, callType->cvQualifiers());
+  }
+  return control()->getPointerType(type);
+}
+
+auto Binder::memberFunctionThisType(FunctionSymbol* function) -> const Type* {
+  if (!is_class_member(function)) return nullptr;
+  if (function->isStatic() || function->hasExplicitObjectParameter())
+    return nullptr;
+  auto classSymbol = symbol_cast<ClassSymbol>(function->parent());
+  if (!classSymbol) return nullptr;
+  auto functionType = type_cast<FunctionType>(function->type());
+  auto cv = functionType ? functionType->cvQualifiers() : CvQualifiers::kNone;
+  return control()->getPointerType(traits.add_cv(classSymbol->type(), cv));
 }
 
 namespace {
@@ -3548,6 +3657,7 @@ void Binder::bind(LambdaExpressionAST* ast) {
   symbol->setDeclaration(ast);
 
   symbol->setInTemplate(inTemplate());
+  recordLambdaContext(symbol);
 
   setScope(symbol);
 }
@@ -3658,15 +3768,6 @@ namespace {
 
 enum class CaptureMode { kNone, kCopy, kReference };
 
-[[nodiscard]] auto lambdaExpressionOf(ScopeSymbol* scope)
-    -> LambdaExpressionAST* {
-  if (auto lambda = symbol_cast<LambdaSymbol>(scope))
-    return lambda->declaration();
-  auto closure = symbol_cast<ClassSymbol>(scope);
-  if (!closure || !closure->isClosureType()) return nullptr;
-  return ast_cast<LambdaExpressionAST>(closure->declaration());
-}
-
 [[nodiscard]] auto captureMode(LambdaExpressionAST* lambda, Symbol* entity)
     -> CaptureMode {
   for (auto capture : ListView{lambda->captureList}) {
@@ -3701,39 +3802,44 @@ enum class CaptureMode { kNone, kCopy, kReference };
 
 auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
     -> CopyCapture {
-  CopyCapture innermost;
   FunctionParametersSymbol* parameters = nullptr;
-  FunctionSymbol* callOperator = nullptr;
   bool passedTemplateParameters = false;
-  for (auto symbol = scope; symbol; symbol = symbol->parent()) {
-    if (auto lambda = lambdaExpressionOf(symbol)) {
-      auto mode = captureMode(lambda, entity);
-      if (mode == CaptureMode::kNone) return {};
-      if (mode == CaptureMode::kCopy && !innermost.lambda) {
-        innermost.lambda = lambda;
-        innermost.callOperator = callOperator;
-        innermost.inTemplateHead =
-            passedTemplateParameters &&
-            (!parameters || parameters != clauseParameters(lambda));
-      }
-      if (lambda->symbol == entity->parent()) return innermost;
-      parameters = nullptr;
-      callOperator = nullptr;
-      passedTemplateParameters = false;
-      continue;
-    }
-    if (symbol == entity->parent()) return innermost;
-    if (symbol_cast<TemplateParametersSymbol>(symbol)) {
+  auto functionScope = scope;
+  for (; functionScope && !delimitsFunctionScope(functionScope);
+       functionScope = functionScope->parent()) {
+    if (functionScope == entity->parent()) return {};
+    if (symbol_cast<TemplateParametersSymbol>(functionScope)) {
       passedTemplateParameters = true;
     } else if (auto functionParameters =
-                   symbol_cast<FunctionParametersSymbol>(symbol)) {
+                   symbol_cast<FunctionParametersSymbol>(functionScope)) {
       parameters = functionParameters;
-    } else if (auto function = symbol_cast<FunctionSymbol>(symbol);
-               function && traits.is_closure_type(function->parent())) {
-      callOperator = function;
-    } else if (symbol->isFunction() || symbol->isClass()) {
-      return {};
     }
+  }
+  if (!functionScope) return {};
+
+  auto introducer = introducingFunctionScope(entity);
+  CopyCapture innermost;
+  auto callOperator = symbol_cast<FunctionSymbol>(functionScope);
+  auto lambda = visit(LambdaOfScope{}, functionScope);
+  for (; lambda; lambda = lambda->enclosingLambda()) {
+    if (lambda == introducer && entity->parent() != lambda) return innermost;
+    auto expression = lambda->declaration();
+    auto mode = captureMode(expression, entity);
+    if (mode == CaptureMode::kNone) return {};
+    if (mode == CaptureMode::kCopy && !innermost.lambda) {
+      innermost.lambda = expression;
+      innermost.callOperator = callOperator;
+      innermost.inTemplateHead =
+          passedTemplateParameters &&
+          (!parameters || parameters != clauseParameters(expression));
+    }
+    if (entity->parent() == lambda) return innermost;
+    if (!lambda->enclosingLambda() &&
+        lambda->containingFunction() == introducer)
+      return innermost;
+    callOperator = lambda->containingFunction();
+    parameters = nullptr;
+    passedTemplateParameters = false;
   }
   return {};
 }
@@ -3917,11 +4023,8 @@ void Binder::complete(LambdaExpressionAST* ast) {
         ref->initializer = capture.initializer;
         ref->symbol = capture.field;
       } else if (auto th = ast_cast<ThisLambdaCaptureAST>(captureNode)) {
-        auto thisType = enclosingThisType(parentScope);
-        if (!thisType) {
-          error(captureLoc, "'this' cannot be captured in this context");
-          continue;
-        }
+        auto thisType = thisCaptureType(ast->symbol, captureLoc);
+        if (!thisType) continue;
 
         auto capture =
             captureThis(classSymbol, thisType, parentScope, th->thisLoc);
@@ -3929,11 +4032,8 @@ void Binder::complete(LambdaExpressionAST* ast) {
         th->symbol = capture.field;
       } else if (auto deref =
                      ast_cast<DerefThisLambdaCaptureAST>(captureNode)) {
-        auto thisType = enclosingThisType(parentScope);
-        if (!thisType) {
-          error(captureLoc, "'this' cannot be captured in this context");
-          continue;
-        }
+        auto thisType = thisCaptureType(ast->symbol, captureLoc);
+        if (!thisType) continue;
         auto capture = captureThis(classSymbol, thisType, parentScope,
                                    deref->thisLoc, deref->starLoc);
         deref->initializer = capture.initializer;
@@ -4258,7 +4358,7 @@ void Binder::completeLambdaBody(LambdaExpressionAST* ast) {
       (ast->captureDefault == TokenKind::T_AMP ||
        ast->captureDefault == TokenKind::T_EQUAL) &&
       usesImplicitThis(ast->statement)) {
-    if (auto thisType = enclosingThisType(ast->symbol->parent())) {
+    if (auto thisType = ast->symbol->thisType()) {
       auto capture =
           addImplicitThisCapture(classSymbol, thisType, ast->lbracketLoc);
 
