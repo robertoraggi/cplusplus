@@ -799,6 +799,21 @@ auto Binder::declareEnum(const Name* name, SourceLocation location,
   if (invalidUnderlyingType || !isValidDeclaration)
     return newEnumeration(name, location, head, false);
 
+  if (auto templateParameters = symbol_cast<TemplateParametersSymbol>(scope());
+      templateParameters && !qualifyingScope) {
+    if (templateParameters->isExplicitTemplateSpecialization()) {
+      error(location,
+            "an explicit specialization of an enumeration shall be a member "
+            "enumeration of a class template");
+    } else {
+      error(location,
+            "the declaration in a template-declaration shall define a member "
+            "enumeration of a class template or of a class nested within a "
+            "class template");
+    }
+    return newEnumeration(name, location, head, false);
+  }
+
   if (!name) return newEnumeration(name, location, head, true);
 
   if (qualifyingScope &&
@@ -933,7 +948,7 @@ auto Binder::newEnumeration(const Name* name, SourceLocation location,
 
   symbol->setName(name);
   if (!addToScope) return symbol;
-  scope()->addSymbol(symbol);
+  enclosingScope->addSymbol(symbol);
   assignDiscriminator(symbol);
   recordStandardLibraryType(symbol);
   return symbol;
@@ -1037,13 +1052,27 @@ void Binder::bind(OpaqueEnumDeclarationAST* ast,
     error(location,
           "opaque declaration of an unscoped enumeration requires an "
           "underlying type");
-  if (ast->nestedNameSpecifier)
-    error(location,
-          "opaque enumeration declaration cannot have a qualified name");
+  ScopeSymbol* qualifyingScope = nullptr;
+  if (ast->nestedNameSpecifier) {
+    auto templateParameters = symbol_cast<TemplateParametersSymbol>(scope());
+    if (!templateParameters ||
+        !templateParameters->isExplicitTemplateSpecialization()) {
+      error(location,
+            "opaque enumeration declaration cannot have a qualified name");
+    } else {
+      qualifyingScope =
+          symbol_cast<ScopeSymbol>(ast->nestedNameSpecifier->symbol);
+      if (!qualifyingScope)
+        (void)rejectsUnresolvedNestedNameSpecifier(ast->nestedNameSpecifier);
+    }
+  }
+  const auto isValidDeclaration =
+      !missingUnscopedBase &&
+      (!ast->nestedNameSpecifier || qualifyingScope != nullptr);
   ast->symbol = declareEnum(get_name(control(), ast->unqualifiedId), location,
                             underlyingType, ast->classLoc && isCxx(),
                             ast->typeSpecifierList != nullptr, false,
-                            !missingUnscopedBase && !ast->nestedNameSpecifier);
+                            isValidDeclaration, qualifyingScope);
   applyDeclarationAttributes(ast->symbol, ast->attributeList);
 }
 
@@ -1298,6 +1327,8 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
     }
 
     if (isDeclaration && !declSpecs.isFriend) {
+      checkMemberClassSpecialization(classSymbol, declSpecs.templateHead,
+                                     location);
       auto specialized = specializeMemberClassTemplate(
           classSymbol, declSpecs.templateHead, location);
 
@@ -1589,9 +1620,13 @@ void Binder::bind(ParameterDeclarationAST* ast, const Decl& decl,
 
   ast->type = unqualified_type(parameterObjectType);
 
-  checkNonFunctionSpecifiers(decl.specs, decl.location());
+  auto parameterLoc = decl.location();
+  if (!parameterLoc) parameterLoc = ast->firstSourceLocation();
+
+  checkNonFunctionSpecifiers(decl.specs, parameterLoc);
+  checkSpecifierPlacement(decl.specs, nullptr, true, parameterLoc);
   if (decl.specs.isConstexpr && !unit_->isInstantiatingTemplate())
-    error(decl.location(), "function parameters cannot be declared constexpr");
+    error(parameterLoc, "function parameters cannot be declared constexpr");
 
   if (inTemplateParameters && !unit_->isInstantiatingTemplate())
     rejectAlignmentSpecifiers(unit_, ast->attributeList,
@@ -1608,9 +1643,6 @@ void Binder::bind(ParameterDeclarationAST* ast, const Decl& decl,
   }
 
   if (!inTemplateParameters) {
-    auto parameterLoc = decl.location();
-    if (!parameterLoc) parameterLoc = ast->firstSourceLocation();
-
     const auto isFirstParameter = scope_->members().empty();
 
     if (ast->isThisIntroduced && !isFirstParameter) {
@@ -2317,6 +2349,9 @@ void Binder::bind(TemplateTypeParameterAST* ast, int index, int depth) {
 void Binder::bind(ConceptDefinitionAST* ast) {
   auto templateParameters = currentTemplateParameters();
 
+  if (!admitsDeclarationKeyword(scope_, false, TokenKind::T_CONCEPT))
+    reportMisplacedSpecifier(ast->conceptLoc, TokenKind::T_CONCEPT);
+
   auto symbol =
       control()->newConceptSymbol(declaringScope(), ast->identifierLoc);
   symbol->setName(ast->identifier);
@@ -2450,6 +2485,7 @@ auto Binder::checkCapturedEntity(Symbol* symbol, const Identifier* identifier,
 }
 
 auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
+  if (unit_->isDefaultArgument()) return nullptr;
   for (auto current = scope; current; current = current->parent()) {
     if (auto parameters = symbol_cast<FunctionParametersSymbol>(current);
         parameters && !symbol_cast<FunctionSymbol>(parameters->parent()) &&
@@ -2460,12 +2496,10 @@ auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
     }
 
     auto function = symbol_cast<FunctionSymbol>(current);
+    if (function && !is_class_member(function)) return nullptr;
     auto classSymbol = symbol_cast<ClassSymbol>(
         function ? function->parent() : static_cast<Symbol*>(current));
-    if (!classSymbol) {
-      if (function) return nullptr;
-      continue;
-    }
+    if (!classSymbol) continue;
 
     if (classSymbol->isClosureType()) {
       auto capture = classSymbol->capturedThisField();
@@ -2479,7 +2513,11 @@ auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
       return control()->getPointerType(type);
     }
 
-    if (!function) return control()->getPointerType(classSymbol->type());
+    if (!function) {
+      auto field = unit_->defaultMemberInitializerField();
+      if (!field || field->parent() != classSymbol) return nullptr;
+      return control()->getPointerType(classSymbol->type());
+    }
 
     if (function->isStatic() || function->hasExplicitObjectParameter())
       return nullptr;
@@ -4439,6 +4477,7 @@ auto Binder::declareTypedef(DeclaratorAST* declarator, const Decl& decl)
   auto targetScope = declaringScope();
   checkDeclarationSpecifiers(decl.specs, decl.location());
   auto symbol = control()->newTypeAliasSymbol(targetScope, decl.location());
+  checkSpecifierPlacement(decl.specs, symbol, false, decl.location());
   applyAccessSpecifier(symbol);
   symbol->setName(name);
   symbol->setType(type);
@@ -4852,6 +4891,7 @@ auto Binder::declareField(DeclaratorAST* declarator, const Decl& decl)
   fieldSymbol->setName(name);
   fieldSymbol->setType(type);
   fieldSymbol->setMutable(decl.specs.isMutable);
+  checkSpecifierPlacement(decl.specs, fieldSymbol, false, decl.location());
   if (!fieldSymbol->isStatic() && !unit_->isInstantiatingTemplate())
     checkNonStaticDataMemberType(type, decl.location());
   if (declaresVariableLengthArray(declarator, type))
@@ -5139,6 +5179,7 @@ auto Binder::declareVariable(DeclaratorAST* declarator, const Decl& decl,
   applySpecifiers(symbol, decl.specs);
   checkNonFunctionSpecifiers(decl.specs, decl.location());
   checkConstinitStorage(decl.specs, symbol, decl.location());
+  checkSpecifierPlacement(decl.specs, symbol, false, decl.location());
   symbol->setName(name);
   symbol->setType(type);
   auto traits = unit_->typeTraits();
@@ -5518,6 +5559,93 @@ void Binder::reportFunctionSpecifierOutsideFunctionDeclaration(
     SourceLocation location, std::string_view specifier) {
   error(location, std::format("'{}' can be used only in a function declaration",
                               specifier));
+}
+
+auto Binder::admitsDeclarationKeyword(ScopeSymbol* scope,
+                                      bool parameterDeclaration,
+                                      TokenKind keyword) const -> bool {
+  if (!scope || isC()) return true;
+  const auto parameter = parameterDeclaration || scope->isFunctionParameters();
+  auto templateParameters = symbol_cast<TemplateParametersSymbol>(scope);
+  const auto templated =
+      !parameter && templateParameters &&
+      !templateParameters->isExplicitTemplateSpecialization();
+  auto declarationScope = scope;
+  while (!parameter && declarationScope->isTemplateParameters())
+    declarationScope = declarationScope->parent();
+  switch (keyword) {
+    case TokenKind::T_FRIEND:
+    case TokenKind::T_MUTABLE:
+    case TokenKind::T_VIRTUAL:
+      return declarationScope->isClass();
+    case TokenKind::T_EXPLICIT:
+    case TokenKind::T_INLINE:
+      return declarationScope->isClass() || declarationScope->isNamespace();
+    case TokenKind::T_EXTERN:
+      return declarationScope->isNamespace() || declarationScope->isBlock();
+    case TokenKind::T_CONCEPT:
+      return declarationScope->isNamespace();
+    case TokenKind::T_TYPEDEF:
+      return !parameter && !templated;
+    case TokenKind::T_STATIC:
+    case TokenKind::T_THREAD_LOCAL:
+    case TokenKind::T_CONSTEXPR:
+    case TokenKind::T_CONSTEVAL:
+    case TokenKind::T_CONSTINIT:
+      return !parameter;
+    default:
+      return true;
+  }
+}
+
+auto Binder::admitsSpecifierOn(Symbol* declared, TokenKind keyword) const
+    -> bool {
+  if (!declared) return true;
+  switch (keyword) {
+    case TokenKind::T_THREAD_LOCAL:
+      return traits.is_variable(declared);
+    case TokenKind::T_STATIC:
+      return !traits.is_function(declared) || !declaringScope()->isBlock();
+    case TokenKind::T_MUTABLE: {
+      if (!traits.is_nonstatic_data_member(declared)) return false;
+      auto type = declared->type();
+      return !traits.is_const(type) && !traits.is_reference(type);
+    }
+    default:
+      return true;
+  }
+}
+
+void Binder::checkSpecifierPlacement(const DeclSpecs& specs, Symbol* declared,
+                                     bool parameterDeclaration,
+                                     SourceLocation location) {
+  if (unit_->isInstantiatingTemplate()) return;
+
+  const std::array specifiers{
+      std::pair{specs.isFriend, TokenKind::T_FRIEND},
+      std::pair{specs.isInline, TokenKind::T_INLINE},
+      std::pair{specs.isTypedef, TokenKind::T_TYPEDEF},
+      std::pair{specs.isExtern, TokenKind::T_EXTERN},
+      std::pair{specs.isStatic, TokenKind::T_STATIC},
+      std::pair{specs.isMutable, TokenKind::T_MUTABLE},
+      std::pair{specs.threadLocalKind != ThreadLocalKind::None,
+                TokenKind::T_THREAD_LOCAL},
+      std::pair{specs.isConstinit, TokenKind::T_CONSTINIT},
+  };
+
+  for (auto [specified, keyword] : specifiers) {
+    if (!specified) continue;
+    if (admitsDeclarationKeyword(scope_, parameterDeclaration, keyword) &&
+        admitsSpecifierOn(declared, keyword))
+      continue;
+    reportMisplacedSpecifier(location, keyword);
+  }
+}
+
+void Binder::reportMisplacedSpecifier(SourceLocation location,
+                                      TokenKind keyword) {
+  error(location, std::format("'{}' cannot appear in this declaration",
+                              Token::spell(keyword)));
 }
 
 void Binder::checkConstinitStorage(const DeclSpecs& specs, Symbol* symbol,

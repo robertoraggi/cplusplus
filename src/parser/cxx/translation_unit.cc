@@ -232,7 +232,8 @@ TranslationUnit::DeferredInitializerScope::DeferredInitializerScope(
       kind_(kind),
       savedFrame_(std::exchange(unit->immediateEscalationFrame_,
                                 unit->pendingImmediateEscalations_.size())),
-      saved_(unit->deferredInitializer_) {
+      saved_(unit->deferredInitializer_),
+      savedField_(unit->defaultMemberInitializerField_) {
   if (kind_ != DeferredInitializer::kNone) unit_->deferredInitializer_ = kind_;
 }
 
@@ -242,7 +243,7 @@ TranslationUnit::DeferredInitializerScope::DeferredInitializerScope(
   if (auto field = symbol_cast<FieldSymbol>(entity)) {
     if (!field->isStatic()) {
       kind_ = DeferredInitializer::kDefaultMemberInitializer;
-      field_ = field;
+      unit_->defaultMemberInitializerField_ = field;
     } else {
       kind_ = DeferredInitializer::kVariable;
     }
@@ -265,12 +266,15 @@ TranslationUnit::DeferredInitializerScope::~DeferredInitializerScope() {
       !unit_->defersImmediateEscalationToOwner()) {
     if (pending.size() > frame) {
       if (parameter_) parameter_->setImmediateEscalatingDefaultArgument(true);
-      if (field_) field_->setImmediateEscalatingInitializer(true);
+      if (kind_ == DeferredInitializer::kDefaultMemberInitializer)
+        unit_->defaultMemberInitializerField_
+            ->setImmediateEscalatingInitializer(true);
     }
     pending.resize(frame);
   }
   unit_->immediateEscalationFrame_ = savedFrame_;
   unit_->deferredInitializer_ = saved_;
+  unit_->defaultMemberInitializerField_ = savedField_;
 }
 
 void TranslationUnit::warning(SourceLocation loc, std::string message) const {

@@ -384,6 +384,12 @@ class Binder {
 
   void checkNonFunctionSpecifiers(const DeclSpecs& specs,
                                   SourceLocation location);
+  [[nodiscard]] auto admitsDeclarationKeyword(ScopeSymbol* scope,
+                                              bool parameterDeclaration,
+                                              TokenKind keyword) const -> bool;
+  void checkSpecifierPlacement(const DeclSpecs& specs, Symbol* declared,
+                               bool parameterDeclaration,
+                               SourceLocation location);
   void reportFunctionSpecifierOutsideFunctionDeclaration(
       SourceLocation location, std::string_view specifier);
   void checkConstinitStorage(const DeclSpecs& specs, Symbol* symbol,
@@ -911,6 +917,10 @@ class Binder {
   }
 
  private:
+  [[nodiscard]] auto admitsSpecifierOn(Symbol* declared,
+                                       TokenKind keyword) const -> bool;
+  void reportMisplacedSpecifier(SourceLocation location, TokenKind keyword);
+
   void declareInitCapturesInLambdaScope(LambdaExpressionAST* ast);
 
   void bindSimpleCaptures(LambdaExpressionAST* ast);
@@ -945,6 +955,10 @@ class Binder {
   [[nodiscard]] auto specializeMemberClassTemplate(
       ClassSymbol* declared, TemplateDeclarationAST* templateHead,
       SourceLocation location) -> ClassSymbol*;
+
+  void checkMemberClassSpecialization(ClassSymbol* declared,
+                                      TemplateDeclarationAST* templateHead,
+                                      SourceLocation location);
 
   [[nodiscard]] auto completeUnderlyingType(EnumSpecifierAST* ast)
       -> const Type*;

@@ -321,6 +321,14 @@ class TranslationUnit {
     return deferredInitializer_ != DeferredInitializer::kNone;
   }
 
+  [[nodiscard]] auto defaultMemberInitializerField() const -> FieldSymbol* {
+    return defaultMemberInitializerField_;
+  }
+
+  [[nodiscard]] auto isDefaultArgument() const -> bool {
+    return deferredInitializer_ == DeferredInitializer::kDefaultArgument;
+  }
+
   [[nodiscard]] auto isInstantiatedUse() const -> bool {
     return deferredInitializer_ == DeferredInitializer::kInstantiatedUse;
   }
@@ -344,10 +352,10 @@ class TranslationUnit {
    private:
     TranslationUnit* unit_;
     ParameterSymbol* parameter_ = nullptr;
-    FieldSymbol* field_ = nullptr;
     DeferredInitializer kind_;
     std::size_t savedFrame_;
     DeferredInitializer saved_;
+    FieldSymbol* savedField_;
   };
 
   [[nodiscard]] auto reportingDiagnosticsClient() const -> DiagnosticsClient* {
@@ -687,5 +695,6 @@ class TranslationUnit {
   bool discardedStatement_ = false;
   bool immediateFunctionContext_ = false;
   DeferredInitializer deferredInitializer_ = DeferredInitializer::kNone;
+  FieldSymbol* defaultMemberInitializerField_ = nullptr;
 };
 }  // namespace cxx

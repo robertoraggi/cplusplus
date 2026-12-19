@@ -83,9 +83,29 @@ class Parser final {
   struct EnclosingTemplateHeadGuard;
   struct UnevaluatedOperandGuard;
   struct ParameterClauseGuard;
+  struct EnclosingStatementGuard;
   struct CheckContext;
 
   enum class TypeNameContext { kGeneral, kTypeOnly };
+
+  struct EnclosingStatements {
+    bool iteration = false;
+    bool switchStatement = false;
+
+    [[nodiscard]] auto admits(TokenKind statement) const -> bool {
+      switch (statement) {
+        case TokenKind::T_BREAK:
+          return iteration || switchStatement;
+        case TokenKind::T_CONTINUE:
+          return iteration;
+        case TokenKind::T_CASE:
+        case TokenKind::T_DEFAULT:
+          return switchStatement;
+        default:
+          return true;
+      }
+    }
+  };
 
   struct MemberAccess {
     bool isMember;
@@ -884,9 +904,7 @@ class Parser final {
       -> bool;
   void parse_module_name(ModuleNameAST*& yyast);
   [[nodiscard]] auto parse_module_partition(ModulePartitionAST*& yyast) -> bool;
-  [[nodiscard]] auto parse_export_declaration(
-      DeclarationAST*& yyast, TemplateDeclarationAST* templateHead = nullptr)
-      -> bool;
+  [[nodiscard]] auto parse_export_declaration(DeclarationAST*& yyast) -> bool;
   [[nodiscard]] auto parse_maybe_import() -> bool;
   [[nodiscard]] auto parse_module_import_declaration(DeclarationAST*& yyast)
       -> bool;
@@ -1329,6 +1347,7 @@ class Parser final {
   TemplateDeclarationAST* abbreviatedTemplateHead_ = nullptr;
   TemplateDeclarationAST* enclosingExplicitTemplateHead_ = nullptr;
   bool didAcceptCompletionToken_ = false;
+  EnclosingStatements enclosingStatements_;
   std::unique_ptr<TopLevelDeclarationSequence> topLevelDeclarationSequence_;
   std::vector<FunctionDefinitionAST*> pendingFunctionDefinitions_;
   std::vector<PendingFieldInitializer> pendingFieldInitializers_;
