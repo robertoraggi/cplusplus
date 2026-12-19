@@ -31,9 +31,70 @@
 #include <cxx/type_checker.h>
 #include <cxx/types.h>
 
-#include <ranges>
+#include <algorithm>
 
 namespace cxx {
+
+namespace {
+
+class ConstraintOperation {
+ public:
+  [[nodiscard]] static auto of(TokenKind op)
+      -> std::optional<ConstraintOperation> {
+    if (op == TokenKind::T_AMP_AMP) return ConstraintOperation{true};
+    if (op == TokenKind::T_BAR_BAR) return ConstraintOperation{false};
+    return std::nullopt;
+  }
+
+  [[nodiscard]] auto determined() const -> bool {
+    return satisfied_ == !conjunction_;
+  }
+
+  void add(std::optional<bool> operand) {
+    if (operand == !conjunction_)
+      satisfied_ = operand;
+    else if (!operand)
+      satisfied_ = std::nullopt;
+  }
+
+  [[nodiscard]] auto satisfied() const -> std::optional<bool> {
+    return satisfied_;
+  }
+
+ private:
+  explicit ConstraintOperation(bool conjunction)
+      : conjunction_(conjunction), satisfied_(conjunction) {}
+
+  bool conjunction_;
+  std::optional<bool> satisfied_;
+};
+
+struct NamedFunctionParameters final : ASTVisitor {
+  std::vector<ParameterSymbol*> parameters;
+  std::vector<Symbol*> declared;
+
+  void visit(ParameterDeclarationAST* ast) override {
+    declared.push_back(ast->symbol);
+    ASTVisitor::visit(ast);
+  }
+
+  void add(Symbol* symbol) {
+    auto parameter = symbol_cast<ParameterSymbol>(symbol);
+    if (!parameter || std::ranges::contains(declared, parameter)) return;
+    if (std::ranges::contains(parameters, parameter)) return;
+    parameters.push_back(parameter);
+  }
+
+  void visit(IdExpressionAST* ast) override {
+    add(ast->symbol);
+    ASTVisitor::visit(ast);
+  }
+
+  void visit(SizeofPackExpressionAST* ast) override { add(ast->symbol); }
+};
+
+}  // namespace
+
 ASTRewriter::ImmediateContextGuard::ImmediateContextGuard(ASTRewriter& rewrite)
     : rewrite_(rewrite),
       silent_(rewrite.unit_),
@@ -167,13 +228,8 @@ auto ASTRewriter::associatedConstraints(TranslationUnit* unit, Symbol* symbol)
 
   if (templateDeclaration) append(templateDeclaration->requiresClause);
 
-  if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
-    if (auto clause = function->trailingRequiresClause()) {
-      append(clause);
-    } else if (auto declaration = function->declaration()) {
-      append(declaration->requiresClause);
-    }
-  }
+  if (auto function = symbol_cast<FunctionSymbol>(symbol))
+    append(function->trailingRequiresClause());
 
   return constraints;
 }
@@ -228,81 +284,128 @@ auto ASTRewriter::checkConstraintExpression(
     -> std::optional<bool> {
   if (!constraint) return true;
 
-  while (auto nested = ast_cast<NestedExpressionAST>(constraint))
-    constraint = nested->expression;
-
-  if (auto binary = ast_cast<BinaryExpressionAST>(constraint)) {
-    const bool isConjunction = binary->op == TokenKind::T_AMP_AMP;
-    const bool isDisjunction = binary->op == TokenKind::T_BAR_BAR;
-    if (isConjunction || isDisjunction) {
-      auto left = checkConstraintExpression(
-          unit, symbol, binary->leftExpression, templateArguments, depth);
-
-      if (left.has_value()) {
-        if (isConjunction) {
-          if (!*left) return false;
-        } else if (*left) {
-          return true;
-        }
-      }
-
-      auto right = checkConstraintExpression(
-          unit, symbol, binary->rightExpression, templateArguments, depth);
-      if (right.has_value()) {
-        if (isConjunction) {
-          if (!*right) return false;
-        } else if (*right) {
-          return true;
-        }
-      }
-
-      if (!left.has_value()) return std::nullopt;
-      if (!right.has_value()) return std::nullopt;
-      if (isConjunction) return *left && *right;
-      return *left || *right;
-    }
-  }
-
   auto parentScope = symbol->parent();
   auto reqRewriter = ASTRewriter{unit, parentScope, templateArguments};
   reqRewriter.depth_ = depth;
   reqRewriter.inheritEnclosingTemplateArguments(parentScope);
   reqRewriter.remapEnclosingClassPatterns(parentScope);
-  if (auto prototype =
-          declared_function_prototype(symbol_cast<FunctionSymbol>(symbol))) {
-    (void)reqRewriter.parameterDeclarationClause(
-        prototype->parameterDeclarationClause);
+
+  auto function = symbol_cast<FunctionSymbol>(symbol);
+  auto trailing = function ? function->trailingRequiresClause() : nullptr;
+  if (trailing && trailing->expression == constraint) {
+    reqRewriter.constraintParameters_ =
+        unit->control()->newFunctionParametersSymbol(parentScope, {});
   }
 
-  auto substituteIntoConstraint = [&]() -> ExpressionAST* {
-    ExpressionAST* rewritten = nullptr;
-    bool hadError = false;
+  return reqRewriter.constraintSatisfaction(constraint);
+}
 
-    {
-      SilentDiagnosticsScope silent{unit};
+void ASTRewriter::substituteNamedParameters(AST* ast) {
+  if (!constraintParameters_) return;
 
-      rewritten = reqRewriter.expression(constraint);
-      if (rewritten) rewritten = reqRewriter.check(rewritten);
+  NamedFunctionParameters named;
+  named.accept(ast);
 
-      hadError = silent.hadError();
+  for (auto parameter : named.parameters) {
+    if (symbolRemap_.find(parameter) || declarationPackFor(parameter)) continue;
+    auto declaration = parameter->declaration();
+    if (!declaration) continue;
+
+    substituteNamedParameters(declaration);
+
+    auto _ = Binder::ScopeGuard(&binder_);
+    binder().setScope(constraintParameters_);
+    List<ParameterDeclarationAST*>* substituted = nullptr;
+    ListAppender<ParameterDeclarationAST> append{arena(), substituted};
+    parameterDeclaration(declaration, append);
+  }
+}
+
+auto ASTRewriter::constraintSatisfaction(ExpressionAST* constraint)
+    -> std::optional<bool> {
+  while (auto nested = ast_cast<NestedExpressionAST>(constraint))
+    constraint = nested->expression;
+
+  if (auto binary = ast_cast<BinaryExpressionAST>(constraint)) {
+    if (auto operation = ConstraintOperation::of(binary->op)) {
+      operation->add(constraintSatisfaction(binary->leftExpression));
+      if (!operation->determined())
+        operation->add(constraintSatisfaction(binary->rightExpression));
+      return operation->satisfied();
     }
+  }
 
-    if (hadError) return nullptr;
-    if (reqRewriter.substitutionFailed()) return nullptr;
-    return rewritten;
-  };
+  if (auto fold = ast_cast<RightFoldExpressionAST>(constraint)) {
+    if (ConstraintOperation::of(fold->op) &&
+        containsUnexpandedParameterPack(fold->expression))
+      return foldExpandedConstraintSatisfaction(fold->expression,
+                                                fold->ellipsisLoc, fold->op);
+  }
 
-  auto rewritten = substituteIntoConstraint();
-  if (!rewritten) return false;
+  if (auto fold = ast_cast<LeftFoldExpressionAST>(constraint)) {
+    if (ConstraintOperation::of(fold->op) &&
+        containsUnexpandedParameterPack(fold->expression))
+      return foldExpandedConstraintSatisfaction(fold->expression,
+                                                fold->ellipsisLoc, fold->op);
+  }
 
-  if (isDependent(unit, rewritten)) return std::nullopt;
+  if (auto fold = ast_cast<FoldExpressionAST>(constraint)) {
+    auto operation = ConstraintOperation::of(fold->op);
+    if (operation && containsUnexpandedParameterPack(fold->leftExpression)) {
+      operation->add(foldExpandedConstraintSatisfaction(
+          fold->leftExpression, fold->ellipsisLoc, fold->op));
+      if (!operation->determined())
+        operation->add(constraintSatisfaction(fold->rightExpression));
+      return operation->satisfied();
+    }
+    if (operation && containsUnexpandedParameterPack(fold->rightExpression)) {
+      operation->add(constraintSatisfaction(fold->leftExpression));
+      if (!operation->determined())
+        operation->add(foldExpandedConstraintSatisfaction(
+            fold->rightExpression, fold->ellipsisLoc, fold->op));
+      return operation->satisfied();
+    }
+  }
 
-  auto interp = ASTInterpreter{unit};
-  auto val = interp.evaluate(rewritten);
-  if (!val.has_value()) return false;
+  ExpressionAST* substituted = nullptr;
+  bool invalid = false;
+  {
+    ImmediateContextGuard immediateContext{*this};
+    substituteNamedParameters(constraint);
+    substituted = expression(constraint);
+    if (substituted) substituted = check(substituted);
+    invalid = immediateContext.substitutionFailed();
+  }
+  if (invalid || !substituted) return false;
+  if (isDependent(unit_, substituted)) return std::nullopt;
 
-  auto boolVal = interp.toBool(*val);
-  return boolVal.value_or(false);
+  auto interp = ASTInterpreter{unit_};
+  auto value = interp.evaluate(substituted);
+  if (!value.has_value()) return false;
+  return interp.toBool(*value).value_or(false);
+}
+
+auto ASTRewriter::foldExpandedConstraintSatisfaction(ExpressionAST* pattern,
+                                                     SourceLocation ellipsisLoc,
+                                                     TokenKind op)
+    -> std::optional<bool> {
+  std::optional<int> size;
+  bool invalid = false;
+  {
+    ImmediateContextGuard immediateContext{*this};
+    substituteNamedParameters(pattern);
+    size = packExpansionSize(pattern, ellipsisLoc);
+    invalid = immediateContext.substitutionFailed();
+  }
+  if (invalid) return false;
+  if (!size) return std::nullopt;
+
+  auto operation = ConstraintOperation::of(op);
+  (void)forEachPackElement(pattern, ellipsisLoc, [&] {
+    if (!operation->determined())
+      operation->add(constraintSatisfaction(pattern));
+  });
+  return operation->satisfied();
 }
 
 auto ASTRewriter::checkTemplateIdConstraints(
@@ -365,52 +468,6 @@ auto ASTRewriter::checkAssociatedConstraints(
   return true;
 }
 
-auto ASTRewriter::evaluateConstraintExpression(
-    TranslationUnit* unit, ScopeSymbol* parentScope, ExpressionAST* expression,
-    const std::vector<TemplateArgument>& templateArguments, int depth)
-    -> std::optional<bool> {
-  if (auto binary = ast_cast<BinaryExpressionAST>(expression);
-      binary && (binary->op == TokenKind::T_AMP_AMP ||
-                 binary->op == TokenKind::T_BAR_BAR)) {
-    const bool isConjunction = binary->op == TokenKind::T_AMP_AMP;
-
-    auto left = evaluateConstraintExpression(
-        unit, parentScope, binary->leftExpression, templateArguments, depth);
-
-    if (left.has_value() && *left != isConjunction) return left;
-
-    auto right = evaluateConstraintExpression(
-        unit, parentScope, binary->rightExpression, templateArguments, depth);
-
-    if (!left.has_value() || !right.has_value()) return std::nullopt;
-
-    if (isConjunction) return *left && *right;
-    return *left || *right;
-  }
-
-  auto rewriter = ASTRewriter{unit, parentScope, templateArguments};
-  rewriter.depth_ = depth;
-
-  ExpressionAST* constraint = nullptr;
-
-  {
-    SilentDiagnosticsScope silent{unit};
-
-    constraint = rewriter.expression(expression);
-    if (constraint) constraint = rewriter.check(constraint);
-  }
-
-  if (!constraint) return std::nullopt;
-  if (rewriter.substitutionFailed()) return false;
-  if (isDependent(unit, constraint)) return std::nullopt;
-
-  auto interp = ASTInterpreter{unit};
-  auto value = interp.evaluate(constraint);
-  if (!value.has_value()) return std::nullopt;
-
-  return interp.toBool(*value);
-}
-
 auto ASTRewriter::evaluateConcept(
     TranslationUnit* unit, ConceptSymbol* conceptSymbol,
     List<TemplateArgumentAST*>* templateArgumentList) -> std::optional<bool> {
@@ -443,9 +500,9 @@ auto ASTRewriter::evaluateConcept(
   }
 
   TimeTrace::Scope trace{unit->timeTrace(), "Evaluate concept", conceptSymbol};
-  auto result = evaluateConstraintExpression(
-      unit, conceptSymbol->parent(), definition->expression, templateArguments,
-      templateDecl->depth);
+  auto result =
+      checkConstraintExpression(unit, conceptSymbol, definition->expression,
+                                templateArguments, templateDecl->depth);
   if (result.has_value())
     unit->cacheConstraintSatisfaction(conceptSymbol, std::move(constraints),
                                       std::move(templateArguments), *result);

@@ -1091,14 +1091,24 @@ auto ASTRewriter::ExpressionVisitor::operator()(RequiresExpressionAST* ast)
                     : nullptr};
 
   bool requirementsAreInvalid = false;
+  ListAppender<RequirementAST> append{arena(), copy->requirementList};
 
-  {
+  for (auto requirement : ListView{ast->requirementList}) {
+    std::optional<bool> satisfied;
+    if (auto nested = ast_cast<NestedRequirementAST>(requirement))
+      satisfied = rewrite.constraintSatisfaction(nested->expression);
+    if (satisfied == false) {
+      requirementsAreInvalid = true;
+      break;
+    }
+    if (satisfied) continue;
+
     ASTRewriter::ImmediateContextGuard immediateContext{rewrite};
-
-    copy->requirementList =
-        rewrite.rewriteList(ast->requirementList, &ASTRewriter::requirement);
-
-    requirementsAreInvalid = immediateContext.substitutionFailed();
+    append(rewrite.requirement(requirement));
+    if (immediateContext.substitutionFailed()) {
+      requirementsAreInvalid = true;
+      break;
+    }
   }
 
   copy->rbraceLoc = ast->rbraceLoc;

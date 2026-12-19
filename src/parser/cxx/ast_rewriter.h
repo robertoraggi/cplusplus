@@ -372,16 +372,19 @@ class [[nodiscard]] ASTRewriter {
       const std::vector<TemplateArgument>& templateArguments)
       -> PartialSpecializationResult;
 
-  static auto checkConstraintExpression(
+  [[nodiscard]] static auto checkConstraintExpression(
       TranslationUnit* unit, Symbol* symbol, ExpressionAST* constraint,
       const std::vector<TemplateArgument>& templateArguments, int depth)
       -> std::optional<bool>;
 
-  static auto evaluateConstraintExpression(
-      TranslationUnit* unit, ScopeSymbol* parentScope,
-      ExpressionAST* expression,
-      const std::vector<TemplateArgument>& templateArguments, int depth)
+  [[nodiscard]] auto constraintSatisfaction(ExpressionAST* constraint)
       -> std::optional<bool>;
+
+  [[nodiscard]] auto foldExpandedConstraintSatisfaction(
+      ExpressionAST* pattern, SourceLocation ellipsisLoc, TokenKind op)
+      -> std::optional<bool>;
+
+  void substituteNamedParameters(AST* ast);
 
   auto control() const -> Control*;
   auto arena() const -> Arena*;
@@ -569,6 +572,8 @@ class [[nodiscard]] ASTRewriter {
   auto requiresClause(RequiresClauseAST* ast) -> RequiresClauseAST*;
   auto parameterDeclarationClause(ParameterDeclarationClauseAST* ast)
       -> ParameterDeclarationClauseAST*;
+  void parameterDeclaration(ParameterDeclarationAST* ast,
+                            ListAppender<ParameterDeclarationAST>& append);
   auto trailingReturnType(TrailingReturnTypeAST* ast) -> TrailingReturnTypeAST*;
   auto lambdaSpecifier(LambdaSpecifierAST* ast) -> LambdaSpecifierAST*;
   auto typeConstraint(TypeConstraintAST* ast) -> TypeConstraintAST*;
@@ -850,6 +855,7 @@ class [[nodiscard]] ASTRewriter {
   ScopeSymbol* accessCheckScope_ = nullptr;
   std::unordered_map<Symbol*, ParameterPackSymbol*> declarationPacks_;
   PointerMap<Symbol*, Symbol*> symbolRemap_;
+  FunctionParametersSymbol* constraintParameters_ = nullptr;
   std::vector<std::unordered_map<Symbol*, FieldSymbol*>> lambdaCaptureFields_;
   TemplateDeclarationAST* currentTemplatePatternHead_ = nullptr;
   TemplateDeclarationAST* currentTemplateHead_ = nullptr;

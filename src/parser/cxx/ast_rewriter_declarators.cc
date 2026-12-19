@@ -308,25 +308,7 @@ auto ASTRewriter::parameterDeclarationClause(ParameterDeclarationClauseAST* ast)
 
   for (auto node : ListView{ast->parameterDeclarationList}) {
     if (shouldStopSubstitution()) break;
-    if (auto pack = expandedFunctionParameterPack(node)) {
-      auto elements =
-          control()->newParameterPackSymbol(binder().scope(), SourceLocation{});
-      forEachPackElement(
-          node, node->firstSourceLocation(),
-          [&] {
-            auto value = ast_cast<ParameterDeclarationAST>(declaration(node));
-            if (!value) return;
-            append(value);
-            if (value->symbol) elements->addElement(value->symbol);
-          },
-          pack);
-      if (node->symbol) declarationPacks_[node->symbol] = elements;
-      continue;
-    }
-
-    auto value = ast_cast<ParameterDeclarationAST>(declaration(node));
-    append(value);
-    if (value) addSymbolRemap(node->symbol, value->symbol);
+    parameterDeclaration(node, append);
   }
 
   copy->commaLoc = ast->commaLoc;
@@ -334,6 +316,30 @@ auto ASTRewriter::parameterDeclarationClause(ParameterDeclarationClauseAST* ast)
   copy->isVariadic = ast->isVariadic;
 
   return copy;
+}
+
+void ASTRewriter::parameterDeclaration(
+    ParameterDeclarationAST* ast,
+    ListAppender<ParameterDeclarationAST>& append) {
+  if (auto pack = expandedFunctionParameterPack(ast)) {
+    auto elements =
+        control()->newParameterPackSymbol(binder().scope(), SourceLocation{});
+    forEachPackElement(
+        ast, ast->firstSourceLocation(),
+        [&] {
+          auto value = ast_cast<ParameterDeclarationAST>(declaration(ast));
+          if (!value) return;
+          append(value);
+          if (value->symbol) elements->addElement(value->symbol);
+        },
+        pack);
+    if (ast->symbol) declarationPacks_[ast->symbol] = elements;
+    return;
+  }
+
+  auto value = ast_cast<ParameterDeclarationAST>(declaration(ast));
+  append(value);
+  if (value) addSymbolRemap(ast->symbol, value->symbol);
 }
 
 auto ASTRewriter::trailingReturnType(TrailingReturnTypeAST* ast)
