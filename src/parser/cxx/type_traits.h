@@ -474,6 +474,8 @@ class TypeTraits {
   [[nodiscard]] auto is_nonstatic_data_member(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_redundant_static_data_member_redeclaration(
       Symbol* symbol) const -> bool;
+  [[nodiscard]] auto is_constexpr_static_data_member_redeclaration(
+      Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_bit_field(Symbol* symbol) const -> bool;
   [[nodiscard]] auto is_mutable_member(Symbol* symbol) const -> bool;
   [[nodiscard]] auto has_default_member_initializer(Symbol* symbol) const
