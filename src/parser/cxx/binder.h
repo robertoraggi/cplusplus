@@ -613,6 +613,9 @@ class Binder {
 
   [[nodiscard]] auto resolveNestedNameSpecifier(Symbol* symbol) -> Symbol*;
 
+  [[nodiscard]] static auto enclosingNestedNameSpecifier(
+      NestedNameSpecifierAST* ast) -> NestedNameSpecifierAST*;
+
   [[nodiscard]] auto nestedNameSpecifierComponentError(
       NestedNameSpecifierAST* prefix, Symbol* found,
       const Identifier* identifier, bool ambiguous) const

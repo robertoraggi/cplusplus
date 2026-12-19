@@ -887,13 +887,13 @@ auto Parser::parse_override(SourceLocation& loc) -> bool {
 
 auto Parser::parse_type_name(UnqualifiedIdAST*& yyast,
                              NestedNameSpecifierAST* nestedNameSpecifier,
-                             bool isTemplateIntroduced, TypeNameContext context)
-    -> bool {
+                             bool isTemplateIntroduced, TypeNameContext context,
+                             MemberAccess memberAccess) -> bool {
   auto lookat_simple_template_id = [&] {
     LookaheadParser lookahead{this};
     SimpleTemplateIdAST* templateId = nullptr;
     if (!parse_simple_template_id(templateId, nestedNameSpecifier,
-                                  isTemplateIntroduced, {}, context))
+                                  isTemplateIntroduced, memberAccess, context))
       return false;
     yyast = templateId;
     lookahead.commit();
@@ -1814,9 +1814,13 @@ auto Parser::parse_unqualified_id(UnqualifiedIdAST*& yyast,
         return true;
       }
 
+      auto enclosing =
+          Binder::enclosingNestedNameSpecifier(nestedNameSpecifier);
+
       UnqualifiedIdAST* name = nullptr;
-      if (!parse_type_name(name, nestedNameSpecifier, isTemplateIntroduced,
-                           TypeNameContext::kTypeOnly))
+      if (!parse_type_name(name, enclosing, isTemplateIntroduced,
+                           TypeNameContext::kTypeOnly,
+                           enclosing ? MemberAccess{} : memberAccess))
         return false;
 
       auto ast = DestructorIdAST::create(pool_);
@@ -1972,10 +1976,7 @@ auto Parser::parse_type_nested_name_specifier(NestedNameSpecifierAST*& yyast,
   ast->identifierLoc = identifierLoc;
   ast->identifier = identifier;
   ast->scopeLoc = scopeLoc;
-  ast->symbol = binder_.resolveNestedNameSpecifier(symbol);
-
-  if (symbol && !ast->symbol)
-    reportNonScopeQualifier(symbol->type(), identifierLoc);
+  ast->symbol = resolveQualifier(symbol, identifierLoc, memberAccess);
 
   return true;
 }
@@ -1998,6 +1999,15 @@ void Parser::reportUnsuitableDeclaratorQualifier(
   if (!nestedNameSpecifier || !nestedNameSpecifier->symbol) return;
   type_error(nestedNameSpecifier->firstSourceLocation(),
              "unresolved class or namespace");
+}
+
+auto Parser::resolveQualifier(Symbol* symbol, SourceLocation loc,
+                              MemberAccess memberAccess) -> Symbol* {
+  if (!symbol) return nullptr;
+  if (auto scope = binder_.resolveNestedNameSpecifier(symbol)) return scope;
+  if (memberAccess.isMember && lookat(TokenKind::T_TILDE)) return symbol;
+  reportNonScopeQualifier(symbol->type(), loc);
+  return nullptr;
 }
 
 void Parser::reportNonScopeQualifier(const Type* type, SourceLocation loc) {
@@ -2109,9 +2119,8 @@ auto Parser::parse_template_nested_name_specifier(
         auto instance =
             binder_.resolve(ast->nestedNameSpecifier, templateId, true);
 
-        ast->symbol = binder_.resolveNestedNameSpecifier(instance);
-        if (instance && !ast->symbol)
-          reportNonScopeQualifier(instance->type(), templateId->identifierLoc);
+        ast->symbol =
+            resolveQualifier(instance, templateId->identifierLoc, memberAccess);
       } else if (!templateId->symbol) {
         auto resolved = binder_.resolve(nullptr, templateId, true);
         ast->symbol = symbol_cast<ScopeSymbol>(resolved);

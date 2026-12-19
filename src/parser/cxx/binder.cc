@@ -6226,6 +6226,15 @@ auto Binder::resolveNestedNameSpecifier(Symbol* symbol) -> Symbol* {
   return visit(NestedNameSpecifierEntity{*this}, symbol);
 }
 
+auto Binder::enclosingNestedNameSpecifier(NestedNameSpecifierAST* ast)
+    -> NestedNameSpecifierAST* {
+  if (auto simple = ast_cast<SimpleNestedNameSpecifierAST>(ast))
+    return simple->nestedNameSpecifier;
+  if (auto templateId = ast_cast<TemplateNestedNameSpecifierAST>(ast))
+    return templateId->nestedNameSpecifier;
+  return nullptr;
+}
+
 auto Binder::nestedNameSpecifierComponentError(NestedNameSpecifierAST* prefix,
                                                Symbol* found,
                                                const Identifier* identifier,

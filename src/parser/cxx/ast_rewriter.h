@@ -519,7 +519,8 @@ class [[nodiscard]] ASTRewriter {
   auto declaratorChunk(DeclaratorChunkAST* ast) -> DeclaratorChunkAST*;
   auto unqualifiedId(UnqualifiedIdAST* ast) -> UnqualifiedIdAST*;
   auto nestedNameSpecifier(NestedNameSpecifierAST* ast,
-                           ClassSymbol* memberScope = nullptr)
+                           ClassSymbol* memberScope = nullptr,
+                           bool qualifiesDestructor = false)
       -> NestedNameSpecifierAST*;
   auto functionBody(FunctionBodyAST* ast) -> FunctionBodyAST*;
   [[nodiscard]] auto enterBlock(BlockSymbol* pattern) -> BlockSymbol*;
