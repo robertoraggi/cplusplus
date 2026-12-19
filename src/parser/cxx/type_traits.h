@@ -387,6 +387,8 @@ class TypeTraits {
       -> bool;
   [[nodiscard]] auto is_literal_type(const Type* type) -> bool;
   [[nodiscard]] auto is_structural(const Type* type) -> bool;
+  [[nodiscard]] auto is_permitted_constant_template_parameter_type(
+      const Type* type) -> bool;
   [[nodiscard]] auto is_std_meta_type(const Type* type,
                                       std::string_view name) const -> bool;
   [[nodiscard]] auto has_constexpr_standard_exception() const -> bool;

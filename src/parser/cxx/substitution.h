@@ -206,6 +206,10 @@ class Substitution {
       NonTypeTemplateParameterAST* parameter, const CollectedArgument& argument)
       -> Symbol*;
 
+  [[nodiscard]] auto rejectsConstantTemplateParameterType(
+      NonTypeTemplateParameterAST* parameter,
+      const NonTypeArgumentValue& argument) -> bool;
+
   void convertNonTypeArgument(NonTypeArgumentValue& argument,
                               const Type* targetType);
 

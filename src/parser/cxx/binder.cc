@@ -2304,6 +2304,21 @@ void Binder::bind(NonTypeTemplateParameterAST* ast, int index, int depth) {
   symbol->setParameterPack(ast->declaration->isPack);
   symbol->setObjectType(ast->declaration->type);
   scope()->addSymbol(symbol);
+
+  checkConstantTemplateParameterType(ast);
+}
+
+void Binder::checkConstantTemplateParameterType(
+    NonTypeTemplateParameterAST* ast) {
+  auto type = ast->declaration->type;
+  if (!type || isDependent(unit_, type)) return;
+  if (containsPlaceholderType(type)) return;
+  if (unit_->typeTraits().is_permitted_constant_template_parameter_type(type))
+    return;
+  error(ast->declaration->firstSourceLocation(),
+        std::format("type '{}' is not permitted for a constant template "
+                    "parameter",
+                    to_diag_string(type)));
 }
 
 void Binder::bind(TypenameTypeParameterAST* ast, int index, int depth) {
