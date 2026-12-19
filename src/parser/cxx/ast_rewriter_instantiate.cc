@@ -1355,6 +1355,10 @@ void ASTRewriter::attachPatternDefinition(TranslationUnit* unit,
   auto pendingBody = pendingBodyFromPattern(function);
   if (!pendingBody) return;
 
+  // An out-of-class definition can introduce the inline specifier.
+  auto definition = ast_cast<FunctionDefinitionAST>(pendingBody->pattern);
+  if (definition->symbol && definition->symbol->isInline())
+    function->setInline(true);
   function->setPendingBody(std::move(pendingBody));
   unit->addPendingBodyCompletion(function);
 }
@@ -1399,6 +1403,7 @@ void ASTRewriter::completePendingMemberInstantiations(TranslationUnit* unit) {
     for (auto function : unit->takePendingBodyCompletions()) {
       attachPatternDefinition(unit, function);
       if (!function->hasPendingBody()) continue;
+      if (is_declared_specialization(unit, function)) continue;
       auto rewriter = ASTRewriter{unit, unit->globalScope(), {}};
       progressed = true;
       auto bodyErrors =

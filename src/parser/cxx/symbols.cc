@@ -1565,6 +1565,21 @@ struct PriorExplicitInstantiationDefinition {
   return unit->isExplicitInstantiationDeclaration(classSymbol);
 }
 
+[[nodiscard]] auto is_explicit_instantiation_declared_function(
+    TranslationUnit* unit, FunctionSymbol* function) -> bool {
+  if (function->isExplicitInstantiationDeclared(unit)) return true;
+  if (unit->isExplicitInstantiationDeclaration(function)) return true;
+  if (function->isDefaulted() || function->isImplicitlyDeclared()) return false;
+  if (!is_member_of_explicit_instantiation_declared_class(unit, function))
+    return false;
+  auto pattern = function->primaryTemplateSymbol();
+  if (!pattern) pattern = function;
+  auto head = TemplateEquivalence{unit}.ownFunctionTemplateHead(
+      symbol_cast<ClassSymbol>(pattern->parent()),
+      pattern->templateDeclaration());
+  return !head || !head->templateParameterList;
+}
+
 [[nodiscard]] auto declares_type_by_deduction(Symbol* variable) -> bool {
   Symbol* declaration = variable->instantiationPattern();
   if (!declaration) declaration = variable;
@@ -1616,6 +1631,15 @@ auto is_explicit_instantiation_declared_variable(TranslationUnit* unit,
 }
 
 auto is_explicit_instantiation_declaration_only(TranslationUnit* unit,
+                                                FunctionSymbol* function)
+    -> bool {
+  if (!is_explicit_instantiation_declared_function(unit, function))
+    return false;
+  if (function->isExplicitlySpecialized()) return false;
+  return !unit->isExplicitInstantiationDefinition(function);
+}
+
+auto is_explicit_instantiation_declaration_only(TranslationUnit* unit,
                                                 Symbol* variable) -> bool {
   if (!is_explicit_instantiation_declared_variable(unit, variable))
     return false;
@@ -1626,6 +1650,13 @@ auto prior_explicit_instantiation_definition(TranslationUnit* unit,
                                              Symbol* subject) -> Symbol* {
   if (!subject) return nullptr;
   return visit(PriorExplicitInstantiationDefinition{unit}, subject);
+}
+
+auto is_declared_specialization(TranslationUnit* unit, FunctionSymbol* function)
+    -> bool {
+  if (function->isInline() || function->isAlwaysInline()) return false;
+  if (unit->typeTraits().has_undeduced_placeholder_type(function)) return false;
+  return is_explicit_instantiation_declaration_only(unit, function);
 }
 
 auto is_declared_specialization(TranslationUnit* unit, Symbol* variable)

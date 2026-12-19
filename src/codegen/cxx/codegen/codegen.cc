@@ -34,7 +34,6 @@
 #include <cxx/names.h>
 #include <cxx/reflection.h>
 #include <cxx/symbols.h>
-#include <cxx/template_equivalence.h>
 #include <cxx/translation_unit.h>
 #include <cxx/type_checker.h>
 #include <cxx/type_traits.h>
@@ -298,29 +297,11 @@ auto Codegen::emitsOnlyWhenReferenced(
   return !destructor || traits.has_trivial_destructor(type);
 }
 
-[[nodiscard]] static auto suppressesOutOfLineCopy(TranslationUnit* unit,
-                                                  FunctionSymbol* function)
-    -> bool {
-  function = structorPrincipalOrSelf(function);
-  if (function->isExplicitlySpecialized()) return false;
-  if (unit->isExplicitInstantiationDefinition(function)) return false;
-  if (function->isExplicitInstantiationDeclared(unit)) return true;
-  if (unit->isExplicitInstantiationDeclaration(function)) return true;
-  if (function->isDefaulted() || function->isImplicitlyDeclared()) return false;
-  auto pattern = function->primaryTemplateSymbol();
-  if (!pattern) pattern = function;
-  if (auto head = TemplateEquivalence{unit}.ownFunctionTemplateHead(
-          symbol_cast<ClassSymbol>(pattern->parent()),
-          pattern->templateDeclaration());
-      head && head->templateParameterList)
-    return false;
-  return is_member_of_explicit_instantiation_declared_class(unit, function);
-}
-
 auto Codegen::hasInlineOnlyDefinition(Symbol* symbol) const -> bool {
   auto function = symbol_cast<FunctionSymbol>(symbol);
   if (!function || !function->isAlwaysInline()) return false;
-  return suppressesOutOfLineCopy(unit_, function);
+  return is_explicit_instantiation_declaration_only(
+      unit_, structorPrincipalOrSelf(function));
 }
 
 Codegen::Codegen(ir::Emitter& emitter, TranslationUnit* unit, Options options)
@@ -3716,9 +3697,9 @@ auto Codegen::emitsFunctionBody(FunctionSymbol* symbol) -> bool {
   if (!target->declaration()) return false;
   if (instantiatesExplicitlySpecializedMember(target)) return false;
   if (target->isStructorVariant() && !definesFunctionBody(target)) return false;
-  if (suppressesOutOfLineCopy(unit_, target) && !target->isAlwaysInline())
-    return false;
-  return true;
+  if (target->isAlwaysInline()) return true;
+  return !is_explicit_instantiation_declaration_only(
+      unit_, structorPrincipalOrSelf(target));
 }
 
 auto Codegen::completeObjectVariantToEmit(FunctionSymbol* structor)
