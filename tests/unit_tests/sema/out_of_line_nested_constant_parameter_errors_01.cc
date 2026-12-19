@@ -20,22 +20,22 @@ struct Device {
 
 template <class T>
 template <typename Device<T>::Second Value>
-// expected-error@+1 {{class or namespace has no member named 'wrongEnum'}}
+// expected-error@+1 {{qualified name 'wrongEnum' does not correspond to any declaration nominable in 'Device<T>'}}
 void Device<T>::wrongEnum() {}
 
 template <class T>
 template <typename Device<T*>::First Value>
-// expected-error@+1 {{class or namespace has no member named 'wrongInstance'}}
+// expected-error@+1 {{qualified name 'wrongInstance' does not correspond to any declaration nominable in 'Device<T>'}}
 void Device<T>::wrongInstance() {}
 
 template <class T>
 template <T& Value>
-// expected-error@+1 {{class or namespace has no member named 'wrongType'}}
+// expected-error@+1 {{qualified name 'wrongType' does not correspond to any declaration nominable in 'Device<T>'}}
 void Device<T>::wrongType() {}
 
 template <class T>
 template <typename Device<T>::First Value>
-// expected-error@+1 {{class or namespace has no member named 'wrongPack'}}
+// expected-error@+1 {{qualified name 'wrongPack' does not correspond to any declaration nominable in 'Device<T>'}}
 void Device<T>::wrongPack() {}
 
 template <int& Value>

@@ -1550,6 +1550,8 @@ class ClassSymbol final : public ScopeSymbol,
   [[nodiscard]] auto directBaseClassesLeadingTo(const ClassSymbol* base) const
       -> std::vector<BaseClassSymbol*>;
   [[nodiscard]] auto hasDirectBaseClass(const Symbol* symbol) const -> bool;
+  [[nodiscard]] auto enclosingClassTemplates() -> std::vector<ClassSymbol*>;
+
   [[nodiscard]] auto hasBaseClass(const Symbol* symbol) const -> bool;
 
   void addBefriendingClass(ClassSymbol* classSymbol);

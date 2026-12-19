@@ -1394,21 +1394,15 @@ auto TemplateEquivalence::specializesMemberOfImplicitInstantiation(
 auto TemplateEquivalence::ownFunctionTemplateHead(
     ClassSymbol* enclosingClass, TemplateDeclarationAST* templateHead) const
     -> TemplateDeclarationAST* {
-  if (!templateHead) return nullptr;
+  if (!templateHead || !enclosingClass) return templateHead;
 
-  for (auto current = enclosingClass; current;
-       current = symbol_cast<ClassSymbol>(current->parent())) {
-    auto enclosingHead = current->templateDeclaration();
-    if (!enclosingHead && current->isSpecialization()) {
-      auto primary = current->primaryTemplateSymbol();
-      if (primary) enclosingHead = primary->templateDeclaration();
-    }
-    if (!enclosingHead || enclosingHead->depth != templateHead->depth) {
-      continue;
-    }
-    if (same(enclosingHead, templateHead)) {
-      return nullptr;
-    }
+  for (auto classTemplate : enclosingClass->enclosingClassTemplates()) {
+    auto enclosingHead = classTemplate->templateDeclaration();
+    if (!enclosingHead)
+      enclosingHead =
+          classTemplate->primaryTemplateSymbol()->templateDeclaration();
+    if (!enclosingHead || enclosingHead->depth != templateHead->depth) continue;
+    if (same(enclosingHead, templateHead)) return nullptr;
   }
 
   return templateHead;
