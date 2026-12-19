@@ -288,15 +288,17 @@ struct [[nodiscard]] Binder::CompleteClass {
   auto hasUserDeclaredAssignmentOperator(bool moveForm) const -> bool;
   void addDefaultConstructor();
   [[nodiscard]] auto isSubobjectMemberUsable(FunctionSymbol* function,
-                                             ClassSymbol* subobject) const
+                                             ClassSymbol* subobject,
+                                             ClassSymbol* objectClass) const
       -> bool;
 
   [[nodiscard]] auto completeSubobjectClass(const Type* type) const
       -> ClassSymbol*;
-  [[nodiscard]] auto hasUnusableDestructor(ClassSymbol* subobject) const
+  [[nodiscard]] auto hasUnusableDestructor(ClassSymbol* subobject,
+                                           ClassSymbol* objectClass) const
       -> bool;
-  [[nodiscard]] auto subobjectIsNotDefaultConstructible(const Type* type) const
-      -> bool;
+  [[nodiscard]] auto subobjectIsNotDefaultConstructible(
+      const Type* type, ClassSymbol* objectClass = nullptr) const -> bool;
   [[nodiscard]] auto defaultConstructorIsDeleted() const -> bool;
   [[nodiscard]] auto defaultInitializedMemberIsUnusable() const -> bool;
   [[nodiscard]] auto declaresNonConstDefaultConstructibleConstMember(
@@ -388,8 +390,9 @@ struct [[nodiscard]] Binder::CompleteClass {
       -> FunctionSymbol*;
   [[nodiscard]] auto correspondingSubobjectMembers(FunctionSymbol* fn) const
       -> std::vector<FunctionSymbol*>;
-  [[nodiscard]] auto subobjectAssignmentIsUnusable(const Type* type,
-                                                   bool moveForm) const -> bool;
+  [[nodiscard]] auto subobjectAssignmentIsUnusable(
+      const Type* type, bool moveForm, ClassSymbol* objectClass = nullptr) const
+      -> bool;
   [[nodiscard]] auto hasNonCopyConstructibleSubobject(bool moveForm) const
       -> bool;
   void deferCopyAndMoveDeletion();
@@ -887,12 +890,13 @@ auto Binder::CompleteClass::inheritedConstructorIsDeleted(FunctionSymbol* fn)
     if (!baseClass) continue;
 
     if (!inheritedConstructorInitializing(base, inheritedFrom)) {
-      if (subobjectIsNotDefaultConstructible(baseClass->type())) return true;
+      if (subobjectIsNotDefaultConstructible(baseClass->type(), classSymbol))
+        return true;
       continue;
     }
 
     if (auto subobject = completeSubobjectClass(baseClass->type());
-        subobject && hasUnusableDestructor(subobject))
+        subobject && hasUnusableDestructor(subobject, classSymbol))
       return true;
   }
 
@@ -2239,12 +2243,14 @@ void Binder::CompleteClass::synthesizeDefaultedEqualityBody(
 }
 
 auto Binder::CompleteClass::isSubobjectMemberUsable(
-    FunctionSymbol* function, ClassSymbol* subobject) const -> bool {
+    FunctionSymbol* function, ClassSymbol* subobject,
+    ClassSymbol* objectClass) const -> bool {
   if (!function) return false;
   if (binder.unit_->typeTraits().is_deleted_function(function)) return false;
 
   AccessContext accessContext{binder.unit_, classSymbol};
-  return accessContext.isAccessible(function, subobject, nullptr);
+  return accessContext.isAccessible(function, subobject,
+                                    objectClass ? objectClass : subobject);
 }
 
 auto Binder::CompleteClass::completeSubobjectClass(const Type* type) const
@@ -2256,27 +2262,29 @@ auto Binder::CompleteClass::completeSubobjectClass(const Type* type) const
   return subobject;
 }
 
-auto Binder::CompleteClass::hasUnusableDestructor(ClassSymbol* subobject) const
-    -> bool {
+auto Binder::CompleteClass::hasUnusableDestructor(
+    ClassSymbol* subobject, ClassSymbol* objectClass) const -> bool {
   auto destructor = subobject->destructor();
-  return destructor && !isSubobjectMemberUsable(destructor, subobject);
+  return destructor &&
+         !isSubobjectMemberUsable(destructor, subobject, objectClass);
 }
 
 auto Binder::CompleteClass::subobjectIsNotDefaultConstructible(
-    const Type* type) const -> bool {
+    const Type* type, ClassSymbol* objectClass) const -> bool {
   auto subobject = completeSubobjectClass(type);
   if (!subobject) return false;
-  if (hasUnusableDestructor(subobject)) return true;
+  if (hasUnusableDestructor(subobject, objectClass)) return true;
   if (subobject->constructors().empty()) return false;
 
   auto constructor = selectSubobjectConstructor(subobject, type, false, false);
-  return !isSubobjectMemberUsable(constructor, subobject);
+  return !isSubobjectMemberUsable(constructor, subobject, objectClass);
 }
 
 auto Binder::CompleteClass::defaultConstructorIsDeleted() const -> bool {
   for (auto base : classSymbol->baseClasses()) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
-    if (baseClass && subobjectIsNotDefaultConstructible(baseClass->type()))
+    if (baseClass &&
+        subobjectIsNotDefaultConstructible(baseClass->type(), classSymbol))
       return true;
   }
 
@@ -2384,24 +2392,22 @@ auto Binder::CompleteClass::hasNonCopyConstructibleSubobject(
     bool moveForm) const -> bool {
   auto traits = binder.traits;
 
-  auto subobjectIsNotCopyConstructible = [&](const Type* type) {
-    auto classType = unqualified_cast<ClassType>(type);
-    if (!classType || !classType->symbol()) return false;
-    auto subobject = classType->symbol()->resolvedDefinition();
-    if (!subobject->isComplete()) return false;
+  auto subobjectIsNotCopyConstructible =
+      [&](const Type* type, ClassSymbol* objectClass = nullptr) {
+        auto subobject = completeSubobjectClass(type);
+        if (!subobject) return false;
+        if (hasUnusableDestructor(subobject, objectClass)) return true;
 
-    if (auto destructor = subobject->destructor();
-        destructor && !isSubobjectMemberUsable(destructor, subobject))
-      return true;
-
-    auto constructor =
-        selectSubobjectConstructor(subobject, type, !moveForm, moveForm);
-    return !constructor || !isSubobjectMemberUsable(constructor, subobject);
-  };
+        auto constructor =
+            selectSubobjectConstructor(subobject, type, !moveForm, moveForm);
+        return !constructor ||
+               !isSubobjectMemberUsable(constructor, subobject, objectClass);
+      };
 
   for (auto base : classSymbol->baseClasses()) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
-    if (baseClass && subobjectIsNotCopyConstructible(baseClass->type()))
+    if (baseClass &&
+        subobjectIsNotCopyConstructible(baseClass->type(), classSymbol))
       return true;
   }
 
@@ -2430,7 +2436,8 @@ auto Binder::CompleteClass::hasNonAssignableSubobject(bool moveForm) const
 
   for (auto base : classSymbol->baseClasses()) {
     auto baseClass = resolved_base_class(base);
-    if (baseClass && subobjectAssignmentIsUnusable(baseClass->type(), moveForm))
+    if (baseClass &&
+        subobjectAssignmentIsUnusable(baseClass->type(), moveForm, classSymbol))
       return true;
   }
 
@@ -2454,13 +2461,10 @@ auto Binder::CompleteClass::hasNonAssignableSubobject(bool moveForm) const
   return false;
 }
 
-auto Binder::CompleteClass::subobjectAssignmentIsUnusable(const Type* type,
-                                                          bool moveForm) const
-    -> bool {
-  auto classType = unqualified_cast<ClassType>(type);
-  if (!classType || !classType->symbol()) return false;
-  auto subobject = classType->symbol()->resolvedDefinition();
-  if (!subobject->isComplete()) return false;
+auto Binder::CompleteClass::subobjectAssignmentIsUnusable(
+    const Type* type, bool moveForm, ClassSymbol* objectClass) const -> bool {
+  auto subobject = completeSubobjectClass(type);
+  if (!subobject) return false;
 
   auto arena = binder.unit_->arena();
   auto sourceType = moveForm ? type : binder.traits.add_const(type);
@@ -2473,7 +2477,7 @@ auto Binder::CompleteClass::subobjectAssignmentIsUnusable(const Type* type,
   auto assignment = resolution.lookupOperator(nullptr, type, TokenKind::T_EQUAL,
                                               sourceType, target, source);
   if (resolution.wasLastLookupAmbiguous()) return true;
-  return !isSubobjectMemberUsable(assignment, subobject);
+  return !isSubobjectMemberUsable(assignment, subobject, objectClass);
 }
 
 void Binder::CompleteClass::selectDestructor() {
