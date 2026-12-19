@@ -1154,8 +1154,7 @@ auto ASTInterpreter::designatesVirtualBase(ClassSymbol* classSymbol) const
 void ASTInterpreter::delegateConstruction(
     MemInitializerAST* ast, const std::vector<ExpressionAST*>& arguments) {
   auto constructed = ConstructedObject::kBaseClassSubobject;
-  if (currentFunction_ && currentFunction_->isStructorVariant() &&
-      ast->constructor != currentFunction_->structorPrincipal())
+  if (currentFunction_ && currentFunction_->isStructorVariant())
     constructed = ConstructedObject::kMostDerivedObject;
   auto result = evaluateConstructorFromExprs(
       ast->constructor, thisObject_->type(), arguments, thisAddress_,
@@ -1173,19 +1172,18 @@ void ASTInterpreter::applyMemInitializer(
     MemInitializerAST* ast, const std::vector<ExpressionAST*>& arguments) {
   if (!ast->symbol || !thisObject_) return;
 
-  if (auto cls = symbol_cast<ClassSymbol>(ast->symbol)) {
-    if (!designatesVirtualBase(cls)) {
+  if (auto virtualBase = virtual_base_subobject_class(ast->symbol)) {
+    if (!designatesVirtualBase(virtualBase)) {
       if (ast->constructor) delegateConstruction(ast, arguments);
       return;
     }
     if (!currentFunction_ || !currentFunction_->isStructorVariant()) return;
-    initializeSubobject(ast, cls->resolvedDefinition(), cls->type(), arguments);
+    initializeSubobject(ast, virtualBase, virtualBase->type(), arguments);
     return;
   }
 
   auto subobject = ast->symbol;
   if (auto base = symbol_cast<BaseClassSymbol>(subobject)) {
-    if (base->isVirtual()) return;
     auto baseClassSym = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClassSym) return;
     initializeSubobject(ast, base, baseClassSym->type(), arguments);
