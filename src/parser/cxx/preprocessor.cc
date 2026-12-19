@@ -23,6 +23,7 @@
 #include <cxx/diagnostics_client.h>
 #include <cxx/lexer.h>
 #include <cxx/literals.h>
+#include <cxx/memory_layout.h>
 #include <cxx/names.h>
 #include <cxx/preprocessor.h>
 #include <cxx/private/file.h>
@@ -2114,10 +2115,30 @@ auto Preprocessor::Private::primaryExpression(const Tok*& ts, const Tok* end,
     return withSignedness(value, literal.isUnsigned || exceedsSigned);
   } else if (tk.is(TokenKind::T_CHARACTER_LITERAL)) {
     ++ts;
-    const auto literal = CharLiteral::Components::from(text);
-    if (!literal.userSuffix.empty()) reportNonIntegralLiteral(tk);
-    return PreprocessingInteger::makeSigned(
-        static_cast<std::intmax_t>(literal.value));
+    const auto literal = control_->charLiteral(text);
+    if (!literal->components().userSuffix.empty()) reportNonIntegralLiteral(tk);
+    const auto value = literal->charValue();
+    const auto codeUnit = static_cast<std::uint32_t>(value);
+    switch (literal->encoding()) {
+      case StringLiteralEncoding::kNone:
+        return PreprocessingInteger::makeSigned(value);
+      case StringLiteralEncoding::kWide:
+        if (control_->memoryLayout()->isWideCharSigned())
+          return PreprocessingInteger::makeSigned(value);
+        return PreprocessingInteger::makeUnsigned(codeUnit);
+      case StringLiteralEncoding::kUtf8: {
+        const auto hasChar8Type = language_ == LanguageKind::kC
+                                      ? stdcVersion_ >= 202311L
+                                      : cplusplusVersion_ >= 202002L;
+        if (!hasChar8Type)
+          return PreprocessingInteger::makeSigned(
+              static_cast<std::int8_t>(value));
+        return PreprocessingInteger::makeUnsigned(codeUnit);
+      }
+      case StringLiteralEncoding::kUtf16:
+      case StringLiteralEncoding::kUtf32:
+        return PreprocessingInteger::makeUnsigned(codeUnit);
+    }
   } else if (isNonIntegralLiteral(tk.kind)) {
     ++ts;
     reportNonIntegralLiteral(tk);
