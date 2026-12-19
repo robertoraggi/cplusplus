@@ -541,6 +541,7 @@ void InitDeclaratorChecker::checkVariable(S* var, ExpressionAST*& initializer,
     if (var->templateParameters()) return;
   if (isDependent(ctx.unit, var->type())) return;
   if (isDependent(ctx.unit, var->initializer())) return;
+  if (isUntypedAfterError(var->initializer())) return;
   if (var->isConstexpr())
     ctx.error(location, "constexpr variable must be initialized");
   if (var->isConstinit() && (initializer || var->constructor()))

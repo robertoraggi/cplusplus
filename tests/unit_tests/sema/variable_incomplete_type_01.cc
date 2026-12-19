@@ -20,7 +20,6 @@ static_assert(sizeof(deduced_bound) == 3 * sizeof(int));
 
 // expected-error@+1 {{invalid application of 'sizeof' to an incomplete type 'int []'}}
 static_assert(sizeof(int[]) > 0);
-// expected-error@-1 {{static assertion expression is not an integral constant expression}}
 
 template <class T>
 struct Wrapper {

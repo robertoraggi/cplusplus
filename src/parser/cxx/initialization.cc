@@ -2315,6 +2315,7 @@ auto ClassInitChecker::checkConstructorInit(Target& target,
     if (!arg->type) {
       if (inTemplate && !hasConcreteType(ctx.unit, arg))
         return InitializationStatus::kDeferred;
+      if (isUntypedAfterError(arg)) return InitializationStatus::kFailed;
       continue;
     }
     if (isDependent(ctx.unit, arg->type))

@@ -414,10 +414,18 @@ struct TypeChecker::Visitor {
            isEnclosedInDependentTemplate(check.unit_, scope(), true);
   }
 
+  template <typename SizeofAST>
+  void check_sizeof_operand(SizeofAST* ast, const Type* operandType) {
+    if (!operandType || is_dependent_type(operandType)) return;
+    if (!require_complete_for_sizeof(ast->firstSourceLocation(), operandType)) {
+      ast->type = nullptr;
+      return;
+    }
+    ast->value = traits.size_of(operandType);
+  }
+
   [[nodiscard]] auto require_complete_for_sizeof(SourceLocation loc,
                                                  const Type* type) -> bool {
-    if (!type) return false;
-    if (is_dependent_type(type)) return false;
     auto operand = traits.remove_cvref(type);
     if (auto classType = type_cast<ClassType>(
             traits.remove_cv(traits.remove_all_extents(operand))))
@@ -6179,20 +6187,14 @@ void TypeChecker::Visitor::operator()(SizeofExpressionAST* ast) {
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 
-  if (ast->expression && require_complete_for_sizeof(ast->firstSourceLocation(),
-                                                     ast->expression->type)) {
-    ast->value = traits.size_of(ast->expression->type);
-  }
+  if (ast->expression) check_sizeof_operand(ast, ast->expression->type);
 }
 
 void TypeChecker::Visitor::operator()(SizeofTypeExpressionAST* ast) {
   ast->type = control()->getSizeType();
   ast->valueCategory = ValueCategory::kPrValue;
 
-  if (ast->typeId && require_complete_for_sizeof(ast->firstSourceLocation(),
-                                                 ast->typeId->type)) {
-    ast->value = traits.size_of(ast->typeId->type);
-  }
+  if (ast->typeId) check_sizeof_operand(ast, ast->typeId->type);
 }
 
 void TypeChecker::Visitor::operator()(SizeofPackExpressionAST* ast) {
