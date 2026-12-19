@@ -499,7 +499,7 @@ auto Codegen::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
 auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     FunctionDefinitionAST* ast, ir::FunctionRef func) -> DeclarationResult {
   auto functionSymbol = ast->symbol;
-  const auto functionType = type_cast<FunctionType>(functionSymbol->type());
+  const auto functionType = gen.loweredFunctionType(functionSymbol);
   const auto returnType = functionType->returnType();
 
   const auto needsExitValue = !gen.traits.is_void(returnType);
@@ -595,6 +595,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     if (gen.vttParameter(functionSymbol)) ++argc;
     auto parameterIndex = std::size_t{0};
     for (auto param : views::members(params)) {
+      if (parameterIndex == functionAbi.arguments.size()) break;
       auto arg = symbol_cast<ParameterSymbol>(param);
       if (!arg) continue;
       if (gen.traits.is_void(arg->type())) continue;
@@ -660,7 +661,8 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     std::vector<std::pair<ir::ValueRef, FunctionSymbol*>> destroyedInCallee;
     for (auto param : views::members(params)) {
       auto arg = symbol_cast<ParameterSymbol>(param);
-      if (!arg || !isClassValueDestroyedInCallee(arg->type())) continue;
+      if (!arg || !gen.locals_.contains(arg)) continue;
+      if (!isClassValueDestroyedInCallee(arg->type())) continue;
       auto classType = unqualified_cast<ClassType>(arg->type());
       auto destructor = classType->symbol()->resolvedDefinition()->destructor();
       if (!destructor) continue;
@@ -775,6 +777,7 @@ Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
       targetExpression_(std::exchange(gen.targetExpression_, nullptr)),
       currentFunctionSymbol_(
           std::exchange(gen.currentFunctionSymbol_, nullptr)),
+      inlinedConstructor_(std::exchange(gen.inlinedConstructor_, nullptr)),
       locals_(std::exchange(gen.locals_, {})),
       loop_(std::exchange(gen.loop_, {})),
       switch_(std::exchange(gen.switch_, {})),
@@ -804,6 +807,7 @@ Codegen::FunctionEmissionScope::~FunctionEmissionScope() {
   gen_.targetValue_ = targetValue_;
   gen_.targetExpression_ = targetExpression_;
   gen_.currentFunctionSymbol_ = currentFunctionSymbol_;
+  gen_.inlinedConstructor_ = inlinedConstructor_;
   gen_.locals_ = std::move(locals_);
   gen_.loop_ = loop_;
   gen_.switch_ = std::move(switch_);

@@ -728,7 +728,7 @@ constexpr int ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 
 constexpr int FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 
-constexpr int OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 85;
+constexpr int OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 86;
 
 constexpr int LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 
@@ -8342,20 +8342,25 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
     case FunctionSymbolSlotBase + 81: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(self->isDeletingDtorVariant());
+      return static_cast<double>(self->omitsInheritedConstructorInvocation());
     }
     case FunctionSymbolSlotBase + 82: {
+      auto self = static_cast<const ::cxx::FunctionSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->isDeletingDtorVariant());
+    }
+    case FunctionSymbolSlotBase + 83: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(self->hostScope())));
     }
-    case FunctionSymbolSlotBase + 83: {
+    case FunctionSymbolSlotBase + 84: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->hasFriendDefaultArgument());
     }
-    case FunctionSymbolSlotBase + 84: {
+    case FunctionSymbolSlotBase + 85: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->hasFriendDefaultTemplateArgument());

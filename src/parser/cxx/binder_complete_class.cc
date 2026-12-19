@@ -45,6 +45,7 @@
 #include <functional>
 #include <map>
 #include <ranges>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -290,7 +291,14 @@ struct [[nodiscard]] Binder::CompleteClass {
                                              ClassSymbol* subobject) const
       -> bool;
 
+  [[nodiscard]] auto completeSubobjectClass(const Type* type) const
+      -> ClassSymbol*;
+  [[nodiscard]] auto hasUnusableDestructor(ClassSymbol* subobject) const
+      -> bool;
+  [[nodiscard]] auto subobjectIsNotDefaultConstructible(const Type* type) const
+      -> bool;
   [[nodiscard]] auto defaultConstructorIsDeleted() const -> bool;
+  [[nodiscard]] auto defaultInitializedMemberIsUnusable() const -> bool;
   [[nodiscard]] auto declaresNonConstDefaultConstructibleConstMember(
       FieldSymbol* field) const -> bool;
   void addCopyConstructor();
@@ -304,10 +312,27 @@ struct [[nodiscard]] Binder::CompleteClass {
       -> FunctionSymbol*;
   [[nodiscard]] auto inheritedConstructorsByOrigin()
       -> std::unordered_map<FunctionSymbol*, FunctionSymbol*>&;
-  [[nodiscard]] auto directBaseDeclaring(FunctionSymbol* constructor)
-      -> BaseClassSymbol*;
-  auto directInheritedConstructor(FunctionSymbol* inherited)
-      -> std::pair<BaseClassSymbol*, FunctionSymbol*>;
+  [[nodiscard]] auto inheritsConstructorsOf(ClassSymbol* base) const -> bool;
+  [[nodiscard]] auto constructorInheritedFrom(ClassSymbol* base,
+                                              FunctionSymbol* fn)
+      -> FunctionSymbol*;
+
+  struct InheritedFromBase {
+    Symbol* subobject = nullptr;
+    ClassSymbol* baseClass = nullptr;
+    FunctionSymbol* constructor = nullptr;
+  };
+
+  [[nodiscard]] auto directBasesInheritedFrom(FunctionSymbol* fn)
+      -> std::vector<InheritedFromBase>;
+  [[nodiscard]] auto basesInheritedFrom(FunctionSymbol* fn)
+      -> std::vector<InheritedFromBase>;
+  [[nodiscard]] static auto inheritedConstructorInitializing(
+      Symbol* subobject, std::span<const InheritedFromBase> inheritedFrom)
+      -> FunctionSymbol*;
+  [[nodiscard]] auto inheritedConstructorIsDeleted(FunctionSymbol* fn) -> bool;
+  [[nodiscard]] auto inheritedConstructorInitializer(
+      FunctionSymbol* fn, const InheritedFromBase& base) -> MemInitializerAST*;
   void synthesizeInheritedConstructorBody(FunctionSymbol* fn);
 
   void synthesizeStructorVariants();
@@ -753,84 +778,162 @@ auto Binder::CompleteClass::declareInheritedConstructor(
 
   classSymbol->addConstructor(symbol);
   attachDeclaration(symbol, makeCtorNameId());
+  symbol->setDeleted(inheritedConstructorIsDeleted(symbol));
   return symbol;
 }
 
-auto Binder::CompleteClass::directBaseDeclaring(FunctionSymbol* constructor)
-    -> BaseClassSymbol* {
-  auto declaringClass = constructor->enclosingClass();
-  if (!declaringClass) return nullptr;
-  declaringClass = declaringClass->resolvedDefinition();
+auto Binder::CompleteClass::inheritsConstructorsOf(ClassSymbol* base) const
+    -> bool {
+  auto constructors = base->constructorOverloadSet();
+  return std::ranges::any_of(
+      classSymbol->constructorOverloadSet()->usingDeclarations(),
+      [&](UsingDeclarationSymbol* usingDeclaration) {
+        return usingDeclaration->target() == constructors;
+      });
+}
 
+auto Binder::CompleteClass::constructorInheritedFrom(ClassSymbol* base,
+                                                     FunctionSymbol* fn)
+    -> FunctionSymbol* {
+  auto declaredInBase = [&](FunctionSymbol* constructor) {
+    auto declaringClass = constructor->enclosingClass();
+    return declaringClass && declaringClass->resolvedDefinition() == base;
+  };
+
+  auto inherited = fn->inheritedConstructor();
+  if (declaredInBase(inherited)) return inherited;
+
+  auto source = inheritedConstructorSource(fn);
+  if (declaredInBase(source)) return source;
+
+  for (auto constructor : base->declaredConstructors()) {
+    if (inheritedConstructorSource(constructor)->canonical() ==
+        source->canonical())
+      return constructor;
+  }
+
+  if (!declaresInheritedConstructorSource(base, source)) return nullptr;
+  return binder.inheritedConstructorFor(base, source);
+}
+
+auto Binder::CompleteClass::directBasesInheritedFrom(FunctionSymbol* fn)
+    -> std::vector<InheritedFromBase> {
+  std::vector<InheritedFromBase> bases;
   for (auto baseClass : classSymbol->baseClasses()) {
-    if (resolved_base_class(baseClass) == declaringClass) return baseClass;
+    auto base = resolved_base_class(baseClass);
+    if (!base || !inheritsConstructorsOf(base)) continue;
+    if (auto constructor = constructorInheritedFrom(base, fn))
+      bases.push_back({baseClass, base, constructor});
+  }
+  return bases;
+}
+
+auto Binder::CompleteClass::basesInheritedFrom(FunctionSymbol* fn)
+    -> std::vector<InheritedFromBase> {
+  auto bases = directBasesInheritedFrom(fn);
+
+  std::unordered_set<ClassSymbol*> virtualBases;
+  for (const auto& base : bases) {
+    if (auto virtualBase = virtual_base_subobject_class(base.subobject))
+      virtualBases.insert(virtualBase);
+  }
+
+  std::unordered_set<ClassSymbol*> visited;
+  auto pending = bases;
+  while (!pending.empty()) {
+    auto derived = pending.back();
+    pending.pop_back();
+    if (!derived.baseClass->hasVirtualBaseSubobjects()) continue;
+    if (!derived.constructor->inheritedConstructorOrigin()) continue;
+    if (!visited.insert(derived.baseClass).second) continue;
+
+    CompleteClass derivedClass{binder, derived.baseClass};
+    for (const auto& base :
+         derivedClass.directBasesInheritedFrom(derived.constructor)) {
+      pending.push_back(base);
+      auto virtualBase = virtual_base_subobject_class(base.subobject);
+      if (!virtualBase || !virtualBases.insert(virtualBase).second) continue;
+      bases.push_back({virtualBase, virtualBase, base.constructor});
+    }
+  }
+  return bases;
+}
+
+auto Binder::CompleteClass::inheritedConstructorInitializing(
+    Symbol* subobject, std::span<const InheritedFromBase> inheritedFrom)
+    -> FunctionSymbol* {
+  auto virtualBase = virtual_base_subobject_class(subobject);
+  for (const auto& inherited : inheritedFrom) {
+    if (inherited.subobject == subobject) return inherited.constructor;
+    if (!virtualBase) continue;
+    if (virtual_base_subobject_class(inherited.subobject) == virtualBase)
+      return inherited.constructor;
   }
   return nullptr;
 }
 
-auto Binder::CompleteClass::directInheritedConstructor(
-    FunctionSymbol* inherited) -> std::pair<BaseClassSymbol*, FunctionSymbol*> {
-  auto source = inheritedConstructorSource(inherited);
+auto Binder::CompleteClass::inheritedConstructorIsDeleted(FunctionSymbol* fn)
+    -> bool {
+  auto inheritedFrom = basesInheritedFrom(fn);
+  if (inheritedFrom.empty()) return false;
 
-  auto declaringClass = source->enclosingClass();
-  if (declaringClass) declaringClass = declaringClass->resolvedDefinition();
-
-  if (auto baseClass = directBaseDeclaring(inherited))
-    return {baseClass, inherited};
-
-  for (auto baseClass : classSymbol->baseClasses()) {
-    auto base = resolved_base_class(baseClass);
-    if (!base) continue;
-
-    if (base == declaringClass) return {baseClass, source};
-
-    for (auto constructor : base->declaredConstructors()) {
-      if (inheritedConstructorSource(constructor)->canonical() ==
-          inheritedConstructorSource(inherited)->canonical())
-        return {baseClass, constructor};
-    }
-
-    if (!declaresInheritedConstructorSource(base, inherited)) continue;
-
-    if (auto direct = binder.inheritedConstructorFor(base, source))
-      return {baseClass, direct};
+  auto& traits = binder.traits;
+  for (const auto& inherited : inheritedFrom) {
+    if (traits.is_deleted_function(inherited.constructor)) return true;
   }
 
-  return {};
+  for (auto base : classSymbol->baseClasses()) {
+    auto baseClass = resolved_base_class(base);
+    if (!baseClass) continue;
+
+    if (!inheritedConstructorInitializing(base, inheritedFrom)) {
+      if (subobjectIsNotDefaultConstructible(baseClass->type())) return true;
+      continue;
+    }
+
+    if (auto subobject = completeSubobjectClass(baseClass->type());
+        subobject && hasUnusableDestructor(subobject))
+      return true;
+  }
+
+  return defaultInitializedMemberIsUnusable();
 }
 
-void Binder::CompleteClass::synthesizeInheritedConstructorBody(
-    FunctionSymbol* fn) {
-  auto def = fn->declaration();
-  if (!def || !ast_cast<DefaultFunctionBodyAST>(def->functionBody)) return;
-
-  auto inherited = fn->inheritedConstructor();
-  auto [baseClass, constructor] = directInheritedConstructor(inherited);
-  if (!baseClass || !constructor) return;
-  fn->setInheritedConstructor(constructor);
-
-  auto base = symbol_cast<ClassSymbol>(baseClass->symbol());
-  if (!base) return;
-  base = base->resolvedDefinition();
-
+auto Binder::CompleteClass::inheritedConstructorInitializer(
+    FunctionSymbol* fn, const InheritedFromBase& base) -> MemInitializerAST* {
   auto init = ParenMemInitializerAST::create(pool);
-  if (auto id = name_cast<Identifier>(base->name()))
+  if (auto id = name_cast<Identifier>(base.baseClass->name()))
     init->unqualifiedId = NameIdAST::create(pool, id);
-  init->symbol = baseClass;
-  init->constructor = constructor;
+  init->symbol = base.subobject;
+  init->constructor = base.constructor;
 
-  List<ExpressionAST*>* args = nullptr;
-  auto argsTail = &args;
+  auto argsTail = &init->expressionList;
   for (auto param :
        views::members(fn->functionParameters()) | views::parameters) {
     *argsTail =
         make_list_node<ExpressionAST>(pool, makeForwardedParamRef(param));
     argsTail = &(*argsTail)->next;
   }
-  init->expressionList = args;
+  return init;
+}
+
+void Binder::CompleteClass::synthesizeInheritedConstructorBody(
+    FunctionSymbol* fn) {
+  auto def = fn->declaration();
+  if (!def || !ast_cast<DefaultFunctionBodyAST>(def->functionBody)) return;
+  if (fn->isDeleted()) return;
+
+  auto bases = basesInheritedFrom(fn);
+  if (bases.empty()) return;
+  fn->setInheritedConstructor(bases.front().constructor);
 
   auto body = CompoundStatementFunctionBodyAST::create(pool);
-  body->memInitializerList = make_list_node<MemInitializerAST>(pool, init);
+  auto initializersTail = &body->memInitializerList;
+  for (const auto& base : bases) {
+    *initializersTail = make_list_node<MemInitializerAST>(
+        pool, inheritedConstructorInitializer(fn, base));
+    initializersTail = &(*initializersTail)->next;
+  }
   body->statement = CompoundStatementAST::create(pool);
   def->functionBody = body;
 
@@ -937,7 +1040,7 @@ struct Binder::ImplicitExceptionSpecification {
   bool isAssignment;
   bool isCopyOrMoveConstructor;
   bool isDefaultConstructor;
-  ClassSymbol* inheritedBase = nullptr;
+  std::vector<CompleteClass::InheritedFromBase> inheritedFrom;
 
   ImplicitExceptionSpecification(Binder& b, FunctionSymbol* f, ClassSymbol* cls)
       : binder(b),
@@ -950,23 +1053,21 @@ struct Binder::ImplicitExceptionSpecification {
         isCopyOrMoveConstructor(cls->isCopyConstructor(f) ||
                                 cls->isMoveConstructor(f)),
         isDefaultConstructor(cls->isDefaultConstructor(f)) {
-    if (auto inherited = f->inheritedConstructor()) {
-      inheritedBase = symbol_cast<ClassSymbol>(inherited->parent());
-      if (inheritedBase) inheritedBase = inheritedBase->resolvedDefinition();
-    }
+    if (f->inheritedConstructor())
+      inheritedFrom = CompleteClass{b, cls}.basesInheritedFrom(f);
   }
 
   [[nodiscard]] auto control() const -> Control* { return binder.control(); }
 
   [[nodiscard]] auto isPotentiallyThrowing() const -> bool {
     for (auto base : classSymbol->baseClasses()) {
-      if (initializationIsPotentiallyThrowing(base->symbol()->type(), nullptr))
+      if (initializationIsPotentiallyThrowing(base->symbol()->type(), base))
         return true;
     }
 
     if (auto layout = classSymbol->layout()) {
       for (auto base : layout->virtualBases()) {
-        if (initializationIsPotentiallyThrowing(base->type(), nullptr))
+        if (initializationIsPotentiallyThrowing(base->type(), base))
           return true;
       }
     }
@@ -994,14 +1095,10 @@ struct Binder::ImplicitExceptionSpecification {
     return TypeChecker::isPotentiallyThrowing(initializer, binder.unit_);
   }
 
-  [[nodiscard]] auto isInheritedBase(const ClassType* classType) const -> bool {
-    if (!inheritedBase || !classType->symbol()) return false;
-    return classType->symbol()->resolvedDefinition() == inheritedBase;
-  }
-
   [[nodiscard]] auto initializationIsPotentiallyThrowing(
-      const Type* type, FieldSymbol* field) const -> bool {
+      const Type* type, Symbol* subobject) const -> bool {
     auto& traits = binder.traits;
+    auto field = symbol_cast<FieldSymbol>(subobject);
 
     if (fn->isDestructor()) {
       return traits.is_destructible(type) &&
@@ -1014,14 +1111,13 @@ struct Binder::ImplicitExceptionSpecification {
     auto subobjectType = traits.remove_all_extents(type);
     if (traits.is_reference(subobjectType)) return false;
 
-    auto classType = unqualified_cast<ClassType>(subobjectType);
-    if (!classType) return false;
+    if (!traits.is_class_or_union(subobjectType)) return false;
 
-    if (isInheritedBase(classType)) {
-      ASTRewriter::completePendingExceptionSpecification(
-          binder.unit_, fn->inheritedConstructor());
-      auto inheritedType =
-          type_cast<FunctionType>(fn->inheritedConstructor()->type());
+    if (auto constructor = CompleteClass::inheritedConstructorInitializing(
+            subobject, inheritedFrom)) {
+      ASTRewriter::completePendingExceptionSpecification(binder.unit_,
+                                                         constructor);
+      auto inheritedType = type_cast<FunctionType>(constructor->type());
       return !inheritedType || !inheritedType->isNoexcept();
     }
 
@@ -2151,32 +2247,44 @@ auto Binder::CompleteClass::isSubobjectMemberUsable(
   return accessContext.isAccessible(function, subobject, nullptr);
 }
 
+auto Binder::CompleteClass::completeSubobjectClass(const Type* type) const
+    -> ClassSymbol* {
+  auto classType = unqualified_cast<ClassType>(type);
+  if (!classType || !classType->symbol()) return nullptr;
+  auto subobject = classType->symbol()->resolvedDefinition();
+  if (!subobject->isComplete()) return nullptr;
+  return subobject;
+}
+
+auto Binder::CompleteClass::hasUnusableDestructor(ClassSymbol* subobject) const
+    -> bool {
+  auto destructor = subobject->destructor();
+  return destructor && !isSubobjectMemberUsable(destructor, subobject);
+}
+
+auto Binder::CompleteClass::subobjectIsNotDefaultConstructible(
+    const Type* type) const -> bool {
+  auto subobject = completeSubobjectClass(type);
+  if (!subobject) return false;
+  if (hasUnusableDestructor(subobject)) return true;
+  if (subobject->constructors().empty()) return false;
+
+  auto constructor = selectSubobjectConstructor(subobject, type, false, false);
+  return !isSubobjectMemberUsable(constructor, subobject);
+}
+
 auto Binder::CompleteClass::defaultConstructorIsDeleted() const -> bool {
-  auto traits = binder.traits;
-
-  auto subobjectIsNotDefaultConstructible = [&](const Type* type) {
-    auto classType = unqualified_cast<ClassType>(type);
-    if (!classType || !classType->symbol()) return false;
-    auto subobject = classType->symbol()->resolvedDefinition();
-    if (!subobject->isComplete()) return false;
-
-    if (auto destructor = subobject->destructor();
-        destructor && !isSubobjectMemberUsable(destructor, subobject))
-      return true;
-
-    if (subobject->constructors().empty()) return false;
-
-    auto constructor =
-        selectSubobjectConstructor(subobject, type, false, false);
-    return !isSubobjectMemberUsable(constructor, subobject);
-  };
-
   for (auto base : classSymbol->baseClasses()) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
     if (baseClass && subobjectIsNotDefaultConstructible(baseClass->type()))
       return true;
   }
 
+  return defaultInitializedMemberIsUnusable();
+}
+
+auto Binder::CompleteClass::defaultInitializedMemberIsUnusable() const -> bool {
+  auto& traits = binder.traits;
   for (auto field : views::members(classSymbol) | views::non_static_fields) {
     if (field->hasInitializer()) continue;
 

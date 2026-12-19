@@ -640,6 +640,8 @@ class Codegen {
   [[nodiscard]] auto isPassedWidenedToInt(const Type* integerType) const
       -> bool;
 
+  [[nodiscard]] auto loweredFunctionType(FunctionSymbol* function) const
+      -> const FunctionType*;
   [[nodiscard]] auto computeFunctionAbi(const FunctionType* functionType,
                                         FunctionSymbol* functionSymbol)
       -> FunctionAbi;
@@ -1558,6 +1560,15 @@ class Codegen {
     ir::ValueRef thisValue_;
   };
 
+  struct InlinedConstructor {
+    FunctionBodyAST* body = nullptr;
+    std::vector<ExpressionResult> arguments;
+    ir::ValueRef vtt;
+  };
+
+  void emitInlinedConstructor(SourceLocation loc, FunctionSymbol* constructor,
+                              ir::ValueRef thisPtr, InlinedConstructor inlined);
+
   class ConditionalEvaluation {
    public:
     explicit ConditionalEvaluation(Codegen& gen) : gen_(gen) {
@@ -1641,6 +1652,7 @@ class Codegen {
     ir::ValueRef targetValue_;
     ExpressionAST* targetExpression_ = nullptr;
     FunctionSymbol* currentFunctionSymbol_ = nullptr;
+    const InlinedConstructor* inlinedConstructor_ = nullptr;
     std::unordered_map<Symbol*, ir::ValueRef> locals_;
     Loop loop_;
     Switch switch_;
@@ -1722,6 +1734,7 @@ class Codegen {
   ir::ValueRef targetValue_;
   ExpressionAST* targetExpression_ = nullptr;
   FunctionSymbol* currentFunctionSymbol_ = nullptr;
+  const InlinedConstructor* inlinedConstructor_ = nullptr;
   struct ClassTypeInfo {
     std::string name;
     std::vector<ir::TypeRef> members;
