@@ -347,12 +347,7 @@ class Codegen {
     const Type* indexType = nullptr;
   };
   using VectorLanes = std::variant<DynamicLane, std::vector<std::int64_t>>;
-  struct VectorElementAccess {
-    ir::ValueRef vectorAddress;
-    const Type* vectorType = nullptr;
-    ir::Access access;
-    VectorLanes lanes;
-  };
+  struct VectorElementAccess;
   struct AddressAccess {
     ir::ValueRef address;
     ir::Access access;
@@ -361,12 +356,6 @@ class Codegen {
   using NonAddressableAccess =
       std::variant<BitFieldAccess, VectorElementAccess, AddressAccess,
                    std::shared_ptr<const ConditionalAccess>>;
-  struct ConditionalAccess {
-    ir::ValueRef selector;
-    const Type* type = nullptr;
-    NonAddressableAccess iftrue;
-    NonAddressableAccess iffalse;
-  };
   [[nodiscard]] auto nonAddressableAccess(ExpressionAST* expression)
       -> std::optional<NonAddressableAccess>;
   [[nodiscard]] auto loadNonAddressable(SourceLocation loc,
@@ -1811,4 +1800,19 @@ class Codegen {
   bool debugInfo_ = true;
   bool isWasmTarget_ = false;
 };
+
+struct Codegen::VectorElementAccess {
+  ir::ValueRef vectorAddress;
+  const Type* vectorType = nullptr;
+  ir::Access access;
+  VectorLanes lanes;
+};
+
+struct Codegen::ConditionalAccess {
+  ir::ValueRef selector;
+  const Type* type = nullptr;
+  NonAddressableAccess iftrue;
+  NonAddressableAccess iffalse;
+};
+
 }  // namespace cxx
