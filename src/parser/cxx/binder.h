@@ -823,8 +823,8 @@ class Binder {
       -> EntityCapture;
 
   [[nodiscard]] auto captureThis(ClassSymbol* closure, const Type* thisType,
-                                 ScopeSymbol* scope, SourceLocation loc)
-      -> EntityCapture;
+                                 ScopeSymbol* scope, SourceLocation loc,
+                                 SourceLocation starLoc = {}) -> EntityCapture;
 
   [[nodiscard]] auto implicitEntityCapture(const Identifier* identifier,
                                            const EntityCapture& capture,

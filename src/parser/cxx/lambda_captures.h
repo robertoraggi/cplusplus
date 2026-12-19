@@ -33,6 +33,8 @@ namespace cxx {
     return &ref->initializer;
   if (auto self = ast_cast<ThisLambdaCaptureAST>(capture))
     return &self->initializer;
+  if (auto self = ast_cast<DerefThisLambdaCaptureAST>(capture))
+    return &self->initializer;
   if (auto initCapture = ast_cast<InitLambdaCaptureAST>(capture))
     return &initCapture->initializer;
   if (auto refInitCapture = ast_cast<RefInitLambdaCaptureAST>(capture))

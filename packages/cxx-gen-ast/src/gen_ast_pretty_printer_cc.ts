@@ -278,6 +278,14 @@ export function gen_ast_pretty_printer_cc({
         switch (m.kind) {
           case "node": {
             if (
+              base === "LambdaCaptureAST" &&
+              m.name === "initializer" &&
+              name !== "InitLambdaCaptureAST" &&
+              name !== "RefInitLambdaCaptureAST"
+            ) {
+              break;
+            }
+            if (
               m.name === "initalizer" &&
               [
                 "IfStatementAST",

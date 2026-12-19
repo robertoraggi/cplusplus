@@ -3228,6 +3228,7 @@ void ASTPrinter::visit(ThisLambdaCaptureAST* ast) {
 
 void ASTPrinter::visit(DerefThisLambdaCaptureAST* ast) {
   out_ = std::format_to(out_, "{}\n", "deref-this-lambda-capture");
+  accept(ast->initializer, "initializer");
 }
 
 void ASTPrinter::visit(SimpleLambdaCaptureAST* ast) {

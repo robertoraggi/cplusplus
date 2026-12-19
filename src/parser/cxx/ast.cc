@@ -3605,10 +3605,12 @@ auto ThisLambdaCaptureAST::lastSourceLocation() -> SourceLocation {
 auto DerefThisLambdaCaptureAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(starLoc)) return loc;
   if (auto loc = cxx::firstSourceLocation(thisLoc)) return loc;
+  if (auto loc = cxx::firstSourceLocation(initializer)) return loc;
   return {};
 }
 
 auto DerefThisLambdaCaptureAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(initializer)) return loc;
   if (auto loc = cxx::lastSourceLocation(thisLoc)) return loc;
   if (auto loc = cxx::lastSourceLocation(starLoc)) return loc;
   return {};
@@ -14955,6 +14957,9 @@ auto DerefThisLambdaCaptureAST::clone(Arena* arena)
 
   node->starLoc = starLoc;
   node->thisLoc = thisLoc;
+
+  if (initializer) node->initializer = initializer->clone(arena);
+
   node->symbol = cloneAttribute(arena, symbol);
 
   return node;
@@ -14968,18 +14973,22 @@ auto DerefThisLambdaCaptureAST::create(Arena* arena)
 
 auto DerefThisLambdaCaptureAST::create(Arena* arena, SourceLocation starLoc,
                                        SourceLocation thisLoc,
+                                       ExpressionAST* initializer,
                                        FieldSymbol* symbol)
     -> DerefThisLambdaCaptureAST* {
   auto node = new (arena) DerefThisLambdaCaptureAST();
   node->starLoc = starLoc;
   node->thisLoc = thisLoc;
+  node->initializer = initializer;
   node->symbol = symbol;
   return node;
 }
 
-auto DerefThisLambdaCaptureAST::create(Arena* arena, FieldSymbol* symbol)
+auto DerefThisLambdaCaptureAST::create(Arena* arena, ExpressionAST* initializer,
+                                       FieldSymbol* symbol)
     -> DerefThisLambdaCaptureAST* {
   auto node = new (arena) DerefThisLambdaCaptureAST();
+  node->initializer = initializer;
   node->symbol = symbol;
   return node;
 }

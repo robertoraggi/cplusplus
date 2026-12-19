@@ -2468,9 +2468,15 @@ auto Binder::enclosingThisType(ScopeSymbol* scope) -> const Type* {
     }
 
     if (classSymbol->isClosureType()) {
-      if (auto capturedThis = classSymbol->capturedThisField())
-        return capturedThis->type();
-      continue;
+      auto capture = classSymbol->capturedThisField();
+      if (!capture) continue;
+      auto type = capture->type();
+      if (traits.is_pointer(type)) return type;
+      if (auto call = classSymbol->functionCallOperator()) {
+        if (auto callType = type_cast<FunctionType>(call->type()))
+          type = traits.add_cv(type, callType->cvQualifiers());
+      }
+      return control()->getPointerType(type);
     }
 
     if (!function) return control()->getPointerType(classSymbol->type());
@@ -3269,13 +3275,22 @@ auto Binder::captureEntity(ClassSymbol* closure, Symbol* entity,
 }
 
 auto Binder::captureThis(ClassSymbol* closure, const Type* thisType,
-                         ScopeSymbol* scope, SourceLocation loc)
-    -> EntityCapture {
+                         ScopeSymbol* scope, SourceLocation loc,
+                         SourceLocation starLoc) -> EntityCapture {
+  auto ar = unit_->arena();
+  auto type = thisType;
+  ExpressionAST* initializer =
+      ThisExpressionAST::create(ar, loc, ValueCategory::kPrValue, thisType);
+  if (starLoc) {
+    type = traits.remove_pointer(thisType);
+    initializer = UnaryExpressionAST::create(ar, starLoc, initializer,
+                                             TokenKind::T_STAR, nullptr, false,
+                                             ValueCategory::kLValue, type);
+  }
   EntityCapture capture{
-      declareCaptureField(closure, control()->getIdentifier("__this"), thisType,
+      declareCaptureField(closure, control()->getIdentifier("__this"), type,
                           loc),
-      ThisExpressionAST::create(unit_->arena(), loc, ValueCategory::kPrValue,
-                                thisType)};
+      initializer};
   closure->setCapturedThisField(capture.field);
   initializeCapturedField(capture.field, scope, capture.initializer,
                           InitializationKind::kDirectInitialization);
@@ -3854,7 +3869,15 @@ void Binder::complete(LambdaExpressionAST* ast) {
         th->symbol = capture.field;
       } else if (auto deref =
                      ast_cast<DerefThisLambdaCaptureAST>(captureNode)) {
-        error(captureLoc, "capture of '*this' is not yet supported");
+        auto thisType = enclosingThisType(parentScope);
+        if (!thisType) {
+          error(captureLoc, "'this' cannot be captured in this context");
+          continue;
+        }
+        auto capture = captureThis(classSymbol, thisType, parentScope,
+                                   deref->thisLoc, deref->starLoc);
+        deref->initializer = capture.initializer;
+        deref->symbol = capture.field;
       } else if (auto capture = initCapture(captureNode)) {
         auto variable = init_capture_variable(captureNode);
         if (!variable || containsPlaceholderType(variable->type())) continue;

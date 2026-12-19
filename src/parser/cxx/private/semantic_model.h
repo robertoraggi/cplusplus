@@ -2327,6 +2327,8 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
      FieldPersistence::kPersisted, ""},
     {"::cxx::DerefThisLambdaCaptureAST", "thisLoc",
      FieldPersistence::kPersisted, ""},
+    {"::cxx::DerefThisLambdaCaptureAST", "initializer",
+     FieldPersistence::kPersisted, ""},
     {"::cxx::DerefThisLambdaCaptureAST", "symbol", FieldPersistence::kPersisted,
      ""},
     {"::cxx::SimpleLambdaCaptureAST", "identifierLoc",

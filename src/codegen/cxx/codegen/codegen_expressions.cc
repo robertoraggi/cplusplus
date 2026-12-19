@@ -5230,6 +5230,9 @@ auto Codegen::ExpressionVisitor::operator()(BracedInitListAST* ast)
 
 auto Codegen::ExpressionVisitor::operator()(ParenInitializerAST* ast)
     -> ExpressionResult {
+  if (auto value = Initializer{ast}.singleExpression())
+    return gen.expression(value, format);
+
   auto op =
       gen.emitTodoExpr(ast->firstSourceLocation(), to_string(ast->kind()));
 

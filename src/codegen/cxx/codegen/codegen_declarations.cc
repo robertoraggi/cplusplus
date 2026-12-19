@@ -1059,14 +1059,17 @@ void Codegen::emitFieldInitializer(SourceLocation sourceLoc, FieldSymbol* field,
   auto expr = Initializer{initializer}.clause();
 
   if (auto paren = ast_cast<ParenInitializerAST>(expr)) {
-    auto ctor = field->constructor();
-    if (!ctor) return;
-    std::vector<ExpressionResult> args;
-    for (auto it = Initializer{paren}.expressionList(); it; it = it->next)
-      args.push_back(expression(it->value));
-    (void)emitCtorCall(sourceLoc, ctor, fieldPtr, args,
-                       /*completeObject=*/true, {}, field->isNoUniqueAddress());
-    return;
+    if (auto ctor = field->constructor()) {
+      std::vector<ExpressionResult> args;
+      for (auto arg : ListView{Initializer{paren}.expressionList()})
+        args.push_back(expression(arg));
+      (void)emitCtorCall(sourceLoc, ctor, fieldPtr, args,
+                         /*completeObject=*/true, {},
+                         field->isNoUniqueAddress());
+      return;
+    }
+    expr = Initializer{paren}.singleExpression();
+    if (!expr) return;
   }
 
   if (auto braced = ast_cast<BracedInitListAST>(expr)) {

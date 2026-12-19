@@ -1140,7 +1140,7 @@ const ParenMemInitializerASTSlotBase = NewBracedInitializerASTSlotBase + 1;
 const BracedMemInitializerASTSlotBase = ParenMemInitializerASTSlotBase + 6;
 const ThisLambdaCaptureASTSlotBase = BracedMemInitializerASTSlotBase + 4;
 const DerefThisLambdaCaptureASTSlotBase = ThisLambdaCaptureASTSlotBase + 3;
-const SimpleLambdaCaptureASTSlotBase = DerefThisLambdaCaptureASTSlotBase + 3;
+const SimpleLambdaCaptureASTSlotBase = DerefThisLambdaCaptureASTSlotBase + 4;
 const RefLambdaCaptureASTSlotBase = SimpleLambdaCaptureASTSlotBase + 5;
 const RefInitLambdaCaptureASTSlotBase = RefLambdaCaptureASTSlotBase + 6;
 const InitLambdaCaptureASTSlotBase = RefInitLambdaCaptureASTSlotBase + 7;
@@ -8632,9 +8632,15 @@ export class DerefThisLambdaCaptureAST extends LambdaCaptureAST {
       this.modelOwner,
     );
   }
+  get initializer(): ExpressionAST | undefined {
+    return astOf(
+      cxx.readAST(this.handle, DerefThisLambdaCaptureASTSlotBase + 2),
+      this.modelOwner,
+    );
+  }
   get symbol(): FieldSymbol | undefined {
     return symbolOf(
-      cxx.readAST(this.handle, DerefThisLambdaCaptureASTSlotBase + 2),
+      cxx.readAST(this.handle, DerefThisLambdaCaptureASTSlotBase + 3),
       this.modelOwner,
     );
   }
@@ -15808,7 +15814,9 @@ const childSlots: Partial<
     [BracedMemInitializerASTSlotBase + 2, false, "bracedInitList"],
   ],
   ThisLambdaCapture: [[ThisLambdaCaptureASTSlotBase + 1, false, "initializer"]],
-  DerefThisLambdaCapture: [],
+  DerefThisLambdaCapture: [
+    [DerefThisLambdaCaptureASTSlotBase + 2, false, "initializer"],
+  ],
   SimpleLambdaCapture: [
     [SimpleLambdaCaptureASTSlotBase + 3, false, "initializer"],
   ],

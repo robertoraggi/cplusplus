@@ -4627,7 +4627,6 @@ void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(
   if (ast->thisLoc) {
     accept.writeToken(ast->thisLoc);
   }
-  accept(ast->initializer);
 }
 
 void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(
@@ -4648,7 +4647,6 @@ void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(
   if (ast->ellipsisLoc) {
     accept.writeToken(ast->ellipsisLoc);
   }
-  accept(ast->initializer);
 }
 
 void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(
@@ -4662,7 +4660,6 @@ void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(
   if (ast->ellipsisLoc) {
     accept.writeToken(ast->ellipsisLoc);
   }
-  accept(ast->initializer);
 }
 
 void ASTPrettyPrinter::LambdaCaptureVisitor::operator()(

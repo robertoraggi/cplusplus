@@ -8074,6 +8074,7 @@ class DerefThisLambdaCaptureAST final : public LambdaCaptureAST {
 
   SourceLocation starLoc;
   SourceLocation thisLoc;
+  ExpressionAST* initializer = nullptr;
   FieldSymbol* symbol = nullptr;
 
   void accept(ASTVisitor* visitor) override { visitor->visit(this); }
@@ -8086,10 +8087,13 @@ class DerefThisLambdaCaptureAST final : public LambdaCaptureAST {
   [[nodiscard]] static auto create(Arena* arena) -> DerefThisLambdaCaptureAST*;
 
   [[nodiscard]] static auto create(Arena* arena, SourceLocation starLoc,
-                                   SourceLocation thisLoc, FieldSymbol* symbol)
+                                   SourceLocation thisLoc,
+                                   ExpressionAST* initializer,
+                                   FieldSymbol* symbol)
       -> DerefThisLambdaCaptureAST*;
 
-  [[nodiscard]] static auto create(Arena* arena, FieldSymbol* symbol)
+  [[nodiscard]] static auto create(Arena* arena, ExpressionAST* initializer,
+                                   FieldSymbol* symbol)
       -> DerefThisLambdaCaptureAST*;
 
  protected:

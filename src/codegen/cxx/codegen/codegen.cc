@@ -2269,8 +2269,10 @@ auto Codegen::loadEnclosingObject(SourceLocation loc, ClassSymbol* targetClass,
     auto layout = objectClass->layout();
     auto fieldInfo = layout ? layout->getFieldInfo(capturedThis) : std::nullopt;
 
+    auto fieldType = capturedThis->type();
+    const auto capturesPointer = traits.is_pointer(fieldType);
     auto enclosingType = unqualified_cast<ClassType>(
-        traits.get_element_type(traits.remove_cv(capturedThis->type())));
+        capturesPointer ? traits.remove_pointer(fieldType) : fieldType);
 
     if (!fieldInfo || !enclosingType || !enclosingType->symbol()) {
       cxx_runtime_error(std::format(
@@ -2283,9 +2285,11 @@ auto Codegen::loadEnclosingObject(SourceLocation loc, ClassSymbol* targetClass,
 
     objectClass = enclosingType->symbol()->resolvedDefinition();
 
-    object =
-        emitter_.load(loc, emitter_.pointerType(convertType(enclosingType)),
-                      fieldAddress, getAlignment(capturedThis->type()));
+    object = fieldAddress;
+    if (capturesPointer)
+      object =
+          emitter_.load(loc, emitter_.pointerType(convertType(enclosingType)),
+                        fieldAddress, getAlignment(fieldType));
   }
 
   return object;

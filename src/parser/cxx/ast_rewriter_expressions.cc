@@ -2087,6 +2087,7 @@ auto ASTRewriter::LambdaCaptureVisitor::operator()(
 
   copy->starLoc = ast->starLoc;
   copy->thisLoc = ast->thisLoc;
+  copy->initializer = rewrite.expression(ast->initializer);
   copy->symbol = ast->symbol;
 
   return copy;
