@@ -33,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -303,6 +304,11 @@ class [[nodiscard]] ASTRewriter {
       -> bool;
 
  private:
+  static void requireCompleteDefinitionType(TranslationUnit* unit,
+                                            std::string_view role,
+                                            const Type* type,
+                                            SourceLocation location);
+
   [[nodiscard]] auto instantiateSeparately(ExpressionAST* pattern,
                                            Symbol* owner,
                                            std::string_view construct)

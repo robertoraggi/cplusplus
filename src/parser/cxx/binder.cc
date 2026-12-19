@@ -4608,8 +4608,10 @@ void Binder::completeLambdaBody(LambdaExpressionAST* ast) {
   if (!ast->trailingReturnType && !ast->symbol->isTemplate())
     finishAutoReturnType(operatorFunc, funcDef->functionBody);
 
-  if (!inTemplate() && !ast->symbol->isTemplate())
+  if (!inTemplate() && !ast->symbol->isTemplate()) {
+    ASTRewriter::requireCompleteDefinitionTypes(unit_, operatorFunc);
     checkLambdaBodyWarnings(unit_, ast);
+  }
 
   if (auto opFuncType = type_cast<FunctionType>(operatorFunc->type());
       opFuncType && !ast->symbol->isTemplate() &&
