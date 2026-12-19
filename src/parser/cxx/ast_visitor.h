@@ -242,6 +242,7 @@ class ASTVisitor {
   virtual void visit(VolatileQualifierAST* ast);
   virtual void visit(AtomicQualifierAST* ast);
   virtual void visit(RestrictQualifierAST* ast);
+  virtual void visit(OpaqueEnumSpecifierAST* ast);
   virtual void visit(EnumSpecifierAST* ast);
   virtual void visit(ClassSpecifierAST* ast);
   virtual void visit(TypenameSpecifierAST* ast);

@@ -807,11 +807,19 @@ class Parser final {
   [[nodiscard]] auto parse_opaque_enum_declaration(
       DeclarationAST*& yyast, TemplateDeclarationAST* templateHead = nullptr)
       -> bool;
+  [[nodiscard]] auto parse_opaque_enum_specifier(SpecifierAST*& yyast) -> bool;
+  [[nodiscard]] auto parse_opaque_enum_head(OpaqueEnumDeclarationAST* ast,
+                                            DeclSpecs& underlyingTypeSpecs)
+      -> bool;
+  void declareOpaqueEnumeration(OpaqueEnumDeclarationAST* ast,
+                                const DeclSpecs& underlyingTypeSpecs);
   [[nodiscard]] auto parse_enum_key(SourceLocation& enumLoc,
                                     SourceLocation& classLoc) -> bool;
   [[nodiscard]] auto parse_enum_base(SourceLocation& colonLoc,
                                      List<SpecifierAST*>*& typeSpecifierList,
                                      DeclSpecs& specs) -> bool;
+  [[nodiscard]] auto elaboratedTypeAttributesMessage() const
+      -> std::string_view;
   void parse_enumerator_list(List<EnumeratorAST*>*& yyast);
   void parse_enumerator(EnumeratorAST*& yyast, EnumeratorSymbol* previous);
   [[nodiscard]] auto parse_using_enum_declaration(DeclarationAST*& yyast)
@@ -862,8 +870,8 @@ class Parser final {
 
   auto lookat_cxx_attribute_specifier() -> bool;
   [[nodiscard]] auto attributeSpecifierSeqEnd(int offset = 0) const -> int;
-  void rejectAttributesBeforeTypeSpecifiers(
-      List<AttributeSpecifierAST*>* attributes);
+  void rejectStandardAttributes(List<AttributeSpecifierAST*>* attributes,
+                                std::string_view message);
   [[nodiscard]] auto balancedTokensEnd(int offset) const -> int;
   [[nodiscard]] auto lookat_deduction_guide_head() const -> bool;
   [[nodiscard]] auto parse_cxx_attribute_specifier(

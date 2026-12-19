@@ -6624,6 +6624,29 @@ class RestrictQualifierAST final : public SpecifierAST {
   RestrictQualifierAST() : SpecifierAST(Kind) {}
 };
 
+class OpaqueEnumSpecifierAST final : public SpecifierAST {
+ public:
+  static constexpr ASTKind Kind = ASTKind::OpaqueEnumSpecifier;
+
+  OpaqueEnumDeclarationAST* declaration = nullptr;
+
+  void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+
+  [[nodiscard]] auto clone(Arena* arena) -> OpaqueEnumSpecifierAST* override;
+
+  [[nodiscard]] auto firstSourceLocation() -> SourceLocation override;
+  [[nodiscard]] auto lastSourceLocation() -> SourceLocation override;
+
+  [[nodiscard]] static auto create(Arena* arena) -> OpaqueEnumSpecifierAST*;
+
+  [[nodiscard]] static auto create(Arena* arena,
+                                   OpaqueEnumDeclarationAST* declaration)
+      -> OpaqueEnumSpecifierAST*;
+
+ protected:
+  OpaqueEnumSpecifierAST() : SpecifierAST(Kind) {}
+};
+
 class EnumSpecifierAST final : public SpecifierAST {
  public:
   static constexpr ASTKind Kind = ASTKind::EnumSpecifier;
@@ -9287,6 +9310,9 @@ auto visit(Visitor&& visitor, SpecifierAST* ast) {
     case RestrictQualifierAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<RestrictQualifierAST*>(ast));
+    case OpaqueEnumSpecifierAST::Kind:
+      return std::invoke(std::forward<Visitor>(visitor),
+                         static_cast<OpaqueEnumSpecifierAST*>(ast));
     case EnumSpecifierAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<EnumSpecifierAST*>(ast));
@@ -9346,6 +9372,7 @@ template <>
     case VolatileQualifierAST::Kind:
     case AtomicQualifierAST::Kind:
     case RestrictQualifierAST::Kind:
+    case OpaqueEnumSpecifierAST::Kind:
     case EnumSpecifierAST::Kind:
     case ClassSpecifierAST::Kind:
     case TypenameSpecifierAST::Kind:

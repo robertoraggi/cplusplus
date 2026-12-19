@@ -298,6 +298,7 @@ class ConstQualifierAST;
 class VolatileQualifierAST;
 class AtomicQualifierAST;
 class RestrictQualifierAST;
+class OpaqueEnumSpecifierAST;
 class EnumSpecifierAST;
 class ClassSpecifierAST;
 class TypenameSpecifierAST;

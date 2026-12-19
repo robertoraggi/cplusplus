@@ -1050,7 +1050,8 @@ class Binder {
                                  ScopeSymbol* qualifyingScope = nullptr)
       -> ScopeSymbol*;
 
-  [[nodiscard]] auto conflictsWithEnumerationName(Symbol* candidate) const
+  [[nodiscard]] auto conflictsWithEnumerationName(Symbol* candidate,
+                                                  Symbol* enumeration) const
       -> bool;
 
   [[nodiscard]] auto checkQualifiedEnumerationPlacement(

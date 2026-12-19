@@ -2926,6 +2926,16 @@ auto RestrictQualifierAST::lastSourceLocation() -> SourceLocation {
   return {};
 }
 
+auto OpaqueEnumSpecifierAST::firstSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::firstSourceLocation(declaration)) return loc;
+  return {};
+}
+
+auto OpaqueEnumSpecifierAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(declaration)) return loc;
+  return {};
+}
+
 auto EnumSpecifierAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(enumLoc)) return loc;
   if (auto loc = cxx::firstSourceLocation(classLoc)) return loc;
@@ -4027,6 +4037,7 @@ std::string_view kASTKindNames[] = {
     "volatile-qualifier",
     "atomic-qualifier",
     "restrict-qualifier",
+    "opaque-enum-specifier",
     "enum-specifier",
     "class-specifier",
     "typename-specifier",
@@ -12962,6 +12973,27 @@ auto RestrictQualifierAST::create(Arena* arena, SourceLocation restrictLoc)
     -> RestrictQualifierAST* {
   auto node = new (arena) RestrictQualifierAST();
   node->restrictLoc = restrictLoc;
+  return node;
+}
+
+auto OpaqueEnumSpecifierAST::clone(Arena* arena) -> OpaqueEnumSpecifierAST* {
+  auto node = create(arena);
+
+  if (declaration) node->declaration = declaration->clone(arena);
+
+  return node;
+}
+
+auto OpaqueEnumSpecifierAST::create(Arena* arena) -> OpaqueEnumSpecifierAST* {
+  auto node = new (arena) OpaqueEnumSpecifierAST();
+  return node;
+}
+
+auto OpaqueEnumSpecifierAST::create(Arena* arena,
+                                    OpaqueEnumDeclarationAST* declaration)
+    -> OpaqueEnumSpecifierAST* {
+  auto node = new (arena) OpaqueEnumSpecifierAST();
+  node->declaration = declaration;
   return node;
 }
 

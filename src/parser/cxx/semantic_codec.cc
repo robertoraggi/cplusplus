@@ -1242,6 +1242,10 @@ void SemanticEncoder::writeAst(ByteWriter& out, cxx::AST* ast) {
       writeAstRestrictQualifierAST(
           out, static_cast<cxx::RestrictQualifierAST*>(ast));
       break;
+    case cxx::ASTKind::OpaqueEnumSpecifier:
+      writeAstOpaqueEnumSpecifierAST(
+          out, static_cast<cxx::OpaqueEnumSpecifierAST*>(ast));
+      break;
     case cxx::ASTKind::EnumSpecifier:
       writeAstEnumSpecifierAST(out, static_cast<cxx::EnumSpecifierAST*>(ast));
       break;
@@ -5861,6 +5865,13 @@ void SemanticEncoder::writeAstRestrictQualifierAST(
   out.varU32(static_cast<std::uint32_t>(locationRef(self->restrictLoc)));
 }
 
+void SemanticEncoder::writeAstOpaqueEnumSpecifierAST(
+    ByteWriter& out, [[maybe_unused]] cxx::OpaqueEnumSpecifierAST* self) {
+  writeAstSpecifierAST(out, self);
+  // ::cxx::OpaqueEnumSpecifierAST::declaration
+  out.varU32(static_cast<std::uint32_t>(astRef(self->declaration)));
+}
+
 void SemanticEncoder::writeAstEnumSpecifierAST(
     ByteWriter& out, [[maybe_unused]] cxx::EnumSpecifierAST* self) {
   writeAstSpecifierAST(out, self);
@@ -7335,7 +7346,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
     nodes_.reserve(nodeRecords_.size());
     for (const auto& record : nodeRecords_) {
       ByteReader in{record.bytes};
-      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 250));
+      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 251));
       if (!ok()) return false;
       auto node = allocateAst(kind);
       if (!node) {
@@ -7365,7 +7376,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
                            countDetail(nodeRecords_.size())};
     for (std::size_t i = 0; ok() && i < nodeRecords_.size(); ++i) {
       ByteReader in{nodeRecords_[i].bytes};
-      const auto kind = readEnum(in, 250);
+      const auto kind = readEnum(in, 251);
       decodeAstFields(in, nodes_[i]);
       if (ok() && !in.atEnd()) {
         fail(std::format("AST record {} of kind {} has {} trailing bytes", i,
@@ -7919,6 +7930,8 @@ auto SemanticDecoder::allocateAst(cxx::ASTKind kind) -> cxx::AST* {
       return cxx::AtomicQualifierAST::create(arena());
     case cxx::ASTKind::RestrictQualifier:
       return cxx::RestrictQualifierAST::create(arena());
+    case cxx::ASTKind::OpaqueEnumSpecifier:
+      return cxx::OpaqueEnumSpecifierAST::create(arena());
     case cxx::ASTKind::EnumSpecifier:
       return cxx::EnumSpecifierAST::create(arena());
     case cxx::ASTKind::ClassSpecifier:
@@ -9110,6 +9123,10 @@ void SemanticDecoder::decodeAstFields(ByteReader& in, cxx::AST* ast) {
     case cxx::ASTKind::RestrictQualifier:
       readAstRestrictQualifierAST(in,
                                   static_cast<cxx::RestrictQualifierAST*>(ast));
+      break;
+    case cxx::ASTKind::OpaqueEnumSpecifier:
+      readAstOpaqueEnumSpecifierAST(
+          in, static_cast<cxx::OpaqueEnumSpecifierAST*>(ast));
       break;
     case cxx::ASTKind::EnumSpecifier:
       readAstEnumSpecifierAST(in, static_cast<cxx::EnumSpecifierAST*>(ast));
@@ -15842,6 +15859,16 @@ void SemanticDecoder::readAstRestrictQualifierAST(
   // ::cxx::RestrictQualifierAST::restrictLoc
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->restrictLoc = std::move(value1);
+}
+
+void SemanticDecoder::readAstOpaqueEnumSpecifierAST(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::OpaqueEnumSpecifierAST* self) {
+  readAstSpecifierAST(in, self);
+  // ::cxx::OpaqueEnumSpecifierAST::declaration
+  cxx::OpaqueEnumDeclarationAST* value1 =
+      ast_cast<OpaqueEnumDeclarationAST>(astAt(AstRef{in.varU32()}));
+  self->declaration = std::move(value1);
 }
 
 void SemanticDecoder::readAstEnumSpecifierAST(

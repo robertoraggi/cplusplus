@@ -1083,7 +1083,8 @@ const ConstQualifierASTSlotBase = PlaceholderTypeSpecifierASTSlotBase + 2;
 const VolatileQualifierASTSlotBase = ConstQualifierASTSlotBase + 1;
 const AtomicQualifierASTSlotBase = VolatileQualifierASTSlotBase + 1;
 const RestrictQualifierASTSlotBase = AtomicQualifierASTSlotBase + 1;
-const EnumSpecifierASTSlotBase = RestrictQualifierASTSlotBase + 1;
+const OpaqueEnumSpecifierASTSlotBase = RestrictQualifierASTSlotBase + 1;
+const EnumSpecifierASTSlotBase = OpaqueEnumSpecifierASTSlotBase + 1;
 const ClassSpecifierASTSlotBase = EnumSpecifierASTSlotBase + 12;
 const TypenameSpecifierASTSlotBase = ClassSpecifierASTSlotBase + 14;
 const SplicerTypeSpecifierASTSlotBase = TypenameSpecifierASTSlotBase + 6;
@@ -7390,6 +7391,15 @@ export class RestrictQualifierAST extends SpecifierAST {
   }
 }
 /** @category AST Nodes */
+export class OpaqueEnumSpecifierAST extends SpecifierAST {
+  get declaration(): OpaqueEnumDeclarationAST | undefined {
+    return astOf(
+      cxx.readAST(this.handle, OpaqueEnumSpecifierASTSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+}
+/** @category AST Nodes */
 export class EnumSpecifierAST extends SpecifierAST {
   get enumToken(): Token | undefined {
     return Token.from(
@@ -12117,6 +12127,7 @@ export type ASTKind =
   | "VolatileQualifier"
   | "AtomicQualifier"
   | "RestrictQualifier"
+  | "OpaqueEnumSpecifier"
   | "EnumSpecifier"
   | "ClassSpecifier"
   | "TypenameSpecifier"
@@ -12368,65 +12379,66 @@ const astKindNames: Record<number, ASTKind> = {
   188: "VolatileQualifier",
   189: "AtomicQualifier",
   190: "RestrictQualifier",
-  191: "EnumSpecifier",
-  192: "ClassSpecifier",
-  193: "TypenameSpecifier",
-  194: "SplicerTypeSpecifier",
-  195: "PointerOperator",
-  196: "ReferenceOperator",
-  197: "PtrToMemberOperator",
-  198: "BitfieldDeclarator",
-  199: "ParameterPack",
-  200: "IdDeclarator",
-  201: "NestedDeclarator",
-  202: "FunctionDeclaratorChunk",
-  203: "ArrayDeclaratorChunk",
-  204: "NameId",
-  205: "DestructorId",
-  206: "DecltypeId",
-  207: "PackIndexId",
-  208: "OperatorFunctionId",
-  209: "LiteralOperatorId",
-  210: "ConversionFunctionId",
-  211: "SimpleTemplateId",
-  212: "LiteralOperatorTemplateId",
-  213: "OperatorFunctionTemplateId",
-  214: "GlobalNestedNameSpecifier",
-  215: "SimpleNestedNameSpecifier",
-  216: "DecltypeNestedNameSpecifier",
-  217: "PackIndexNestedNameSpecifier",
-  218: "TemplateNestedNameSpecifier",
-  219: "DefaultFunctionBody",
-  220: "CompoundStatementFunctionBody",
-  221: "TryStatementFunctionBody",
-  222: "DeleteFunctionBody",
-  223: "TypeTemplateArgument",
-  224: "ExpressionTemplateArgument",
-  225: "ThrowExceptionSpecifier",
-  226: "NoexceptSpecifier",
-  227: "SimpleRequirement",
-  228: "CompoundRequirement",
-  229: "TypeRequirement",
-  230: "NestedRequirement",
-  231: "NewParenInitializer",
-  232: "NewBracedInitializer",
-  233: "ParenMemInitializer",
-  234: "BracedMemInitializer",
-  235: "ThisLambdaCapture",
-  236: "DerefThisLambdaCapture",
-  237: "SimpleLambdaCapture",
-  238: "RefLambdaCapture",
-  239: "RefInitLambdaCapture",
-  240: "InitLambdaCapture",
-  241: "EllipsisExceptionDeclaration",
-  242: "TypeExceptionDeclaration",
-  243: "CxxAttribute",
-  244: "GccAttribute",
-  245: "AlignasAttribute",
-  246: "AlignasTypeAttribute",
-  247: "AsmAttribute",
-  248: "ScopedAttributeToken",
-  249: "SimpleAttributeToken",
+  191: "OpaqueEnumSpecifier",
+  192: "EnumSpecifier",
+  193: "ClassSpecifier",
+  194: "TypenameSpecifier",
+  195: "SplicerTypeSpecifier",
+  196: "PointerOperator",
+  197: "ReferenceOperator",
+  198: "PtrToMemberOperator",
+  199: "BitfieldDeclarator",
+  200: "ParameterPack",
+  201: "IdDeclarator",
+  202: "NestedDeclarator",
+  203: "FunctionDeclaratorChunk",
+  204: "ArrayDeclaratorChunk",
+  205: "NameId",
+  206: "DestructorId",
+  207: "DecltypeId",
+  208: "PackIndexId",
+  209: "OperatorFunctionId",
+  210: "LiteralOperatorId",
+  211: "ConversionFunctionId",
+  212: "SimpleTemplateId",
+  213: "LiteralOperatorTemplateId",
+  214: "OperatorFunctionTemplateId",
+  215: "GlobalNestedNameSpecifier",
+  216: "SimpleNestedNameSpecifier",
+  217: "DecltypeNestedNameSpecifier",
+  218: "PackIndexNestedNameSpecifier",
+  219: "TemplateNestedNameSpecifier",
+  220: "DefaultFunctionBody",
+  221: "CompoundStatementFunctionBody",
+  222: "TryStatementFunctionBody",
+  223: "DeleteFunctionBody",
+  224: "TypeTemplateArgument",
+  225: "ExpressionTemplateArgument",
+  226: "ThrowExceptionSpecifier",
+  227: "NoexceptSpecifier",
+  228: "SimpleRequirement",
+  229: "CompoundRequirement",
+  230: "TypeRequirement",
+  231: "NestedRequirement",
+  232: "NewParenInitializer",
+  233: "NewBracedInitializer",
+  234: "ParenMemInitializer",
+  235: "BracedMemInitializer",
+  236: "ThisLambdaCapture",
+  237: "DerefThisLambdaCapture",
+  238: "SimpleLambdaCapture",
+  239: "RefLambdaCapture",
+  240: "RefInitLambdaCapture",
+  241: "InitLambdaCapture",
+  242: "EllipsisExceptionDeclaration",
+  243: "TypeExceptionDeclaration",
+  244: "CxxAttribute",
+  245: "GccAttribute",
+  246: "AlignasAttribute",
+  247: "AlignasTypeAttribute",
+  248: "AsmAttribute",
+  249: "ScopedAttributeToken",
+  250: "SimpleAttributeToken",
 };
 /** @category Enumerations */
 export type SymbolKind =
@@ -14937,6 +14949,7 @@ const astConstructors: Record<
   VolatileQualifier: VolatileQualifierAST,
   AtomicQualifier: AtomicQualifierAST,
   RestrictQualifier: RestrictQualifierAST,
+  OpaqueEnumSpecifier: OpaqueEnumSpecifierAST,
   EnumSpecifier: EnumSpecifierAST,
   ClassSpecifier: ClassSpecifierAST,
   TypenameSpecifier: TypenameSpecifierAST,
@@ -15674,6 +15687,9 @@ const childSlots: Partial<
   VolatileQualifier: [],
   AtomicQualifier: [],
   RestrictQualifier: [],
+  OpaqueEnumSpecifier: [
+    [OpaqueEnumSpecifierASTSlotBase + 0, false, "declaration"],
+  ],
   EnumSpecifier: [
     [EnumSpecifierASTSlotBase + 2, true, "attributeList"],
     [EnumSpecifierASTSlotBase + 3, false, "nestedNameSpecifier"],

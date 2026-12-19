@@ -1984,6 +1984,8 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
      ""},
     {"::cxx::RestrictQualifierAST", "restrictLoc", FieldPersistence::kPersisted,
      ""},
+    {"::cxx::OpaqueEnumSpecifierAST", "declaration",
+     FieldPersistence::kPersisted, ""},
     {"::cxx::EnumSpecifierAST", "enumLoc", FieldPersistence::kPersisted, ""},
     {"::cxx::EnumSpecifierAST", "classLoc", FieldPersistence::kPersisted, ""},
     {"::cxx::EnumSpecifierAST", "attributeList", FieldPersistence::kPersisted,
