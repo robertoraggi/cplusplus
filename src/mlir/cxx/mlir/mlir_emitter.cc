@@ -220,6 +220,10 @@ void MlirEmitter::setInsertionPoint(InsertionPoint point) {
       builder_.setInsertionPointToStart(block(point.block));
       return;
 
+    case InsertionPoint::Kind::AfterAllocations:
+      setInsertionPointAfterAllocations(block(point.block));
+      return;
+
     case InsertionPoint::Kind::BlockEnd:
       builder_.setInsertionPointToEnd(block(point.block));
       return;
@@ -1099,16 +1103,19 @@ auto MlirEmitter::allocate(mlir::Location loc, TypeRef pointerType,
                            std::uint64_t alignment) -> ValueRef {
   auto guard = mlir::OpBuilder::InsertionGuard(builder_);
 
-  if (auto entry = enclosingFunctionEntryBlock()) {
-    auto insertionPoint = entry->begin();
-    while (insertionPoint != entry->end() &&
-           mlir::isa<mlir::cxx::AllocaOp>(*insertionPoint))
-      ++insertionPoint;
-    builder_.setInsertionPoint(entry, insertionPoint);
-  }
+  if (auto entry = enclosingFunctionEntryBlock())
+    setInsertionPointAfterAllocations(entry);
 
   return wrap(
       mlir::cxx::AllocaOp::create(builder_, loc, type(pointerType), alignment));
+}
+
+void MlirEmitter::setInsertionPointAfterAllocations(mlir::Block* block) {
+  auto insertionPoint = block->begin();
+  while (insertionPoint != block->end() &&
+         mlir::isa<mlir::cxx::AllocaOp>(*insertionPoint))
+    ++insertionPoint;
+  builder_.setInsertionPoint(block, insertionPoint);
 }
 
 auto MlirEmitter::enclosingFunction() -> mlir::cxx::FuncOp {

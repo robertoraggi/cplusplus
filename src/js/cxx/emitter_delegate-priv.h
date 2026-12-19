@@ -33,6 +33,8 @@ inline auto toVal(cxx::ir::InsertionPoint::Kind value) -> val {
   switch (value) {
     case cxx::ir::InsertionPoint::Kind::BlockStart:
       return val("BlockStart");
+    case cxx::ir::InsertionPoint::Kind::AfterAllocations:
+      return val("AfterAllocations");
     case cxx::ir::InsertionPoint::Kind::BlockEnd:
       return val("BlockEnd");
     case cxx::ir::InsertionPoint::Kind::ModuleStart:
@@ -48,6 +50,8 @@ inline auto toEnum<cxx::ir::InsertionPoint::Kind>(const val& value)
     -> cxx::ir::InsertionPoint::Kind {
   const auto name = toString(value);
   if (name == "BlockStart") return cxx::ir::InsertionPoint::Kind::BlockStart;
+  if (name == "AfterAllocations")
+    return cxx::ir::InsertionPoint::Kind::AfterAllocations;
   if (name == "BlockEnd") return cxx::ir::InsertionPoint::Kind::BlockEnd;
   if (name == "ModuleStart") return cxx::ir::InsertionPoint::Kind::ModuleStart;
   if (name == "ModuleEnd") return cxx::ir::InsertionPoint::Kind::ModuleEnd;
