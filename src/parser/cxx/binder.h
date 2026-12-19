@@ -553,6 +553,7 @@ class Binder {
   void complete(ConstevalBlockDeclarationAST* ast,
                 LambdaExpressionAST* expression);
   void checkDefaultArgument(ParameterSymbol* parameter);
+  void checkLocalClassMember(Symbol* member, AST* region);
   void resolveDeferredCaptures(FunctionSymbol* callOperator,
                                CompoundStatementAST* body);
   [[nodiscard]] auto declareClosureMemberFunction(ClassSymbol* classSymbol,
@@ -951,7 +952,11 @@ class Binder {
   void declareInitCapturesInLambdaScope(LambdaExpressionAST* ast);
 
   void bindSimpleCaptures(LambdaExpressionAST* ast);
+  void checkCapturesOutsideBlockScope(LambdaExpressionAST* ast);
   [[nodiscard]] static auto localEntityName(Symbol* entity) -> std::string;
+  [[nodiscard]] auto permitsCaptureDefault(LambdaSymbol* lambda) const -> bool;
+  [[nodiscard]] static auto isLookedThroughForCaptures(ScopeSymbol* scope)
+      -> bool;
 
   struct CopyCapture {
     LambdaExpressionAST* lambda = nullptr;

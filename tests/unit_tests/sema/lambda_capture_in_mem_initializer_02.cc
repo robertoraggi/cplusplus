@@ -41,7 +41,7 @@ struct S {
         h([&](int) { return [this] { return hparams.x; }(); }(0)),
         k([&](int il) { return hparams.is_recr(il); }) {}
 
-  auto member() const -> decltype([&](int) {
+  auto member() const -> decltype([](int) {
     static_assert(same<decltype(this), const S*>);
     return 0;
   }(0));

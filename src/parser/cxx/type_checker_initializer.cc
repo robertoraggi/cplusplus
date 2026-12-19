@@ -809,6 +809,10 @@ void TypeChecker::check_field_initializer(FieldSymbol* field) {
   }
   TranslationUnit::DeferredInitializerScope deferredInitializer{unit_, field};
   InitDeclaratorChecker{*this}.checkFieldInitializer(field);
+  Binder binder{unit_};
+  binder.setScope(field->parent());
+  binder.setReportErrors(reportErrors_);
+  binder.checkLocalClassMember(field, field->initializer());
 }
 
 auto TypeChecker::deduceDeclaredPlaceholderReplacement(

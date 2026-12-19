@@ -233,6 +233,7 @@ auto ASTRewriter::functionBody(FunctionBodyAST* ast) -> FunctionBodyAST* {
   TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
   auto copy = visit(FunctionBodyVisitor{*this}, ast);
   binder_.finishAutoReturnType(function, copy);
+  binder_.checkLocalClassMember(function, copy);
   return copy;
 }
 
