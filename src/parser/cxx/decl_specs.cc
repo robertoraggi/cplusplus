@@ -458,17 +458,16 @@ void DeclSpecs::Visitor::operator()(BitIntTypeSpecifierAST* ast) {
 void DeclSpecs::Visitor::operator()(UnderlyingTypeSpecifierAST* ast) {
   specs.typeSpecifier_ = ast;
 
-  if (ast->typeId) {
-    if (auto enumType = type_cast<EnumType>(ast->typeId->type)) {
-      specs.type_ = enumType->underlyingType();
-    } else if (auto scopedEnumType =
-                   type_cast<ScopedEnumType>(ast->typeId->type)) {
-      specs.type_ = scopedEnumType->underlyingType();
-    } else {
-      specs.type_ = control()->getUnresolvedUnderlyingType(
-          specs.translationUnit(), ast->typeId);
-    }
+  if (!ast->typeId) return;
+  const auto& traits = specs.translationUnit()->typeTraits();
+  const auto type = ast->typeId->type;
+  if (traits.is_enum(type)) {
+    const auto underlying = traits.underlying_type(type);
+    specs.type_ = traits.is_enum(underlying) ? nullptr : underlying;
+    return;
   }
+  specs.type_ = control()->getUnresolvedUnderlyingType(specs.translationUnit(),
+                                                       ast->typeId);
 }
 
 auto computed_specifier_type(TranslationUnit* unit, SpecifierAST* specifier)
