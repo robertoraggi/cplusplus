@@ -1984,6 +1984,8 @@ class FunctionSymbol final
     inheritedConstructor_ = constructor;
   }
 
+  [[nodiscard]] auto omitsInheritedConstructorInvocation() const -> bool;
+
   [[nodiscard]] auto isDeletingDtorVariant() const -> bool {
     return structorPrincipal_ &&
            structorPrincipal_->deletingDtorVariant() == this;

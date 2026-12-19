@@ -3374,6 +3374,17 @@ auto FunctionSymbol::hasBaseObjectVariant() const -> bool {
   return true;
 }
 
+auto FunctionSymbol::omitsInheritedConstructorInvocation() const -> bool {
+  if (isStructorVariant() || !inheritedConstructor_) return false;
+
+  auto inheritedFrom = inheritedConstructor_->enclosingClass();
+  const auto& bases = enclosingClass()->resolvedDefinition()->baseClasses();
+  auto base = std::ranges::find(bases, inheritedFrom->resolvedDefinition(),
+                                resolved_base_class);
+  if (base != bases.end() && (*base)->isVirtual()) return true;
+  return inheritedConstructor_->omitsInheritedConstructorInvocation();
+}
+
 auto FunctionSymbol::isConstructor() const -> bool {
   auto p = symbol_cast<ClassSymbol>(parent());
   if (!p) return false;

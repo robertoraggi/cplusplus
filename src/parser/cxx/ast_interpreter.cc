@@ -1726,7 +1726,10 @@ auto ASTInterpreter::evaluateConstructorFromExprs(
                                constructed);
   }
   Frame frame;
-  if (!bindParametersFromExprs(frame, constructor, arguments))
+  const auto isOmitted =
+      constructed == ConstructedObject::kBaseClassSubobject &&
+      constructor->omitsInheritedConstructorInvocation();
+  if (!isOmitted && !bindParametersFromExprs(frame, constructor, arguments))
     return std::nullopt;
   if (completeObjectConstructor(constructor, constructed))
     return constructCompleteObject(constructor, std::move(frame), type,
