@@ -1672,8 +1672,13 @@ auto ASTInterpreter::designatedThis() -> DesignatedObject {
   if (!capturedThis) return {};
   auto value = thisObject_->subobject(capturedThis);
   if (!value) return {};
-  return {pointeeObject(*value, traits.remove_pointer(capturedThis->type())),
-          pointerAddress(*value)};
+  if (traits.is_pointer(capturedThis->type())) {
+    return {pointeeObject(*value, traits.remove_pointer(capturedThis->type())),
+            pointerAddress(*value)};
+  }
+  auto object = std::get_if<std::shared_ptr<ConstObject>>(&*value);
+  if (!object) return {};
+  return {*object, subobjectDestination(thisAddress_, capturedThis)};
 }
 
 auto ASTInterpreter::implicitObjectFor(Symbol* member) -> DesignatedObject {

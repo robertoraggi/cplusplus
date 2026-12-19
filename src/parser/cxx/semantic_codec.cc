@@ -6462,6 +6462,8 @@ void SemanticEncoder::writeAstDerefThisLambdaCaptureAST(
   out.varU32(static_cast<std::uint32_t>(locationRef(self->starLoc)));
   // ::cxx::DerefThisLambdaCaptureAST::thisLoc
   out.varU32(static_cast<std::uint32_t>(locationRef(self->thisLoc)));
+  // ::cxx::DerefThisLambdaCaptureAST::initializer
+  out.varU32(static_cast<std::uint32_t>(astRef(self->initializer)));
   // ::cxx::DerefThisLambdaCaptureAST::symbol
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->symbol)));
 }
@@ -16726,10 +16728,14 @@ void SemanticDecoder::readAstDerefThisLambdaCaptureAST(
   // ::cxx::DerefThisLambdaCaptureAST::thisLoc
   cxx::SourceLocation value2 = locationAt(LocationRef{in.varU32()});
   self->thisLoc = std::move(value2);
+  // ::cxx::DerefThisLambdaCaptureAST::initializer
+  cxx::ExpressionAST* value3 =
+      ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
+  self->initializer = std::move(value3);
   // ::cxx::DerefThisLambdaCaptureAST::symbol
-  cxx::FieldSymbol* value3 =
+  cxx::FieldSymbol* value4 =
       symbol_cast<FieldSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->symbol = std::move(value3);
+  self->symbol = std::move(value4);
 }
 
 void SemanticDecoder::readAstSimpleLambdaCaptureAST(

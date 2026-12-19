@@ -650,7 +650,7 @@ constexpr int DerefThisLambdaCaptureASTSlotBase =
     ThisLambdaCaptureASTSlotBase + 3;
 
 constexpr int SimpleLambdaCaptureASTSlotBase =
-    DerefThisLambdaCaptureASTSlotBase + 3;
+    DerefThisLambdaCaptureASTSlotBase + 4;
 
 constexpr int RefLambdaCaptureASTSlotBase = SimpleLambdaCaptureASTSlotBase + 5;
 
@@ -6561,6 +6561,12 @@ auto readAST(std::intptr_t handle, int slot) -> double {
       return static_cast<double>(self->thisLoc.index());
     }
     case DerefThisLambdaCaptureASTSlotBase + 2: {
+      auto self = static_cast<const ::cxx::DerefThisLambdaCaptureAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::AST*>(self->initializer)));
+    }
+    case DerefThisLambdaCaptureASTSlotBase + 3: {
       auto self = static_cast<const ::cxx::DerefThisLambdaCaptureAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(

@@ -1180,7 +1180,9 @@ void ASTVisitor::visit(BracedMemInitializerAST* ast) {
 
 void ASTVisitor::visit(ThisLambdaCaptureAST* ast) { accept(ast->initializer); }
 
-void ASTVisitor::visit(DerefThisLambdaCaptureAST* ast) {}
+void ASTVisitor::visit(DerefThisLambdaCaptureAST* ast) {
+  accept(ast->initializer);
+}
 
 void ASTVisitor::visit(SimpleLambdaCaptureAST* ast) {
   accept(ast->initializer);
