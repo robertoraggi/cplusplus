@@ -46,7 +46,6 @@
     "cxx-gen-lsp": "node --no-warnings packages/cxx-gen-lsp/src/main.ts packages/cxx-gen-lsp/metaModel.json -e packages/cxx-gen-lsp/extensions.json -o src/lsp/cxx/lsp",
     "download-lsp-model": "node scripts/download-lsp-model.js",
     "download-mlir": "gh run download -n mlir --dir build.em/llvm-project/install/",
-    "cxx-gen-model": "node --no-warnings packages/cxx-gen-ast/src/gen_model.ts",
     "cxx-dump-model": "node scripts/dump-model.js"
   }
 }

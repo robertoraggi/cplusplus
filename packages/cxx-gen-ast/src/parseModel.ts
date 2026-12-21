@@ -36,7 +36,12 @@ export type ModelType =
   | { kind: "none" }
   | { kind: "builtin"; name: string }
   | { kind: "enum"; name: string; isScoped: boolean }
-  | { kind: "class"; name: string; isPolymorphic: boolean; arguments: ModelTemplateArgument[] }
+  | {
+      kind: "class";
+      name: string;
+      isPolymorphic: boolean;
+      arguments: ModelTemplateArgument[];
+    }
   | { kind: "pointer"; element: ModelType }
   | { kind: "lvalue-reference"; element: ModelType }
   | { kind: "rvalue-reference"; element: ModelType }
@@ -45,7 +50,11 @@ export type ModelType =
   | { kind: "type-param"; index: number; depth: number; isPack: boolean }
   | { kind: "function"; returnType: ModelType; parameterTypes: ModelType[] }
   | { kind: "member-object-pointer"; classType: ModelType; element: ModelType }
-  | { kind: "member-function-pointer"; classType: ModelType; functionType: ModelType };
+  | {
+      kind: "member-function-pointer";
+      classType: ModelType;
+      functionType: ModelType;
+    };
 
 export type ModelTemplateArgument =
   | { text: string; kind: "type"; type: ModelType }
@@ -168,6 +177,12 @@ export class ModelIndex {
     return this.enums.get(name);
   }
 
+  setEnumerators(name: string, enumerators: string[]) {
+    const entry = this.enums.get(name);
+    if (!entry) throw new Error(`enum '${name}' is not in the model`);
+    entry.enumerators = enumerators.map((name, value) => ({ name, value }));
+  }
+
   fileOf(entry: ModelClass): string {
     const file = entry.location?.file ?? "";
     const slash = file.lastIndexOf("/");
@@ -178,7 +193,9 @@ export class ModelIndex {
    * The class, followed by every base in declaration order, with template
    * arguments substituted for the type parameters of a template base.
    */
-  layoutOf(entry: ModelClass): { owner: ModelClass; substitution: ModelType[] }[] {
+  layoutOf(
+    entry: ModelClass,
+  ): { owner: ModelClass; substitution: ModelType[] }[] {
     const result: { owner: ModelClass; substitution: ModelType[] }[] = [];
 
     const walk = (current: ModelClass, substitution: ModelType[]) => {
@@ -328,8 +345,4 @@ export function typeArguments(type: ModelType): ModelType[] {
 export function className(type: ModelType): string | undefined {
   const target = unqualified(type);
   return target.kind === "class" ? target.name : undefined;
-}
-
-export function loadModel(source: string): ModelIndex {
-  return new ModelIndex(JSON.parse(source) as Model);
 }

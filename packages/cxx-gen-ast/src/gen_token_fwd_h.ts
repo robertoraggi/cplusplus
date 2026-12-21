@@ -19,96 +19,68 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { defineMacro, wrapMacroCall } from "./cxxText.ts";
 import * as fs from "node:fs";
 import * as tokens from "./tokens.ts";
 
 export function gen_token_fwd_h({ output }: { output: string }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const macros: string[] = [];
 
   const baseTokenId = (s: string) => `<${s.toLowerCase()}>`;
 
-  emit("#define FOR_EACH_BASE_TOKEN(V) \\");
-  tokens.BASE_TOKENS.forEach((tk) =>
-    emit(`  V(${tk}, "${baseTokenId(tk)}") \\`),
-  );
+  const define = (name: string, rows: string[][]) =>
+    macros.push(
+      defineMacro(
+        `${name}(V)`,
+        rows.map((row) => wrapMacroCall(row)),
+      ),
+    );
 
-  emit();
-  emit("#define FOR_EACH_OPERATOR(V) \\");
-  tokens.OPERATORS.forEach(([tk, spelling]) =>
-    emit(`  V(${tk}, "${spelling}") \\`),
-  );
+  const spelled = (names: readonly string[]) =>
+    names.map((name) => [name.toUpperCase(), `"${name}"`]);
 
-  emit();
-  emit("#define FOR_EACH_KEYWORD(V) \\");
-  tokens.C_AND_CXX_KEYWORDS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define(
+    "FOR_EACH_BASE_TOKEN",
+    tokens.BASE_TOKENS.map((tk) => [tk, `"${baseTokenId(tk)}"`]),
   );
-
-  emit();
-  emit("#define FOR_EACH_BUILTIN_TYPE_TRAIT(V) \\");
-  tokens.BUILTIN_TYPE_TRAITS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define(
+    "FOR_EACH_OPERATOR",
+    tokens.OPERATORS.map(([tk, spelling]) => [tk, `"${spelling}"`]),
   );
-
-  emit();
-  emit("#define FOR_EACH_UNARY_BUILTIN_TYPE_TRAIT(V) \\");
-  tokens.UNARY_BUILTIN_TYPE_SPECIFIERS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define("FOR_EACH_KEYWORD", spelled(tokens.C_AND_CXX_KEYWORDS));
+  define("FOR_EACH_BUILTIN_TYPE_TRAIT", spelled(tokens.BUILTIN_TYPE_TRAITS));
+  define(
+    "FOR_EACH_UNARY_BUILTIN_TYPE_TRAIT",
+    spelled(tokens.UNARY_BUILTIN_TYPE_SPECIFIERS),
   );
-
-  emit();
-  emit("#define FOR_EACH_BINARY_BUILTIN_TYPE_TRAIT(V) \\");
-  tokens.BINARY_BUILTIN_TYPE_SPECIFIERS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define(
+    "FOR_EACH_BINARY_BUILTIN_TYPE_TRAIT",
+    spelled(tokens.BINARY_BUILTIN_TYPE_SPECIFIERS),
   );
-
-  emit();
-  emit("#define FOR_EACH_BUILTIN_FUNCTION(V) \\");
-  tokens.BUILTIN_FUNCTIONS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define("FOR_EACH_BUILTIN_FUNCTION", spelled(tokens.BUILTIN_FUNCTIONS));
+  define(
+    "FOR_EACH_BUILTIN_KEYWORD_OPERATOR",
+    spelled(tokens.BUILTIN_KEYWORD_OPERATORS),
   );
-
-  emit();
-  emit("#define FOR_EACH_BUILTIN_KEYWORD_OPERATOR(V) \\");
-  tokens.BUILTIN_KEYWORD_OPERATORS.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define("FOR_EACH_SVE_TYPE", spelled(tokens.SVE_TYPES));
+  define("FOR_EACH_BUILTIN_TEMPLATE", spelled(tokens.BUILTIN_TEMPLATES));
+  define("FOR_EACH_WELL_KNOWN_NAME", spelled(tokens.WELL_KNOWN_NAMES));
+  define(
+    "FOR_EACH_TOKEN_ALIAS",
+    Object.entries(tokens.C_AND_CXX_TOKEN_ALIASES).map(([tk, other]) => [
+      tk.toUpperCase(),
+      other,
+    ]),
   );
-
-  emit();
-  emit("#define FOR_EACH_SVE_TYPE(V) \\");
-  tokens.SVE_TYPES.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
+  define(
+    "FOR_EACH_TOKEN_ALIAS_SPELLING",
+    Object.keys(tokens.C_AND_CXX_TOKEN_ALIASES).map((tk) => [`"${tk}"`]),
   );
-
-  emit();
-  emit("#define FOR_EACH_BUILTIN_TEMPLATE(V) \\");
-  tokens.BUILTIN_TEMPLATES.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
-  );
-
-  emit();
-  emit("#define FOR_EACH_WELL_KNOWN_NAME(V) \\");
-  tokens.WELL_KNOWN_NAMES.forEach((tk) =>
-    emit(`  V(${tk.toUpperCase()}, "${tk}") \\`),
-  );
-
-  emit();
-  emit("#define FOR_EACH_TOKEN_ALIAS(V) \\");
-  Object.entries(tokens.C_AND_CXX_TOKEN_ALIASES).forEach(([tk, other]) =>
-    emit(`  V(${tk.toUpperCase()}, ${other}) \\`),
-  );
-
-  emit();
-  emit("#define FOR_EACH_TOKEN_ALIAS_SPELLING(V) \\");
-  Object.keys(tokens.C_AND_CXX_TOKEN_ALIASES).forEach((tk) =>
-    emit(`  V("${tk}") \\`),
-  );
-
-  emit();
-  emit("#define FOR_EACH_ALIASED_TOKEN(V) \\");
-  new Set(Object.values(tokens.C_AND_CXX_TOKEN_ALIASES)).forEach((tk) =>
-    emit(`  V(${tk}) \\`),
+  define(
+    "FOR_EACH_ALIASED_TOKEN",
+    [...new Set(Object.values(tokens.C_AND_CXX_TOKEN_ALIASES))].map((tk) => [
+      tk,
+    ]),
   );
 
   const firstKeyword = tokens.C_AND_CXX_KEYWORDS[0];
@@ -121,19 +93,20 @@ ${cpy_header}
 #pragma once
 
 #include <cxx/cxx_fwd.h>
-#include <optional>
+
 #include <cstdint>
+#include <optional>
 
 namespace cxx {
 
 union TokenValue;
 class Token;
 
-${code.join("\n")}
+${macros.join("\n\n")}
 
 #define FOR_EACH_TOKEN(V) \\
-  FOR_EACH_BASE_TOKEN(V) \\
-  FOR_EACH_OPERATOR(V) \\
+  FOR_EACH_BASE_TOKEN(V)  \\
+  FOR_EACH_OPERATOR(V)    \\
   FOR_EACH_KEYWORD(V)
 
 // clang-format off
@@ -192,8 +165,7 @@ enum class WellKnownName {
 // clang-format on
 
 [[nodiscard]] inline auto is_keyword(TokenKind tk) -> bool {
-  return tk >= TokenKind::T_${firstKeyword!.toUpperCase()} &&
-         tk <= TokenKind::T_${lastKeyword!.toUpperCase()};
+  return tk >= TokenKind::T_${firstKeyword!.toUpperCase()} && tk <= TokenKind::T_${lastKeyword!.toUpperCase()};
 }
 
 [[nodiscard]] inline auto get_underlying_binary_op(TokenKind op) -> TokenKind {

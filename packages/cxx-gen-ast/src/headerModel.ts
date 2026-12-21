@@ -20,13 +20,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { snapshotModel, serializeModel } from "./modelSnapshot.ts";
+import { spellDeclarations } from "./modelSpelling.ts";
+import type { Model } from "./parseModel.ts";
 
-export const modelInputPath = (root: string) =>
+const modelInputPath = (root: string) =>
   path.join(root, "src/parser/cxx/private/model_inputs.h");
-
-export const modelSnapshotPath = (root: string) =>
-  path.join(root, "packages/cxx-gen-ast/semantic-model.json");
 
 const frontendWasmPath = (root: string) =>
   path.join(root, "packages/cxx-frontend/dist/wasm/cxx-js.wasm");
@@ -45,7 +43,7 @@ export function missingFrontend(root: string): string | undefined {
     if (!fs.existsSync(required)) return required;
 }
 
-export async function dumpSemanticModel(root: string): Promise<string> {
+export async function readHeaderModel(root: string): Promise<Model> {
   const missing = missingFrontend(root);
   if (missing)
     throw new Error(
@@ -64,7 +62,10 @@ export async function dumpSemanticModel(root: string): Promise<string> {
     sysroot: sysrootPath(root),
     path: input,
     source: fs.readFileSync(input, "utf8"),
-    includePaths: [path.join(root, "src/parser"), path.join(root, "src/codegen")],
+    includePaths: [
+      path.join(root, "src/parser"),
+      path.join(root, "src/codegen"),
+    ],
     exists: fs.existsSync,
     readFile: async (file: string) => {
       try {
@@ -81,17 +82,8 @@ export async function dumpSemanticModel(root: string): Promise<string> {
       (d) => d.severity === "error" || d.severity === "fatal",
     );
     if (errors.length) throw new Error(JSON.stringify(errors, null, 2));
-    return serializeModel(snapshotModel(dumpModel(parser), root));
+    return spellDeclarations(dumpModel(parser), root);
   } finally {
     parser.dispose();
   }
-}
-
-export async function refreshSemanticModel(root: string): Promise<boolean> {
-  const text = await dumpSemanticModel(root);
-  const output = modelSnapshotPath(root);
-  if (fs.existsSync(output) && fs.readFileSync(output, "utf8") === text)
-    return false;
-  fs.writeFileSync(output, text);
-  return true;
 }

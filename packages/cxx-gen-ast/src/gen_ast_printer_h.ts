@@ -21,6 +21,7 @@
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import type { AST } from "./parseAST.ts";
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter } from "./cxxText.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_printer_h({
@@ -30,23 +31,25 @@ export function gen_ast_printer_h({
   ast: AST;
   output: string;
 }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
   emit(`class ASTPrinter : ASTVisitor {`);
-  emit(`public:`);
+  emit(` public:`);
   emit(
     `  explicit ASTPrinter(TranslationUnit* unit, std::format_context::iterator out);`,
   );
   emit();
   emit(`  void operator()(AST* ast);`);
   emit(
-    `  [[nodiscard]] auto output() const -> std::format_context::iterator { return out_; }`,
+    `  [[nodiscard]] auto output() const -> std::format_context::iterator {`,
   );
+  emit(`    return out_;`);
+  emit(`  }`);
 
-  emit(`private:`);
+  emit();
+  emit(` private:`);
   emit(`  void accept(AST* ast, std::string_view field = {});`);
   emit(`  void accept(const Identifier* id, std::string_view field = {});`);
   by_base.forEach((nodes) => {
@@ -55,7 +58,8 @@ export function gen_ast_printer_h({
       emit(`  void visit(${name}* ast) override;`);
     });
   });
-  emit(`private:`);
+  emit();
+  emit(` private:`);
   emit(`  TranslationUnit* unit_;`);
   emit(`  std::format_context::iterator out_;`);
   emit(`  int indent_ = -1;`);
@@ -66,9 +70,10 @@ ${cpy_header}
 #pragma once
 
 #include <cxx/ast_visitor.h>
-#include <cxx/names_fwd.h>
 #include <cxx/literals_fwd.h>
+#include <cxx/names_fwd.h>
 #include <cxx/types_fwd.h>
+
 #include <format>
 #include <string_view>
 
@@ -76,7 +81,7 @@ namespace cxx {
 
 class TranslationUnit;
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
 struct ASTDump {
   TranslationUnit* unit;
@@ -87,7 +92,7 @@ struct ASTDump {
   return {unit, ast};
 }
 
-} // namespace cxx
+}  // namespace cxx
 
 template <>
 struct std::formatter<cxx::ASTDump> {

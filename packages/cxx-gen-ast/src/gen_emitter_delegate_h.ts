@@ -21,6 +21,17 @@
 import * as fs from "node:fs";
 import { cpy_header } from "./cpy_header.ts";
 import {
+  call,
+  lambda,
+  returns,
+  wrapDefinition,
+  wrapExpression,
+  wrapFunction,
+  wrapIf,
+  wrapVoidFunction,
+  type Expression,
+} from "./cxxText.ts";
+import {
   cppType,
   emitterProtocol,
   type ProtocolMethod,
@@ -29,38 +40,44 @@ import {
 } from "./emitterProtocol.ts";
 import type { ModelIndex } from "./parseModel.ts";
 
-function encode(wire: Wire, expr: string): string {
+function encodeItem(wire: Wire): Expression {
+  return lambda(`[](const ${cppType(wire)}& item)`, [
+    returns(encode(wire, "item")),
+  ]);
+}
+
+function encode(wire: Wire, expr: string): Expression {
   switch (wire.kind) {
     case "void":
       throw new Error("void has no representation");
     case "span":
     case "vector":
-      return `arrayVal(${expr}, [](const ${cppType(wire.element)}& item) { return ${encode(wire.element, "item")}; })`;
+      return call("arrayVal", expr, encodeItem(wire.element));
     case "optional":
-      return `optionalVal(${expr}, [](const ${cppType(wire.element)}& item) { return ${encode(wire.element, "item")}; })`;
+      return call("optionalVal", expr, encodeItem(wire.element));
     default:
-      return `toVal(${expr})`;
+      return call("toVal", expr);
   }
 }
 
-function decode(wire: Wire, expr: string): string {
+function decode(wire: Wire, expr: Expression): Expression {
   switch (wire.kind) {
     case "bool":
-      return `toBool(${expr})`;
+      return call("toBool", expr);
     case "number":
-      return `toNumber<${wire.cpp}>(${expr})`;
+      return call(`toNumber<${wire.cpp}>`, expr);
     case "location":
-      return `cxx::SourceLocation(toNumber<unsigned>(${expr}))`;
+      return call("cxx::SourceLocation", call("toNumber<unsigned>", expr));
     case "enum":
-      return `toEnum<${wire.cpp}>(${expr})`;
+      return call(`toEnum<${wire.cpp}>`, expr);
     case "handle":
-      return `toHandle<${wire.tag}>(${expr})`;
+      return call(`toHandle<${wire.tag}>`, expr);
     case "vector":
       if (wire.element.kind !== "handle")
         throw new Error(
           `a delegate cannot return a vector of ${wire.element.kind}`,
         );
-      return `toHandleVector<${wire.element.tag}>(${expr})`;
+      return call(`toHandleVector<${wire.element.tag}>`, expr);
     default:
       throw new Error(`a delegate cannot return a ${wire.kind}`);
   }
@@ -72,7 +89,14 @@ function structConverter(struct: ProtocolStruct): string[] {
   lines.push(`  auto result = val::object();`);
   for (const field of struct.fields)
     lines.push(
-      `  result.set("${field.name}", ${encode(field.wire, `value.${field.name}`)});`,
+      wrapExpression(
+        `  `,
+        call(
+          "result.set",
+          `"${field.name}"`,
+          encode(field.wire, `value.${field.name}`),
+        ),
+      ),
     );
   lines.push(`  return result;`);
   lines.push(`}`);
@@ -80,34 +104,36 @@ function structConverter(struct: ProtocolStruct): string[] {
 }
 
 function signature(method: ProtocolMethod): string {
-  const parameters = method.parameters
-    .map((parameter) => {
-      const type = cppType(parameter.wire);
-      return parameter.byConstRef
-        ? `const ${type}& ${parameter.name}`
-        : `${type} ${parameter.name}`;
-    })
-    .join(", ");
+  const parameters = method.parameters.map((parameter) => {
+    const type = cppType(parameter.wire);
+    return parameter.byConstRef
+      ? `const ${type}& ${parameter.name}`
+      : `${type} ${parameter.name}`;
+  });
   if (method.result.kind === "void")
-    return `void ${method.name}(${parameters}) override`;
-  return `auto ${method.name}(${parameters}) -> ${cppType(method.result)} override`;
+    return wrapVoidFunction(`  void ${method.name}`, parameters, ` override {`);
+  return wrapFunction(
+    `  auto ${method.name}`,
+    parameters,
+    cppType(method.result),
+    ` override {`,
+  );
 }
 
 function body(method: ProtocolMethod): string {
   const args = method.parameters.map((parameter) =>
     encode(parameter.wire, parameter.name),
   );
-  const call = `delegate_.call<val>("${method.name}"${args.map((a) => `, ${a}`).join("")})`;
-  if (method.result.kind === "void") return `${call};`;
-  return `return ${decode(method.result, call)};`;
+  const delegate = call("delegate_.call<val>", `"${method.name}"`, ...args);
+  if (method.result.kind === "void") return wrapExpression(`    `, delegate);
+  return wrapExpression(`    return `, decode(method.result, delegate));
 }
 
 function delegateMethods(methods: readonly ProtocolMethod[]): string[] {
-  const lines: string[] = [];
-  for (const method of methods) {
-    lines.push(`  ${signature(method)} {`, `    ${body(method)}`, `  }`, "");
-  }
-  return lines;
+  return methods.flatMap((method) => [
+    wrapDefinition(signature(method), [body(method)]),
+    "",
+  ]);
 }
 
 export function gen_emitter_delegate_h({
@@ -127,8 +153,9 @@ export function gen_emitter_delegate_h({
   emit();
   emit(`#include <cxx/codegen/emitter.h>`);
   emit();
-  emit(`#include "emitter_marshal.h"`);
   emit(`#include <memory>`);
+  emit();
+  emit(`#include "emitter_marshal.h"`);
   emit();
   emit(`namespace cxx::js {`);
   emit();
@@ -146,12 +173,20 @@ export function gen_emitter_delegate_h({
     emit();
     emit(`template <>`);
     emit(
-      `inline auto toEnum<${entry.cpp}>(const val& value) -> ${entry.cpp} {`,
+      wrapFunction(
+        `inline auto toEnum<${entry.cpp}>`,
+        ["const val& value"],
+        entry.cpp,
+        ` {`,
+      ),
     );
     emit(`  const auto name = toString(value);`);
     for (const enumerator of entry.enumerators)
       emit(
-        `  if (name == "${enumerator.name}") return ${entry.cpp}::${enumerator.name};`,
+        wrapIf(
+          `  if (name == "${enumerator.name}")`,
+          `return ${entry.cpp}::${enumerator.name};`,
+        ),
       );
     emit(`  return ${entry.cpp}{};`);
     emit(`}`);

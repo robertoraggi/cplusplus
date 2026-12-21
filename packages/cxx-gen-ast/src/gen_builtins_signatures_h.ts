@@ -20,6 +20,14 @@
 
 import { cpy_header } from "./cpy_header.ts";
 import {
+  LINE_WIDTH,
+  alignComments,
+  commentedRow,
+  tableRows,
+  wrapBraces,
+  wrapOperands,
+} from "./cxxText.ts";
+import {
   BUILTIN_FUNCTION_DEFS,
   IMPLICIT_DECLARATION_DEFS,
   operatorFunctionToken,
@@ -50,6 +58,15 @@ function flagsOf(builtin: BuiltinDef): string {
     flags.push(`BuiltinFlags::kBitIntFamily`);
   if (!flags.length) return `BuiltinFlags::kNone`;
   return flags.join(` | `);
+}
+
+function wrapFlags(flags: string, tail: string): string {
+  const operands = flags.split(" | ");
+  const isWrapped = 5 + flags.length + tail.length > LINE_WIDTH;
+  if (!isWrapped || operands.length === 1)
+    return wrapOperands(operands, "|", 5);
+  const leading = wrapOperands(operands.slice(0, -1), "|", 5);
+  return `${leading} |\n         ${operands.at(-1)!}`;
 }
 
 export function gen_builtins_signatures_h({ output }: { output: string }) {
@@ -110,7 +127,12 @@ export function gen_builtins_signatures_h({ output }: { output: string }) {
     for (const op of encodeSignature(builtin)) blob.push(opValue(op));
   }
 
-  const implicitDeclarations: { token: string; offset: number; count: number; flags: string }[] = [];
+  const implicitDeclarations: {
+    token: string;
+    offset: number;
+    count: number;
+    flags: string;
+  }[] = [];
 
   for (const builtin of IMPLICIT_DECLARATION_DEFS) {
     implicitDeclarations.push({
@@ -123,33 +145,47 @@ export function gen_builtins_signatures_h({ output }: { output: string }) {
   }
 
   lines.push(`inline constexpr std::uint8_t kBuiltinSignatureOps[] = {`);
-  for (let i = 0; i < blob.length; i += 20) {
-    lines.push(`    ${blob.slice(i, i + 20).join(", ")},`);
-  }
+  lines.push(...tableRows(blob.map(String)));
   lines.push(`};`);
   lines.push(``);
 
   lines.push(`inline constexpr BuiltinSignature kBuiltinSignatures[] = {`);
   lines.push(`    {},`);
-  for (const { name, offset, count, flags } of entries) {
-    lines.push(`    {${offset}, ${count}, ${flags}},  // ${name}`);
-  }
+  lines.push(
+    ...alignComments(
+      entries.map(({ name, offset, count, flags }) =>
+        commentedRow(
+          (tail) =>
+            wrapBraces(
+              `    `,
+              [`${offset}`, `${count}`, wrapFlags(flags, `}${tail}`)],
+              tail,
+            ),
+          name,
+        ),
+      ),
+    ),
+  );
   lines.push(`};`);
   lines.push(``);
 
   lines.push(
-    `inline constexpr ImplicitDeclarationSignature kImplicitDeclarationSignatures[] = {`,
+    `inline constexpr ImplicitDeclarationSignature kImplicitDeclarationSignatures[] =`,
   );
+  lines.push(`    {`);
   for (const { token, offset, count, flags } of implicitDeclarations) {
-    lines.push(`    {${token}, {${offset}, ${count}, ${flags}}},`);
+    lines.push(
+      wrapBraces(`        `, [token, `{${offset}, ${count}, ${flags}}`], `,`),
+    );
   }
   lines.push(`};`);
   lines.push(``);
 
   const last = BUILTIN_FUNCTIONS.at(-1);
   if (!last) throw new Error(`no builtin functions`);
-  lines.push(`static_assert(std::size(kBuiltinSignatures) ==`);
-  lines.push(`              static_cast<std::size_t>(${enumName(last)}) + 1);`);
+  lines.push(`static_assert(`);
+  lines.push(`    std::size(kBuiltinSignatures) ==`);
+  lines.push(`    static_cast<std::size_t>(${enumName(last)}) + 1);`);
   lines.push(``);
   lines.push(`}  // namespace cxx`);
   lines.push(``);

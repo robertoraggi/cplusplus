@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { LINE_WIDTH, wrapFunction } from "./cxxText.ts";
 import { writeFileSync } from "node:fs";
 
 interface Options {
@@ -53,7 +54,6 @@ export default function kwgen(options: Options) {
     emit(copyright);
   }
 
-  emit();
   emit("#pragma once");
   emit();
 
@@ -83,14 +83,19 @@ export default function kwgen(options: Options) {
     emit("");
   }
 
-  const valueParameter = options.tokenValues ? ", int& value" : "";
+  const valueParameters = options.tokenValues ? [`int& value`] : [];
   const valueArgument = options.tokenValues ? ", value" : "";
 
   for (const length of lengths) {
     const items = keywordsByLength.get(length)!;
 
     emit(
-      `static inline auto ${classifier}${length}(const char* s${valueParameter}) -> ${tokenType} {`,
+      wrapFunction(
+        `static inline auto ${classifier}${length}`,
+        [`const char* s`, ...valueParameters],
+        tokenType,
+        ` {`,
+      ),
     );
     gen({ items, n: 0, emit, options });
     emit(`  return ${defaultToken};`);
@@ -99,19 +104,24 @@ export default function kwgen(options: Options) {
   }
 
   emit(
-    `static auto ${classifier}(const char* s, int n${valueParameter}) -> ${tokenType} {`,
+    wrapFunction(
+      `static auto ${classifier}`,
+      [`const char* s`, `int n`, ...valueParameters],
+      tokenType,
+      ` {`,
+    ),
   );
   if (options.tokenValues) emit("  value = 0;");
   emit(`  switch (n) {`);
 
   for (const length of lengths) {
-    emit(`  case ${length}:`);
-    emit(`    return ${classifier}${length}(s${valueArgument});`);
+    emit(`    case ${length}:`);
+    emit(`      return ${classifier}${length}(s${valueArgument});`);
   }
 
-  emit(`  default:`);
-  emit(`    return ${defaultToken};`);
-  emit(`  } // switch`);
+  emit(`    default:`);
+  emit(`      return ${defaultToken};`);
+  emit(`  }  // switch`);
   emit(`}`);
 
   const code = out.join("\n");
@@ -121,6 +131,15 @@ export default function kwgen(options: Options) {
   } else {
     writeFileSync(output, code, "utf8");
   }
+}
+
+function returnToken(indent: string, tokenPrefix: string, name: string) {
+  const flat = `${indent}return ${tokenPrefix}${name};`;
+  const scopeEnd = tokenPrefix.lastIndexOf("::") + 2;
+  if (flat.length <= LINE_WIDTH || scopeEnd < 2) return flat;
+  const scope = tokenPrefix.slice(0, scopeEnd);
+  const member = `${tokenPrefix.slice(scopeEnd)}${name}`;
+  return `${indent}return ${scope}\n${indent}    ${member};`;
 }
 
 function gen({
@@ -140,7 +159,7 @@ function gen({
 
   const ind = "  ".repeat(n + 1);
 
-  let sep = "";
+  let isFirst = true;
 
   for (const [ch, next] of groups) {
     if (!ch) continue;
@@ -157,16 +176,17 @@ function gen({
     //   continue;
     // }
 
-    emit(`${ind}${sep}if (s[${n}] == '${ch}') {`);
+    const prefix = isFirst ? "" : "} else ";
+    emit(`${ind}${prefix}if (s[${n}] == '${ch}') {`);
     gen({ items: next, n: n + 1, emit, options });
-    emit(`${ind}}`);
-    sep = " else ";
+    isFirst = false;
   }
+  if (!isFirst) emit(`${ind}}`);
   if (groups.has("")) {
     const item = groups.get("")![0]!;
     const x = toUpper ? item.toUpperCase() : item;
     const value = options.tokenValues?.[item];
-    if (value !== undefined) emit(`${ind}  value = ${value};`);
-    emit(`${ind}  return ${tokenPrefix}${x};`);
+    if (value !== undefined) emit(`${ind}value = ${value};`);
+    emit(returnToken(ind, tokenPrefix, x));
   }
 }

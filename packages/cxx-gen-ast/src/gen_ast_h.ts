@@ -19,13 +19,13 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter, wrapFunction, wrapList } from "./cxxText.ts";
 import type { AST } from "./parseAST.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_bases = groupNodesByBaseType(ast);
 
@@ -34,7 +34,7 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
 
   for (const base of baseClassNames) {
     emit(`class ${base} : public AST {`);
-    emit(`public:`);
+    emit(` public:`);
     emit(`  using AST::AST;`);
     emit();
     ast.baseMembers.get(base)?.forEach((m) => {
@@ -47,7 +47,14 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
     });
 
     emit();
-    emit(`  [[nodiscard]] auto clone(Arena* arena) -> ${base}* override = 0;`);
+    emit(
+      wrapFunction(
+        `  [[nodiscard]] auto clone`,
+        [`Arena* arena`],
+        `${base}*`,
+        ` override = 0;`,
+      ),
+    );
     emit(`};`);
     emit();
   }
@@ -59,7 +66,7 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
       const allMembers = [...members, ...(ast.baseMembers.get(base) ?? [])];
 
       emit(`class ${name} final : public ${base} {`);
-      emit(`public:`);
+      emit(` public:`);
       emit(`  static constexpr ASTKind Kind = ASTKind::${enumName(name)};`);
       emit();
 
@@ -97,7 +104,14 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
         `  void accept(ASTVisitor* visitor) override { visitor->visit(this); }`,
       );
       emit();
-      emit(`  [[nodiscard]] auto clone(Arena* arena) -> ${name}* override;`);
+      emit(
+        wrapFunction(
+          `  [[nodiscard]] auto clone`,
+          [`Arena* arena`],
+          `${name}*`,
+          ` override;`,
+        ),
+      );
       emit();
       emit(
         `  [[nodiscard]] auto firstSourceLocation() -> SourceLocation override;`,
@@ -106,7 +120,14 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
         `  [[nodiscard]] auto lastSourceLocation() -> SourceLocation override;`,
       );
       emit();
-      emit(`  [[nodiscard]] static auto create(Arena* arena) -> ${name}*;`);
+      emit(
+        wrapFunction(
+          `  [[nodiscard]] static auto create`,
+          [`Arena* arena`],
+          `${name}*`,
+          `;`,
+        ),
+      );
 
       let params: string[] = [];
       let paramsNoLoc: string[] = [];
@@ -127,9 +148,8 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
             params.push(`List<SourceLocation>* ${m.name}`);
             break;
           case "attribute": {
-            let s = "  ";
-            if (m.cv) s = `${s}${m.cv} `;
-            s = `${s}${m.type}${m.ptrOps} ${m.name}`;
+            const cv = m.cv ? `${m.cv} ` : "";
+            const s = `${cv}${m.type}${m.ptrOps} ${m.name}`;
             params.push(s);
             paramsNoLoc.push(s);
             break;
@@ -138,35 +158,41 @@ export function gen_ast_h({ ast, output }: { ast: AST; output: string }) {
       });
 
       if (params.length > 0) {
-        const signature = params.join(", ");
         emit();
         emit(
-          `  [[nodiscard]] static auto create(Arena* arena, ${signature}) -> ${name}*;`,
+          wrapFunction(
+            `  [[nodiscard]] static auto create`,
+            [`Arena* arena`, ...params],
+            `${name}*`,
+            `;`,
+          ),
         );
       }
 
       if (paramsNoLoc.length && paramsNoLoc.length != params.length) {
-        const signature = paramsNoLoc.join(", ");
         emit();
         emit(
-          `  [[nodiscard]] static auto create(Arena* arena, ${signature}) -> ${name}*;`,
+          wrapFunction(
+            `  [[nodiscard]] static auto create`,
+            [`Arena* arena`, ...paramsNoLoc],
+            `${name}*`,
+            `;`,
+          ),
         );
       }
 
       emit();
-      emit(`protected:`);
-      emit(`  ${name}(): ${base}(Kind) {}`);
+      emit(` protected:`);
+      emit(`  ${name}() : ${base}(Kind) {}`);
       emit(`};`);
       emit();
     });
   });
 
-  emit(`
-template <typename T>
+  emit(`template <typename T>
 [[nodiscard]] auto ast_cast(AST* ast) -> T* {
   return ast && ast->kind() == T::Kind ? static_cast<T*>(ast) : nullptr;
-}
-`);
+}`);
 
   by_bases.forEach((nodes, base) => {
     if (base === "AST") return;
@@ -177,25 +203,39 @@ template <typename T>
     emit(`auto visit(Visitor&& visitor, ${base}* ast) {`);
     emit(`  switch (ast->kind()) {`);
     nodes.forEach(({ name }) => {
+      emit(`    case ${name}::Kind:`);
       emit(
-        `  case ${name}::Kind: return std::invoke(std::forward<Visitor>(visitor), static_cast<${name}*>(ast));`,
+        wrapList(
+          `      return std::invoke(`,
+          [`std::forward<Visitor>(visitor)`, `static_cast<${name}*>(ast)`],
+          `);`,
+        ),
       );
     });
-    emit(`    default: cxx_runtime_error("unexpected ${variantName}");`);
-    emit(`  } // switch`);
+    emit(`    default:`);
+    emit(`      cxx_runtime_error("unexpected ${variantName}");`);
+    emit(`  }  // switch`);
     emit(`}`);
 
     emit();
     emit(`template <>`);
-    emit(`[[nodiscard]] inline auto ast_cast<${base}>(AST* ast) -> ${base}* {`);
+    emit(
+      wrapFunction(
+        `[[nodiscard]] inline auto ast_cast<${base}>`,
+        [`AST* ast`],
+        `${base}*`,
+        ` {`,
+      ),
+    );
     emit(`  if (!ast) return nullptr;`);
     emit(`  switch (ast->kind()) {`);
     nodes.forEach(({ name }) => {
-      emit(`  case ${name}::Kind: `);
+      emit(`    case ${name}::Kind:`);
     });
-    emit(`    return static_cast<${base}*>(ast);`);
-    emit(`    default: return nullptr;`);
-    emit(`  } // switch`);
+    emit(`      return static_cast<${base}*>(ast);`);
+    emit(`    default:`);
+    emit(`      return nullptr;`);
+    emit(`  }  // switch`);
     emit(`}`);
   });
 
@@ -204,15 +244,16 @@ ${cpy_header}
 #pragma once
 
 #include <cxx/arena.h>
-#include <cxx/ast_fwd.h>
 #include <cxx/ast_attributes.h>
-#include <cxx/ast_visitor.h>
-#include <cxx/source_location.h>
-#include <cxx/token.h>
+#include <cxx/ast_fwd.h>
 #include <cxx/ast_kind.h>
+#include <cxx/ast_visitor.h>
 #include <cxx/attributes.h>
 #include <cxx/const_value.h>
+#include <cxx/source_location.h>
 #include <cxx/symbols_fwd.h>
+#include <cxx/token.h>
+
 #include <optional>
 #include <ranges>
 
@@ -220,7 +261,7 @@ namespace cxx {
 
 template <typename T>
 class List final : public Managed {
-public:
+ public:
   T value;
   List* next;
 
@@ -272,8 +313,8 @@ template <typename T>
 ListView(List<T>*) -> ListView<T>;
 
 class AST : public Managed {
-public:
-  explicit AST(ASTKind kind): kind_(kind) {}
+ public:
+  explicit AST(ASTKind kind) : kind_(kind) {}
 
   virtual ~AST();
 
@@ -286,7 +327,7 @@ public:
   [[nodiscard]] virtual auto lastSourceLocation() -> SourceLocation = 0;
 
   [[nodiscard]] auto sourceLocationRange() -> SourceLocationRange {
-      return SourceLocationRange(firstSourceLocation(), lastSourceLocation());
+    return SourceLocationRange(firstSourceLocation(), lastSourceLocation());
   }
 
   /**
@@ -298,9 +339,9 @@ public:
   [[nodiscard]] auto internalId() const -> std::uint32_t { return internalId_; }
   void setInternalId(std::uint32_t internalId) { internalId_ = internalId; }
 
-private:
-    ASTKind kind_;
-    std::uint32_t internalId_ = 0;
+ private:
+  ASTKind kind_;
+  std::uint32_t internalId_ = 0;
 };
 
 template <typename T>
@@ -309,45 +350,50 @@ auto make_list_node(Arena* arena, T* element = nullptr) -> List<T*>* {
   return list;
 }
 
-[[nodiscard]] inline auto firstSourceLocation(SourceLocation loc) -> SourceLocation { return loc; }
+[[nodiscard]] inline auto firstSourceLocation(SourceLocation loc)
+    -> SourceLocation {
+  return loc;
+}
 
 template <typename T>
 [[nodiscard]] inline auto firstSourceLocation(T* node) -> SourceLocation {
-    return node ? node->firstSourceLocation() : SourceLocation();
+  return node ? node->firstSourceLocation() : SourceLocation();
 }
 
 template <typename T>
-[[nodiscard]] inline auto firstSourceLocation(List<T>* nodes) -> SourceLocation {
-    for (auto node : ListView{nodes}) {
-        if (auto loc = firstSourceLocation(node)) return loc;
-    }
-    return {};
+[[nodiscard]] inline auto firstSourceLocation(List<T>* nodes)
+    -> SourceLocation {
+  for (auto node : ListView{nodes}) {
+    if (auto loc = firstSourceLocation(node)) return loc;
+  }
+  return {};
 }
 
-[[nodiscard]] inline auto lastSourceLocation(SourceLocation loc) -> SourceLocation {
-    return loc ? loc.next() : SourceLocation();
+[[nodiscard]] inline auto lastSourceLocation(SourceLocation loc)
+    -> SourceLocation {
+  return loc ? loc.next() : SourceLocation();
 }
 
 template <typename T>
 [[nodiscard]] inline auto lastSourceLocation(T* node) -> SourceLocation {
-    return node ? node->lastSourceLocation() : SourceLocation();
+  return node ? node->lastSourceLocation() : SourceLocation();
 }
 
 template <typename T>
 [[nodiscard]] inline auto lastTokenLocation(T* node) -> SourceLocation {
-    auto loc = lastSourceLocation(node);
-    return loc ? loc.previous() : SourceLocation();
+  auto loc = lastSourceLocation(node);
+  return loc ? loc.previous() : SourceLocation();
 }
 
 template <typename T>
 [[nodiscard]] inline auto lastSourceLocation(List<T>* nodes) -> SourceLocation {
-    if (!nodes) return {};
-    if (auto loc = lastSourceLocation(nodes->next)) return loc;
-    if (auto loc = lastSourceLocation(nodes->value)) return loc;
-    return {};
+  if (!nodes) return {};
+  if (auto loc = lastSourceLocation(nodes->next)) return loc;
+  if (auto loc = lastSourceLocation(nodes->value)) return loc;
+  return {};
 }
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
 [[nodiscard]] inline auto is_prvalue(ExpressionAST* expr) -> bool {
   if (!expr) return false;
@@ -370,7 +416,7 @@ ${code.join("\n")}
          expr->valueCategory == ValueCategory::kXValue;
 }
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

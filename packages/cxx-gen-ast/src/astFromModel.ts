@@ -45,10 +45,7 @@ function attribute(field: ModelField): Attribute {
     type = type.element;
   }
   let name = field.declaredType;
-  if (!name)
-    throw new Error(
-      `missing declared type for ${field.name}; refresh the semantic snapshot`,
-    );
+  if (!name) throw new Error(`missing declared type for ${field.name}`);
   if (field.initializer && field.initializerText === undefined)
     throw new Error(`missing initializer text for ${field.name}`);
   {
