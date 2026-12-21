@@ -19,13 +19,21 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import {
+  call,
+  cxxWriter,
+  wrapInitializer,
+  wrapDefinition,
+  wrapFunction,
+  wrapIf,
+  wrapList,
+} from "./cxxText.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
-import type { AST } from "./parseAST.ts";
+import type { AST, Member } from "./parseAST.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_bases = groupNodesByBaseType(ast);
 
@@ -34,24 +42,31 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
 
   const astName = (name: string) => toKebapName(name.slice(0, -3)).slice(1);
 
+  const sourceLocationQuery = (
+    name: string,
+    query: string,
+    members: Member[],
+  ) =>
+    wrapDefinition(
+      wrapFunction(`auto ${name}::${query}`, [], `SourceLocation`, ` {`),
+      [
+        ...members
+          .filter((m) => m.kind !== "attribute")
+          .map((m) =>
+            wrapIf(`  if (auto loc = cxx::${query}(${m.name}))`, `return loc;`),
+          ),
+        `  return {};`,
+      ],
+    );
+
   ast.nodes.forEach(({ name, members }) => {
     emit();
-    emit(`auto ${name}::firstSourceLocation() -> SourceLocation {`);
-    members.forEach((m) => {
-      if (m.kind === "attribute") return;
-      emit(`  if (auto loc = cxx::firstSourceLocation(${m.name})) return loc;`);
-    });
-    emit(`  return {};`);
-    emit(`}`);
+    emit(sourceLocationQuery(name, "firstSourceLocation", members));
 
     emit();
-    emit(`auto ${name}::lastSourceLocation() -> SourceLocation {`);
-    [...members].reverse().forEach((m) => {
-      if (m.kind === "attribute") return;
-      emit(`  if (auto loc = cxx::lastSourceLocation(${m.name})) return loc;`);
-    });
-    emit(`  return {};`);
-    emit(`}`);
+    emit(
+      sourceLocationQuery(name, "lastSourceLocation", [...members].reverse()),
+    );
   });
 
   emit();
@@ -65,8 +80,7 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
     });
   });
   emit(`};`);
-  emit(`} // namespace`);
-
+  emit(`}  // namespace`);
   emit(`auto to_string(ASTKind kind) -> std::string_view {`);
   emit(`  return kASTKindNames[int(kind)];`);
   emit(`}`);
@@ -94,9 +108,8 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
             params.push(`List<SourceLocation>* ${m.name}`);
             break;
           case "attribute": {
-            let s = "  ";
-            if (m.cv) s = `${s}${m.cv} `;
-            s = `${s}${m.type}${m.ptrOps} ${m.name}`;
+            const cv = m.cv ? `${m.cv} ` : "";
+            const s = `${cv}${m.type}${m.ptrOps} ${m.name}`;
             params.push(s);
             paramsNoLoc.push(s);
             break;
@@ -105,14 +118,21 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
       });
 
       emit();
-      emit(`auto ${name}::clone(Arena* arena) -> ${name}* {`);
+      emit(
+        wrapFunction(`auto ${name}::clone`, [`Arena* arena`], `${name}*`, ` {`),
+      );
       emit(`  auto node = create(arena);`);
       emit();
       members.forEach((m) => {
         switch (m.kind) {
           case "node":
             emit();
-            emit(`  if (${m.name}) node->${m.name} = ${m.name}->clone(arena);`);
+            emit(
+              wrapIf(
+                `  if (${m.name})`,
+                `node->${m.name} = ${m.name}->clone(arena);`,
+              ),
+            );
             emit();
             break;
           case "node-list":
@@ -121,7 +141,11 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
             emit(`    auto it = &node->${m.name};`);
             emit(`    for (auto node : ListView{${m.name}}) {`);
             emit(
-              `      *it = make_list_node<${m.type}>(arena, node->clone(arena));`,
+              wrapList(
+                `      *it = make_list_node<${m.type}>(`,
+                [`arena`, `node->clone(arena)`],
+                `);`,
+              ),
             );
             emit(`      it = &(*it)->next;`);
             emit(`    }`);
@@ -134,7 +158,12 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
           case "token-list":
             throw new Error("not implemented");
           case "attribute": {
-            emit(`  node->${m.name} = cloneAttribute(arena, ${m.name});`);
+            emit(
+              wrapInitializer(
+                `  node->${m.name}`,
+                call("cloneAttribute", `arena`, m.name),
+              ),
+            );
             break;
           }
         }
@@ -144,15 +173,28 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
       emit(`}`);
 
       emit();
-      emit(`auto ${name}::create(Arena* arena) -> ${name}* {`);
+      emit(
+        wrapFunction(
+          `auto ${name}::create`,
+          [`Arena* arena`],
+          `${name}*`,
+          ` {`,
+        ),
+      );
       emit(`  auto node = new (arena) ${name}();`);
       emit(`  return node;`);
       emit(`}`);
 
       if (params.length > 0) {
-        const signature = params.join(", ");
         emit();
-        emit(`auto ${name}::create(Arena* arena, ${signature}) -> ${name}* {`);
+        emit(
+          wrapFunction(
+            `auto ${name}::create`,
+            [`Arena* arena`, ...params],
+            `${name}*`,
+            ` {`,
+          ),
+        );
         emit(`  auto node = new (arena) ${name}();`);
         members.forEach((m) => {
           switch (m.kind) {
@@ -171,9 +213,15 @@ export function gen_ast_cc({ ast, output }: { ast: AST; output: string }) {
       }
 
       if (paramsNoLoc.length && paramsNoLoc.length != params.length) {
-        const signature = paramsNoLoc.join(", ");
         emit();
-        emit(`auto ${name}::create(Arena* arena, ${signature}) -> ${name}* {`);
+        emit(
+          wrapFunction(
+            `auto ${name}::create`,
+            [`Arena* arena`, ...paramsNoLoc],
+            `${name}*`,
+            ` {`,
+          ),
+        );
         emit(`  auto node = new (arena) ${name}();`);
         members.forEach((m) => {
           switch (m.kind) {
@@ -200,51 +248,83 @@ namespace cxx {
 
 AST::~AST() = default;
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
 auto to_string(ValueCategory valueCategory) -> std::string_view {
   switch (valueCategory) {
-  case ValueCategory::kNone: return "none";
-  case ValueCategory::kLValue: return "lvalue";
-  case ValueCategory::kXValue: return "xvalue";
-  case ValueCategory::kPrValue: return "prvalue";
-  default: cxx_runtime_error("Invalid value category");
-  } // switch
+    case ValueCategory::kNone:
+      return "none";
+    case ValueCategory::kLValue:
+      return "lvalue";
+    case ValueCategory::kXValue:
+      return "xvalue";
+    case ValueCategory::kPrValue:
+      return "prvalue";
+    default:
+      cxx_runtime_error("Invalid value category");
+  }  // switch
 }
 
 auto to_string(ImplicitCastKind implicitCastKind) -> std::string_view {
   switch (implicitCastKind) {
-  case ImplicitCastKind::kIdentity: return "identity";
-  case ImplicitCastKind::kAddressSpaceConversion: return "address-space-conversion";
-  case ImplicitCastKind::kLValueToRValueConversion: return "lvalue-to-rvalue-conversion";
-  case ImplicitCastKind::kArrayToPointerConversion: return "array-to-pointer-conversion";
-  case ImplicitCastKind::kFunctionToPointerConversion: return "function-to-pointer-conversion";
-  case ImplicitCastKind::kIntegralPromotion: return "integral-promotion";
-  case ImplicitCastKind::kFloatingPointPromotion: return "floating-point-promotion";
-  case ImplicitCastKind::kIntegralConversion: return "integral-conversion";
-  case ImplicitCastKind::kFloatingPointConversion: return "floating-point-conversion";
-  case ImplicitCastKind::kFloatingIntegralConversion: return "floating-integral-conversion";
-  case ImplicitCastKind::kPointerConversion: return "pointer-conversion";
-  case ImplicitCastKind::kPointerToMemberConversion: return "pointer-to-member-conversion";
-  case ImplicitCastKind::kDerivedToBaseConversion: return "derived-to-base-conversion";
-  case ImplicitCastKind::kBaseToDerivedConversion: return "base-to-derived-conversion";
-  case ImplicitCastKind::kBooleanConversion: return "boolean-conversion";
-  case ImplicitCastKind::kFunctionPointerConversion: return "function-pointer-conversion";
-  case ImplicitCastKind::kQualificationConversion: return "qualification-conversion";
-  case ImplicitCastKind::kVectorSplat: return "vector-splat";
-  case ImplicitCastKind::kVectorConversion: return "vector-conversion";
-  case ImplicitCastKind::kAtomicToNonAtomic: return "atomic-to-non-atomic";
-  case ImplicitCastKind::kNonAtomicToAtomic: return "non-atomic-to-atomic";
-  case ImplicitCastKind::kRealToComplexConversion: return "real-to-complex-conversion";
-  case ImplicitCastKind::kComplexToRealConversion: return "complex-to-real-conversion";
-  case ImplicitCastKind::kComplexConversion: return "complex-conversion";
-  case ImplicitCastKind::kTemporaryMaterializationConversion: return "temporary-materialization-conversion";
-  case ImplicitCastKind::kUserDefinedConversion: return "user-defined-conversion";
-  default: cxx_runtime_error("Invalid implicit cast kind");
-  } // switch
+    case ImplicitCastKind::kIdentity:
+      return "identity";
+    case ImplicitCastKind::kAddressSpaceConversion:
+      return "address-space-conversion";
+    case ImplicitCastKind::kLValueToRValueConversion:
+      return "lvalue-to-rvalue-conversion";
+    case ImplicitCastKind::kArrayToPointerConversion:
+      return "array-to-pointer-conversion";
+    case ImplicitCastKind::kFunctionToPointerConversion:
+      return "function-to-pointer-conversion";
+    case ImplicitCastKind::kIntegralPromotion:
+      return "integral-promotion";
+    case ImplicitCastKind::kFloatingPointPromotion:
+      return "floating-point-promotion";
+    case ImplicitCastKind::kIntegralConversion:
+      return "integral-conversion";
+    case ImplicitCastKind::kFloatingPointConversion:
+      return "floating-point-conversion";
+    case ImplicitCastKind::kFloatingIntegralConversion:
+      return "floating-integral-conversion";
+    case ImplicitCastKind::kPointerConversion:
+      return "pointer-conversion";
+    case ImplicitCastKind::kPointerToMemberConversion:
+      return "pointer-to-member-conversion";
+    case ImplicitCastKind::kDerivedToBaseConversion:
+      return "derived-to-base-conversion";
+    case ImplicitCastKind::kBaseToDerivedConversion:
+      return "base-to-derived-conversion";
+    case ImplicitCastKind::kBooleanConversion:
+      return "boolean-conversion";
+    case ImplicitCastKind::kFunctionPointerConversion:
+      return "function-pointer-conversion";
+    case ImplicitCastKind::kQualificationConversion:
+      return "qualification-conversion";
+    case ImplicitCastKind::kVectorSplat:
+      return "vector-splat";
+    case ImplicitCastKind::kVectorConversion:
+      return "vector-conversion";
+    case ImplicitCastKind::kAtomicToNonAtomic:
+      return "atomic-to-non-atomic";
+    case ImplicitCastKind::kNonAtomicToAtomic:
+      return "non-atomic-to-atomic";
+    case ImplicitCastKind::kRealToComplexConversion:
+      return "real-to-complex-conversion";
+    case ImplicitCastKind::kComplexToRealConversion:
+      return "complex-to-real-conversion";
+    case ImplicitCastKind::kComplexConversion:
+      return "complex-conversion";
+    case ImplicitCastKind::kTemporaryMaterializationConversion:
+      return "temporary-materialization-conversion";
+    case ImplicitCastKind::kUserDefinedConversion:
+      return "user-defined-conversion";
+    default:
+      cxx_runtime_error("Invalid implicit cast kind");
+  }  // switch
 }
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

@@ -19,7 +19,6 @@
 // SOFTWARE.
 
 import * as fs from "node:fs";
-import { spawnSync } from "node:child_process";
 import { cpy_header } from "./cpy_header.ts";
 import type { AST } from "./parseAST.ts";
 import type { ModelIndex } from "./parseModel.ts";
@@ -319,12 +318,4 @@ export { traverse };`);
 
   const output = `${root}/packages/cxx-frontend/src/traverse.ts`;
   fs.writeFileSync(output, out.join("\n\n"));
-
-  const result = spawnSync(
-    `${root}/node_modules/.bin/prettier`,
-    ["--write", output],
-    { encoding: "utf8" },
-  );
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`prettier failed: ${result.stderr}`);
 }

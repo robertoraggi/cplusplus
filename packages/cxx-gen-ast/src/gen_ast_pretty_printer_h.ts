@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter } from "./cxxText.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import type { AST } from "./parseAST.ts";
 import * as fs from "node:fs";
@@ -30,8 +31,7 @@ export function gen_ast_pretty_printer_h({
   ast: AST;
   output: string;
 }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
@@ -42,19 +42,19 @@ export function gen_ast_pretty_printer_h({
   };
 
   emit();
-  emit(`// run on the base nodes`);
+  emit(`  // run on the base nodes`);
   by_base.forEach((_nodes, base) => {
     if (base === "AST") return;
-    emit(`void operator()(${base}* ast);`);
+    emit(`  void operator()(${base}* ast);`);
   });
   emit();
-  emit(`// run on the misc nodes`);
+  emit(`  // run on the misc nodes`);
   by_base.get("AST")?.forEach(({ name }) => {
-    emit(`void operator()(${name}* ast);`);
+    emit(`  void operator()(${name}* ast);`);
   });
   emit();
-  emit(`private:`);
-  emit(`// visitors`);
+  emit(` private:`);
+  emit(`  // visitors`);
   by_base.forEach((nodes, base) => {
     if (!Array.isArray(nodes)) throw new Error("not an array");
     if (base === "AST") return;
@@ -64,7 +64,6 @@ export function gen_ast_pretty_printer_h({
 
   const out = `// Generated file by: gen_ast_pretty_printer_h.ts
 ${cpy_header}
-
 #pragma once
 
 #include <cxx/ast_fwd.h>
@@ -78,23 +77,29 @@ class TranslationUnit;
 class Control;
 
 class ASTPrettyPrinter {
-public:
-  explicit ASTPrettyPrinter(TranslationUnit* unit, std::format_context::iterator out);
+ public:
+  explicit ASTPrettyPrinter(TranslationUnit* unit,
+                            std::format_context::iterator out);
   ~ASTPrettyPrinter();
 
-  [[nodiscard]] auto output() const -> std::format_context::iterator { return output_; }
+  [[nodiscard]] auto output() const -> std::format_context::iterator {
+    return output_;
+  }
 
-  [[nodiscard]] auto translationUnit() const -> TranslationUnit* { return unit_; }
+  [[nodiscard]] auto translationUnit() const -> TranslationUnit* {
+    return unit_;
+  }
 
   [[nodiscard]] auto control() const -> Control*;
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
   template <typename... Args>
   void write(std::format_string<Args...> fmt, Args&&... args) {
     if (newline_) {
       output_ = std::format_to(output_, "\\n");
-      if (depth_ > 0) output_ = std::format_to(output_, "{:{}}", "", depth_ * 2);
+      if (depth_ > 0)
+        output_ = std::format_to(output_, "{:{}}", "", depth_ * 2);
     } else if (space_) {
       output_ = std::format_to(output_, " ");
     }
@@ -115,7 +120,7 @@ ${code.join("\n")}
   void indent();
   void unindent();
 
-private:
+ private:
   TranslationUnit* unit_ = nullptr;
   std::format_context::iterator output_;
   int depth_ = 0;
@@ -131,11 +136,12 @@ struct PrettyAST {
 };
 
 template <typename Node>
-[[nodiscard]] auto formatAST(TranslationUnit* unit, Node* ast) -> PrettyAST<Node> {
+[[nodiscard]] auto formatAST(TranslationUnit* unit, Node* ast)
+    -> PrettyAST<Node> {
   return {unit, ast};
 }
 
-} // namespace cxx
+}  // namespace cxx
 
 template <typename Node>
 struct std::formatter<cxx::PrettyAST<Node>> {
@@ -143,7 +149,8 @@ struct std::formatter<cxx::PrettyAST<Node>> {
     return context.begin();
   }
 
-  auto format(const cxx::PrettyAST<Node>& value, std::format_context& context) const {
+  auto format(const cxx::PrettyAST<Node>& value,
+              std::format_context& context) const {
     cxx::ASTPrettyPrinter printer(value.unit, context.out());
     printer(value.ast);
     return printer.output();

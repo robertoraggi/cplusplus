@@ -18,6 +18,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import {
+  LINE_WIDTH,
+  call,
+  wrapAfter,
+  wrapExpression,
+  wrapIf,
+  wrapInitializer,
+  type Call,
+  type Expression,
+} from "./cxxText.ts";
 import type { Wire } from "./semanticWire.ts";
 
 export class Names {
@@ -70,81 +80,85 @@ export function emitWrite(
   names: Names,
 ): void {
   const push = (text: string) => lines.push(`${indent}${text}`);
+  const pushCall = (expression: Expression) =>
+    lines.push(wrapExpression(indent, expression));
+  const pushCast = (writer: string, type: string, operand: Expression) =>
+    pushCall(call(`out.${writer}`, call(`static_cast<${type}>`, operand)));
 
   switch (wire.k) {
     case "bool":
     case "f32":
     case "f64":
     case "f80":
-      push(`out.${scalarWriters[wire.k]}(${value});`);
+      pushCall(call(`out.${scalarWriters[wire.k]}`, value));
       return;
 
     case "string":
-      push(`out.varU32(static_cast<std::uint32_t>(stringRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("stringRef", value));
       return;
 
     case "u32":
-      push(`out.varU32(static_cast<std::uint32_t>(${value}));`);
+      pushCast("varU32", "std::uint32_t", value);
       return;
 
     case "u64":
-      push(`out.varU64(static_cast<std::uint64_t>(${value}));`);
+      pushCast("varU64", "std::uint64_t", value);
       return;
 
     case "i32":
-      push(`out.varI32(static_cast<std::int32_t>(${value}));`);
+      pushCast("varI32", "std::int32_t", value);
       return;
 
     case "i64":
-      push(`out.varI64(static_cast<std::int64_t>(${value}));`);
+      pushCast("varI64", "std::int64_t", value);
       return;
 
     case "enum":
-      push(`out.varU32(static_cast<std::uint32_t>(${value}));`);
+      pushCast("varU32", "std::uint32_t", value);
       return;
 
     case "location":
-      push(`out.varU32(static_cast<std::uint32_t>(locationRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("locationRef", value));
       return;
 
     case "name":
-      push(`out.varU32(static_cast<std::uint32_t>(nameRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("nameRef", value));
       return;
 
     case "type":
-      push(`out.varU32(static_cast<std::uint32_t>(typeRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("typeRef", value));
       return;
 
     case "symbol":
-      push(`out.varU32(static_cast<std::uint32_t>(symbolRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("symbolRef", value));
       return;
 
     case "ast":
-      push(`out.varU32(static_cast<std::uint32_t>(astRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("astRef", value));
       return;
 
     case "ast-list":
-      push(`writeAstList(out, ${value});`);
+      pushCall(call("writeAstList", "out", value));
       return;
 
     case "identifier":
-      push(`out.varU32(static_cast<std::uint32_t>(identifierRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("identifierRef", value));
       return;
 
     case "literal":
-      push(`writeLiteral(out, ${value});`);
+      pushCall(call("writeLiteral", "out", value));
       return;
 
     case "abi-tags":
-      push(`writeAbiTags(out, ${value});`);
+      pushCall(call("writeAbiTags", "out", value));
       return;
 
     case "attributes":
-      push(`writeAttributes(out, ${value});`);
+      pushCall(call("writeAttributes", "out", value));
       return;
 
     case "const-value":
-      push(`writeConstValue(out, ${value});`);
+      pushCall(call("writeConstValue", "out", value));
       return;
 
     case "const-value-ptr":
@@ -153,11 +167,11 @@ export function emitWrite(
       return;
 
     case "template-argument":
-      push(`writeTemplateArgument(out, ${value});`);
+      pushCall(call("writeTemplateArgument", "out", value));
       return;
 
     case "shared":
-      push(`out.varU32(static_cast<std::uint32_t>(constRef(${value})));`);
+      pushCast("varU32", "std::uint32_t", call("constRef", value));
       return;
 
     case "empty":
@@ -166,7 +180,7 @@ export function emitWrite(
       return;
 
     case "struct":
-      push(`write${codecName(wire.name)}(out, &${value});`);
+      pushCall(call(`write${codecName(wire.name)}`, "out", `&${value}`));
       return;
 
     case "unique": {
@@ -188,9 +202,7 @@ export function emitWrite(
     case "vector":
     case "deque": {
       const element = names.fresh("element");
-      push(
-        `out.varU32(static_cast<std::uint32_t>(std::ranges::size(${value})));`,
-      );
+      pushCast("varU32", "std::uint32_t", call("std::ranges::size", value));
       push(`for (const auto& ${element} : ${value}) {`);
       emitWrite(lines, `${indent}  `, wire.element, element, names);
       push(`}`);
@@ -215,7 +227,7 @@ export function emitWrite(
       return;
 
     case "variant": {
-      push(`out.u8(static_cast<std::uint8_t>(${value}.index()));`);
+      pushCast("u8", "std::uint8_t", `${value}.index()`);
       push(`switch (${value}.index()) {`);
       wire.alternatives.forEach((alternative, position) => {
         push(`  case ${position}: {`);
@@ -260,6 +272,34 @@ export function emitWrite(
   }
 }
 
+function assertEnumeratorCount(
+  name: string,
+  last: string,
+  count: number,
+  column: number,
+): string {
+  const cast = `static_cast<std::uint32_t>(`;
+  const value = `${cast}${name}::${last})`;
+  const open = `static_assert(`;
+  const at = (indent: number) => `\n${" ".repeat(column + indent)}`;
+  const layouts = [
+    `${open}${value} + 1 == ${count});`,
+    `${open}${value} + 1 ==${at(14)}${count});`,
+    `${open}${at(4)}${value} + 1 == ${count});`,
+    `${open}${at(4)}${value} + 1 ==${at(4)}${count});`,
+    `${open}${at(4)}${value} +${at(8)}1 ==${at(4)}${count});`,
+    `${open}${cast}${at(18)}${name}::${last}) +${at(18)}1 ==${at(14)}${count});`,
+  ];
+  const isWithinLine = (text: string) =>
+    text
+      .split("\n")
+      .every((line, i) => line.length + (i ? 0 : column) <= LINE_WIDTH);
+  return (
+    layouts.find(isWithinLine) ??
+    `${open}${at(4)}${cast}${name}::${at(35)}${last}) +${at(8)}1 ==${at(4)}${count});`
+  );
+}
+
 /**
  * Declares `target` of type `cppType` and fills it from the reader. Every
  * bounds and range check lives in the reader helpers, so a corrupt archive
@@ -301,10 +341,12 @@ export function emitRead(
 ): void {
   const push = (text: string) => lines.push(`${indent}${text}`);
   const cppType = localTypeOf(wire, declaredType);
+  const declare = (initializer: Expression) =>
+    lines.push(wrapInitializer(`${indent}${cppType} ${target}`, initializer));
 
   switch (wire.k) {
     case "bool":
-      push(`${cppType} ${target} = in.boolean();`);
+      declare("in.boolean()");
       return;
 
     case "string":
@@ -312,110 +354,118 @@ export function emitRead(
       return;
 
     case "f32":
-      push(`${cppType} ${target} = in.f32();`);
+      declare("in.f32()");
       return;
 
     case "f64":
-      push(`${cppType} ${target} = in.f64();`);
+      declare("in.f64()");
       return;
 
     case "f80":
-      push(`${cppType} ${target} = in.f80();`);
+      declare("in.f80()");
       return;
 
     case "u32":
-      push(`${cppType} ${target} = static_cast<${cppType}>(in.varU32());`);
+      declare(call(`static_cast<${cppType}>`, "in.varU32()"));
       return;
 
     case "u64":
-      push(`${cppType} ${target} = static_cast<${cppType}>(in.varU64());`);
+      declare(call(`static_cast<${cppType}>`, "in.varU64()"));
       return;
 
     case "i32":
-      push(`${cppType} ${target} = static_cast<${cppType}>(in.varI32());`);
+      declare(call(`static_cast<${cppType}>`, "in.varI32()"));
       return;
 
     case "i64":
-      push(`${cppType} ${target} = static_cast<${cppType}>(in.varI64());`);
+      declare(call(`static_cast<${cppType}>`, "in.varI64()"));
       return;
 
     case "enum":
       if (wire.last) {
         push(
-          `static_assert(static_cast<std::uint32_t>(${wire.name}::${wire.last}) + 1 ==` +
-            ` ${wire.count});`,
+          assertEnumeratorCount(
+            wire.name,
+            wire.last,
+            wire.count,
+            indent.length,
+          ),
         );
       }
-      push(
-        `${cppType} ${target} = static_cast<${cppType}>(readEnum(in, ${wire.count}));`,
+      declare(
+        call(
+          `static_cast<${cppType}>`,
+          call("readEnum", "in", `${wire.count}`),
+        ),
       );
       return;
 
     case "location":
-      push(`${cppType} ${target} = locationAt(LocationRef{in.varU32()});`);
+      declare(call("locationAt", "LocationRef{in.varU32()}"));
       return;
 
     case "name":
-      push(
-        `${cppType} ${target} = ${downcast("name", wire, "nameAt(NameRef{in.varU32()})")};`,
-      );
+      declare(downcast("name", wire, call("nameAt", "NameRef{in.varU32()}")));
       return;
 
     case "type":
-      push(
-        `${cppType} ${target} = ${downcast("type", wire, "typeAt(TypeRef{in.varU32()})")};`,
-      );
+      declare(downcast("type", wire, call("typeAt", "TypeRef{in.varU32()}")));
       return;
 
     case "symbol":
-      push(
-        `${cppType} ${target} = ${downcast("symbol", wire, "symbolAt(SymbolRef{in.varU32()})")};`,
+      declare(
+        downcast("symbol", wire, call("symbolAt", "SymbolRef{in.varU32()}")),
       );
       return;
 
     case "ast":
-      push(
-        `${cppType} ${target} = ${downcast("ast", wire, "astAt(AstRef{in.varU32()})")};`,
-      );
+      declare(downcast("ast", wire, call("astAt", "AstRef{in.varU32()}")));
       return;
 
     case "ast-list":
-      push(`${cppType} ${target} = readAstList<${wire.element}>(in);`);
+      declare(call(`readAstList<${wire.element}>`, "in"));
       return;
 
     case "identifier":
-      push(`${cppType} ${target} = identifierAt(StringRef{in.varU32()});`);
+      declare(call("identifierAt", "StringRef{in.varU32()}"));
       return;
 
     case "literal":
-      push(`${cppType} ${target} = read${literalReader(wire.cpp)}(in);`);
+      declare(call(`read${literalReader(wire.cpp)}`, "in"));
       return;
 
     case "abi-tags":
-      push(`${cppType} ${target} = readAbiTags(in);`);
+      declare(call(`readAbiTags`, "in"));
       return;
 
     case "attributes":
-      push(`${cppType} ${target} = readAttributes(in);`);
+      declare(call(`readAttributes`, "in"));
       return;
 
     case "const-value":
-      push(`${cppType} ${target} = readConstValue(in);`);
+      declare(call(`readConstValue`, "in"));
       return;
 
     case "const-value-ptr":
       push(`${cppType} ${target} = nullptr;`);
-      push(`if (in.boolean())`);
-      push(`  ${target} = arena()->make<cxx::ConstValue>(readConstValue(in));`);
+      lines.push(
+        wrapIf(
+          `${indent}if (in.boolean())`,
+          `${target} = arena()->make<cxx::ConstValue>(readConstValue(in));`,
+        ),
+      );
       return;
 
     case "template-argument":
-      push(`${cppType} ${target} = readTemplateArgument(in);`);
+      declare(call(`readTemplateArgument`, "in"));
       return;
 
     case "shared":
-      push(
-        `${cppType} ${target} = std::static_pointer_cast<${wire.cpp}>(constantAt(ConstRef{in.varU32()}));`,
+      declare(
+        call(
+          `std::static_pointer_cast<${wire.cpp}>`,
+          call("constantAt", "ConstRef{in.varU32()}"),
+        ),
       );
       return;
 
@@ -454,7 +504,7 @@ export function emitRead(
 
     case "optional": {
       const temp = names.fresh("value");
-      push(`${cppType} ${target};`);
+      lines.push(wrapAfter(`${indent}${cppType}`, `${target};`));
       push(`if (in.boolean()) {`);
       emitRead(
         lines,
@@ -625,7 +675,7 @@ export function literalReader(cpp: string): string {
   }
 }
 
-function downcast(domain: string, wire: Wire, expression: string): string {
+function downcast(domain: string, wire: Wire, expression: Call): Expression {
   const base: Record<string, string> = {
     name: "cxx::Name",
     type: "cxx::Type",
@@ -644,7 +694,7 @@ function downcast(domain: string, wire: Wire, expression: string): string {
 
   if (cpp === base[domain]) return expression;
 
-  return `${caster[domain]}<${cpp.replace(/^cxx::/, "")}>(${expression})`;
+  return call(`${caster[domain]}<${cpp.replace(/^cxx::/, "")}>`, expression);
 }
 
 function elementTypeOf(cppType: string): string {

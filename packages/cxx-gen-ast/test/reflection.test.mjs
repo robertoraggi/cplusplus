@@ -5,13 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { gen_reflection } from "../src/gen_reflection.ts";
-import { loadModel } from "../src/parseModel.ts";
+import { readHeaderModel } from "../src/headerModel.ts";
+import { ModelIndex } from "../src/parseModel.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const source = fs.readFileSync(
-  new URL("../semantic-model.json", import.meta.url),
-  "utf8",
-);
 
 function bases(text) {
   return [
@@ -19,7 +16,7 @@ function bases(text) {
   ].map(([, name, expression]) => [name, expression.replace(/\s+/g, " ")]);
 }
 
-test("reflection slots use matching class bases and isolate field additions", () => {
+test("reflection slots use matching class bases and isolate field additions", async () => {
   const output = fs.mkdtempSync(path.join(os.tmpdir(), "cxx-reflection-"));
   try {
     fs.mkdirSync(path.join(output, "src/js/cxx"), { recursive: true });
@@ -31,7 +28,7 @@ test("reflection slots use matching class bases and isolate field additions", ()
       path.join(output, "node_modules"),
     );
     const generate = (model) => {
-      gen_reflection(loadModel(JSON.stringify(model)), output);
+      gen_reflection(new ModelIndex(model), output);
       const cpp = fs.readFileSync(
         path.join(output, "src/js/cxx/reflection.cc"),
         "utf8",
@@ -46,7 +43,7 @@ test("reflection slots use matching class bases and isolate field additions", ()
       assert.doesNotMatch(ts, /cxx\.read\w+\(this\.handle, \d+\)/);
       return { cpp, ts };
     };
-    const model = JSON.parse(source);
+    const model = await readHeaderModel(root);
     const before = generate(model);
     const node = model.classes.find(
       (c) => c.unqualifiedName === "FunctionDeclaratorChunkAST",

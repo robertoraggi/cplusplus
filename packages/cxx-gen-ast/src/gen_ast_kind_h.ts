@@ -19,25 +19,31 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter } from "./cxxText.ts";
 import type { AST } from "./parseAST.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import * as fs from "node:fs";
 
+const enumName = (name: string) => name.slice(0, -3);
+
+export function astKindNames(ast: AST): string[] {
+  return [...groupNodesByBaseType(ast).values()]
+    .flat()
+    .map(({ name }) => enumName(name));
+}
+
 export function gen_ast_kind_h({ ast, output }: { ast: AST; output: string }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_bases = groupNodesByBaseType(ast);
-
-  const enumName = (name: string) => name.slice(0, -3);
 
   emit(`enum class ASTKind {`);
 
   by_bases.forEach((nodes, base) => {
     emit();
-    emit(`    // ${base}`);
+    emit(`  // ${base}`);
     nodes.forEach(({ name }) => {
-      emit(`    ${enumName(name)},`);
+      emit(`  ${enumName(name)},`);
     });
   });
 
@@ -45,14 +51,13 @@ export function gen_ast_kind_h({ ast, output }: { ast: AST; output: string }) {
 
   const out = `// Generated file by: gen_ast_kind_h.ts
 ${cpy_header}
-
 #pragma once
 
 namespace cxx {
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

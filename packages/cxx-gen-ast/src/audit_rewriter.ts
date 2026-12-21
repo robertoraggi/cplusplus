@@ -20,7 +20,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { missingFrontend, modelSnapshotPath } from "./modelRefresh.ts";
+import { missingFrontend, readHeaderModel } from "./headerModel.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -43,8 +43,8 @@ function isChildNodeType(typeName: string): boolean {
   return /AST\*/.test(typeName);
 }
 
-function astClasses(): Map<string, AstClass> {
-  const model = JSON.parse(fs.readFileSync(modelSnapshotPath(root), "utf8"));
+async function astClasses(): Promise<Map<string, AstClass>> {
+  const model = await readHeaderModel(root);
   const result = new Map<string, AstClass>();
   for (const cls of model.classes) {
     const name: string = cls.unqualifiedName;
@@ -82,7 +82,7 @@ async function main(): Promise<number> {
 
   await loadCxx();
 
-  const classes = astClasses();
+  const classes = await astClasses();
   const assigned = new Map<string, Set<string>>();
   const visitedBy = new Map<string, Set<string>>();
 

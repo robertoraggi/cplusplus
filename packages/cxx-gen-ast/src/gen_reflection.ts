@@ -19,7 +19,6 @@
 // SOFTWARE.
 
 import * as fs from "node:fs";
-import { spawnSync } from "node:child_process";
 import {
   ModelIndex,
   type ModelClass,
@@ -30,6 +29,25 @@ import {
   typeArguments,
 } from "./parseModel.ts";
 import { cpy_header } from "./cpy_header.ts";
+import {
+  call,
+  evaluate,
+  flat,
+  forEach,
+  indented,
+  initialize,
+  lambda,
+  line,
+  member,
+  renderUnwrapped,
+  returns,
+  wrapExpression,
+  wrapFunction,
+  wrapInitializer,
+  type Expression,
+  type Lambda,
+  type Statement,
+} from "./cxxText.ts";
 import * as tokens from "./tokens.ts";
 
 const short = (s: string) => s.replace(/^::cxx::/, "").replaceAll("::", "_");
@@ -40,7 +58,7 @@ type Decode = (value: string, owner: string) => string;
 
 type Wire = {
   channel: Channel;
-  cpp: string;
+  cpp: Expression;
   ts: string;
   decode?: Decode | undefined;
 };
@@ -48,7 +66,7 @@ type Wire = {
 type Reader = {
   name: string;
   type: ModelType;
-  expression: string;
+  expression: Expression;
   owner: string;
   isVirtual: boolean;
 };
@@ -159,6 +177,35 @@ const itemChannel: Record<Channel, string> = {
   val: "itemVal",
 };
 
+const number = (operand: Expression) => call("static_cast<double>", operand);
+
+const convertItem = (value: Expression): Lambda =>
+  lambda("[&](const auto& item)", [returns(value)]);
+
+const buildResult = (kind: string, statements: Statement[]): Lambda =>
+  lambda(
+    "[&]() -> val",
+    [line(`auto result = val::${kind}();`), ...statements, returns("result")],
+    "()",
+  );
+
+const MAX_WRAPPED_DEPTH = 4;
+
+function slotStatement(statement: Statement): string {
+  const indent = " ".repeat(6);
+  return statement.depth > MAX_WRAPPED_DEPTH
+    ? renderUnwrapped(statement, indent)
+    : statement.layout(indent).text;
+}
+
+function slotCase(slot: string, statements: Statement[]): string {
+  return [
+    `    case ${slot}: {`,
+    ...statements.map(slotStatement),
+    `    }`,
+  ].join("\n");
+}
+
 function peel(type: ModelType): ModelType {
   switch (type.kind) {
     case "qual":
@@ -217,20 +264,22 @@ export function gen_reflection(index: ModelIndex, root: string) {
     { family: string; channel: Channel }
   >();
 
-  const handleCpp = (target: ModelClass, expr: string) => {
+  const handleCpp = (target: ModelClass, expr: Expression) => {
     const family = rootOf(target);
     const pointer = family
-      ? `static_cast<const ::cxx::${family}*>(${expr})`
+      ? call(`static_cast<const ::cxx::${family}*>`, expr)
       : expr;
-    return `static_cast<double>(reinterpret_cast<std::intptr_t>(${pointer}))`;
+    return number(call("reinterpret_cast<std::intptr_t>", pointer));
   };
 
-  const selfCpp = (entry: ModelClass) => {
+  const selfCpp = (entry: ModelClass): Expression => {
     const family = rootOf(entry);
-    const handle = `reinterpret_cast<const ::cxx::${family ?? entry.unqualifiedName}*>(handle)`;
     if (!family || entry.unqualifiedName === family)
-      return `reinterpret_cast<const ${entry.name}*>(handle)`;
-    return `static_cast<const ${entry.name}*>(${handle})`;
+      return call(`reinterpret_cast<const ${entry.name}*>`, "handle");
+    return call(
+      `static_cast<const ${entry.name}*>`,
+      call(`reinterpret_cast<const ::cxx::${family}*>`, "handle"),
+    );
   };
 
   const decodeRef = (target: ModelClass): Decode => {
@@ -246,7 +295,10 @@ export function gen_reflection(index: ModelIndex, root: string) {
       `objAt(${value}, ${owner}, ${short(target.name)})`;
 
   const asVal = (value: Wire) =>
-    value.channel === "val" ? value.cpp : `val(${value.cpp})`;
+    value.channel === "val" ? value.cpp : call("val", value.cpp);
+
+  const setResult = (name: string, value: Expression) =>
+    evaluate(call("result.set", `"${name}"`, value));
 
   const optionalDecode = (value: Wire): Decode | undefined => {
     const { decode } = value;
@@ -359,7 +411,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
     return call?.returnType;
   }
 
-  function wire(type: ModelType, expr: string): Wire | undefined {
+  function wire(type: ModelType, expr: Expression): Wire | undefined {
     switch (type.kind) {
       case "qual":
       case "lvalue-reference":
@@ -371,7 +423,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
         if (type.name === "bool")
           return {
             channel: "num",
-            cpp: `static_cast<double>(${expr})`,
+            cpp: number(expr),
             ts: "boolean",
             decode: (value) => `${value} !== 0`,
           };
@@ -381,13 +433,13 @@ export function gen_reflection(index: ModelIndex, root: string) {
             : "std::int64_t";
           return {
             channel: "big",
-            cpp: `static_cast<${native}>(${expr})`,
+            cpp: call(`static_cast<${native}>`, expr),
             ts: "bigint",
           };
         }
         return {
           channel: "num",
-          cpp: `static_cast<double>(${expr})`,
+          cpp: number(expr),
           ts: "number",
         };
       }
@@ -396,7 +448,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
         enumNames.add(type.name);
         const wire: Wire = {
           channel: "num",
-          cpp: `static_cast<double>(${expr})`,
+          cpp: number(expr),
           ts: short(type.name),
         };
         if (index.enumOf(type.name))
@@ -412,7 +464,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
           if (!element?.decode) return;
           return {
             channel: "num",
-            cpp: `static_cast<double>(reinterpret_cast<std::intptr_t>(${expr}))`,
+            cpp: number(call("reinterpret_cast<std::intptr_t>", expr)),
             ts: `Iterable<${element.ts}>`,
             decode: (raw, owner) =>
               `listOf(${owner}, ${raw}, (item: any) => ${element.decode!("item", owner)})`,
@@ -431,7 +483,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
         if (!value) return;
         return {
           channel: "val",
-          cpp: `optionalValue(${expr}, [&](const auto& item) { return ${asVal(value)}; })`,
+          cpp: call("optionalValue", expr, convertItem(asVal(value))),
           ts: `${value.ts} | undefined`,
           decode: optionalDecode(value),
         };
@@ -442,17 +494,17 @@ export function gen_reflection(index: ModelIndex, root: string) {
     }
   }
 
-  function classWire(type: ModelType, expr: string): Wire | undefined {
+  function classWire(type: ModelType, expr: Expression): Wire | undefined {
     if (type.kind !== "class") return;
     const args = typeArguments(type);
 
     if (["::std::basic_string", "::std::basic_string_view"].includes(type.name))
-      return { channel: "str", cpp: `std::string(${expr})`, ts: "string" };
+      return { channel: "str", cpp: call("std::string", expr), ts: "string" };
 
     if (type.name === "::cxx::ConstInt")
       return {
         channel: "str",
-        cpp: `${expr}.toString()`,
+        cpp: member(expr, ".toString()"),
         ts: "bigint",
         decode: (value) => `BigInt(${value})`,
       };
@@ -460,7 +512,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
     if (type.name === "::cxx::SourceLocation")
       return {
         channel: "num",
-        cpp: `static_cast<double>(${expr}.index())`,
+        cpp: number(member(expr, ".index()")),
         ts: tokenType,
         decode: (value, owner) => `Token.from(${value}, ${owner})`,
       };
@@ -471,7 +523,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
       const record = index.classOf(target.name)!;
       return {
         channel: "num",
-        cpp: handleCpp(record, `${expr}.get()`),
+        cpp: handleCpp(record, member(expr, ".get()")),
         ts: `${short(target.name)} | undefined`,
         decode: decodeRef(record),
       };
@@ -482,7 +534,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
       if (!value) return;
       return {
         channel: "val",
-        cpp: `optionalValue(${expr}, [&](const auto& item) { return ${asVal(value)}; })`,
+        cpp: call("optionalValue", expr, convertItem(asVal(value))),
         ts: `${value.ts} | undefined`,
         decode: optionalDecode(value),
       };
@@ -494,7 +546,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
       if (!value) return;
       return {
         channel: "val",
-        cpp: `arrayValue(${expr}, [&](const auto& item) { return ${asVal(value)}; })`,
+        cpp: call("arrayValue", expr, convertItem(asVal(value))),
         ts: `ReadonlyArray<${value.ts}>`,
         decode: arrayDecode(value),
       };
@@ -504,13 +556,15 @@ export function gen_reflection(index: ModelIndex, root: string) {
 
     if (type.name === "::std::tuple") {
       const parts = args.map((argument, i) =>
-        wire(argument, `std::get<${i}>(${expr})`),
+        wire(argument, call(`std::get<${i}>`, expr)),
       );
       if (parts.some((part) => !part)) return;
       const values = parts as Wire[];
-      const cpp = `[&]() -> val { auto result = val::array(); ${values
-        .map((value) => `result.call<void>("push", ${asVal(value)});`)
-        .join(" ")} return result; }()`;
+      const cpp = buildResult("array", [
+        ...values.map((value) =>
+          evaluate(call("result.call<void>", `"push"`, asVal(value))),
+        ),
+      ]);
       const alias = index.aliasOf(type);
       const elements = `readonly [${values.map((value) => value.ts).join(", ")}]`;
       const ts = alias ? short(alias.name) : elements;
@@ -546,16 +600,21 @@ export function gen_reflection(index: ModelIndex, root: string) {
 
     if (type.name === "::std::variant") {
       const alternatives = args.map((argument, i) =>
-        wire(argument, `std::get<${i}>(${expr})`),
+        wire(argument, call(`std::get<${i}>`, expr)),
       );
       if (alternatives.some((alternative) => !alternative)) return;
       const values = alternatives as Wire[];
-      const cpp = `[&]() -> val { auto result = val::object(); result.set("index", ${expr}.index()); switch (${expr}.index()) { ${values
-        .map(
-          (value, i) =>
-            `case ${i}: result.set("value", ${asVal(value)}); break;`,
-        )
-        .join("\n")} } return result; }()`;
+      const alternative = member(expr, ".index()");
+      const cpp = buildResult("object", [
+        setResult("index", alternative),
+        line(`switch (${flat(alternative)}) {`),
+        ...values.flatMap((value, i) => [
+          line(`  case ${i}:`),
+          indented(setResult("value", asVal(value))),
+          line(`    break;`),
+        ]),
+        line(`}`),
+      ]);
 
       const alias = index.aliasOf(type);
       const union = unionOf(values.map((value) => value.ts));
@@ -598,7 +657,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
       const record = index.classOf(type.name)!;
       return {
         channel: "num",
-        cpp: handleCpp(record, `&(${expr})`),
+        cpp: handleCpp(record, `&(${flat(expr)})`),
         ts: short(type.name),
         decode: decodeAt(record),
       };
@@ -618,14 +677,15 @@ export function gen_reflection(index: ModelIndex, root: string) {
 
     const members = record.fields.map((field) => ({
       name: field.name,
-      value: wire(field.type, `(${expr}).${field.name}`),
+      value: wire(field.type, member(`(${flat(expr)})`, `.${field.name}`)),
     }));
     if (members.some((member) => !member.value)) return;
     const fields = members as { name: string; value: Wire }[];
 
-    const cpp = `[&]() -> val { auto result = val::object(); ${fields
-      .map((field) => `result.set("${field.name}", ${asVal(field.value)});`)
-      .join(" ")} return result; }()`;
+    const cpp = buildResult(
+      "object",
+      fields.map((field) => setResult(field.name, asVal(field.value))),
+    );
     const ts = short(record.name);
     declareType(
       ts,
@@ -652,6 +712,15 @@ export function gen_reflection(index: ModelIndex, root: string) {
       decode: (raw, owner) => `${decode}(${raw}, ${owner})`,
     };
   }
+
+  const expandedArguments = call(
+    "expand_template_arguments",
+    call(
+      "class_template_arguments",
+      call("reinterpret_cast<TranslationUnit*>", "unit"),
+      call("const_cast<ClassSymbol*>", "self"),
+    ),
+  );
 
   function collectReaders(): Map<string, Map<string, Reader>> {
     const result = new Map<string, Map<string, Reader>>();
@@ -704,8 +773,10 @@ export function gen_reflection(index: ModelIndex, root: string) {
         items.set("text", {
           name: "text",
           type: text(),
-          expression:
-            family === "Symbol" ? "to_string(self->name())" : "to_string(self)",
+          expression: call(
+            "to_string",
+            family === "Symbol" ? "self->name()" : "self",
+          ),
           owner: `::cxx::${family}`,
           isVirtual: false,
         });
@@ -720,7 +791,10 @@ export function gen_reflection(index: ModelIndex, root: string) {
               isPolymorphic: false,
               arguments: [],
             },
-            expression: `const_cast<${entry.name}*>(self)->${name}()`,
+            expression: member(
+              call(`const_cast<${entry.name}*>`, "self"),
+              `->${name}()`,
+            ),
             owner: "::cxx::AST",
             isVirtual: true,
           });
@@ -737,15 +811,17 @@ export function gen_reflection(index: ModelIndex, root: string) {
               arguments: [],
             },
           },
-          expression: "class_template_of(const_cast<ClassSymbol*>(self))",
+          expression: call(
+            "class_template_of",
+            call("const_cast<ClassSymbol*>", "self"),
+          ),
           owner: entry.name,
           isVirtual: false,
         });
         items.set("expandedTemplateArguments", {
           name: "expandedTemplateArguments",
           type: items.get("templateArguments")!.type,
-          expression:
-            "expand_template_arguments(class_template_arguments(reinterpret_cast<TranslationUnit*>(unit), const_cast<ClassSymbol*>(self)))",
+          expression: expandedArguments,
           owner: entry.name,
           isVirtual: false,
         });
@@ -757,8 +833,16 @@ export function gen_reflection(index: ModelIndex, root: string) {
             isPolymorphic: false,
             arguments: [{ kind: "type", text: "std::string", type: text() }],
           },
-          expression:
-            "[&] { std::vector<std::string> result; for (const auto& argument : expand_template_arguments(class_template_arguments(reinterpret_cast<TranslationUnit*>(unit), const_cast<ClassSymbol*>(self)))) result.push_back(to_string(argument)); return result; }()",
+          expression: lambda(
+            "[&]",
+            [
+              line("std::vector<std::string> result;"),
+              forEach("const auto& argument", expandedArguments),
+              line(`  result.push_back(to_string(argument));`),
+              returns("result"),
+            ],
+            "()",
+          ),
           owner: entry.name,
           isVirtual: false,
         });
@@ -768,8 +852,13 @@ export function gen_reflection(index: ModelIndex, root: string) {
         items.set("isType", {
           name: "isType",
           type: { kind: "builtin", name: "bool" },
-          expression:
-            "is_type(const_cast<Symbol*>(static_cast<const Symbol*>(self)))",
+          expression: call(
+            "is_type",
+            call(
+              "const_cast<Symbol*>",
+              call("static_cast<const Symbol*>", "self"),
+            ),
+          ),
           owner: "::cxx::Symbol",
           isVirtual: false,
         });
@@ -788,8 +877,9 @@ export function gen_reflection(index: ModelIndex, root: string) {
   }
 
   function isASTChild(reader: Reader): boolean {
-    if (!reader.expression.startsWith("self->")) return false;
-    if (reader.expression.endsWith("()")) return false;
+    const expression = flat(reader.expression);
+    if (!expression.startsWith("self->")) return false;
+    if (expression.endsWith("()")) return false;
     let type = peel(reader.type);
     if (type.kind !== "pointer") return false;
     type = unqualified(type.element);
@@ -840,7 +930,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
     const name = short(entry.name);
     const slotBase = `${name}SlotBase`;
     const firstSlot = slots.get(family)!;
-    const self = selfCpp(entry);
+    const self = initialize("auto self", selfCpp(entry));
     const kindType = short(`::cxx::${family}Kind`);
 
     const baseEntry = index.primaryBaseOf(entry, (candidate) =>
@@ -904,7 +994,14 @@ export function gen_reflection(index: ModelIndex, root: string) {
           continue;
         }
         bodies.num!.push(
-          `case ${slot}: { auto self = ${self}; return static_cast<double>(reinterpret_cast<std::intptr_t>(${reader.expression})); }`,
+          slotCase(slot, [
+            self,
+            returns(
+              number(
+                call("reinterpret_cast<std::intptr_t>", reader.expression),
+              ),
+            ),
+          ]),
         );
         ts.push(
           `get ${property}(): Iterable<${item.ts}> { return listOf(this.modelOwner, cxx.read${family}(this.handle, ${slot}), (item: any) => ${item.decode("item", "this.modelOwner")}); }`,
@@ -930,10 +1027,20 @@ export function gen_reflection(index: ModelIndex, root: string) {
         }
         const container = reader.expression;
         bodies.size!.push(
-          `case ${slot}: { auto self = ${self}; return static_cast<int>(std::size(${container})); }`,
+          slotCase(slot, [
+            self,
+            returns(call("static_cast<int>", call("std::size", container))),
+          ]),
         );
         bodies[itemChannel[item.channel]]!.push(
-          `case ${slot}: { auto self = ${self}; const auto& container = ${container}; const auto& item = *std::next(std::begin(container), index); return ${item.cpp}; }`,
+          slotCase(slot, [
+            self,
+            initialize("const auto& container", container),
+            line(
+              "const auto& item = *std::next(std::begin(container), index);",
+            ),
+            returns(item.cpp),
+          ]),
         );
         const helper = `${familyKey(family)}${channelSuffix[item.channel]}Items`;
         usedItemHelpers.set(helper, { family, channel: item.channel });
@@ -953,9 +1060,7 @@ export function gen_reflection(index: ModelIndex, root: string) {
         continue;
       }
 
-      bodies[value.channel]!.push(
-        `case ${slot}: { auto self = ${self}; return ${value.cpp}; }`,
-      );
+      bodies[value.channel]!.push(slotCase(slot, [self, returns(value.cpp)]));
       const raw = `cxx.read${family}${channelSuffix[value.channel]}(this.handle, ${slot})`;
       const decoded = value.decode
         ? value.decode(raw, "this.modelOwner")
@@ -1011,8 +1116,8 @@ export function gen_reflection(index: ModelIndex, root: string) {
       `// Generated file by: gen_reflection.ts\n${cpy_header}\n#include <cxx/private/model_inputs.h>\n#include <cxx/substitution.h>\n#include <cxx/translation_unit.h>\n#include <emscripten/bind.h>\n#include <emscripten/val.h>\n\n#include <cstdint>\n#include <iterator>\n#include <string>\n#include <type_traits>\n\nnamespace cxx::js {\nnamespace {\nusing emscripten::val;`,
     );
     cpp.push(
-      ...slotBases.map(
-        ({ name, expression }) => `constexpr int ${name} = ${expression};`,
+      ...slotBases.map(({ name, expression }) =>
+        wrapInitializer(`constexpr int ${name}`, expression),
       ),
     );
     cpp.push(`template <typename T, typename F>
@@ -1026,28 +1131,22 @@ auto arrayValue(const T& values, F convert) -> val {
   auto result = val::array();
   for (const auto& item : values) result.call<void>("push", convert(item));
   return result;
-}
-`);
+}`);
 
-    const signature: Record<string, (family: string) => string> = {
-      num: (family) =>
-        `auto read${family}(std::intptr_t handle, int slot) -> double`,
-      big: (family) =>
-        `auto read${family}BigInt(std::intptr_t handle, int slot) -> std::int64_t`,
-      str: (family) =>
-        `auto read${family}String(std::intptr_t handle, int slot) -> std::string`,
-      val: (family) =>
-        `auto read${family}Val(std::intptr_t handle, int slot) -> val`,
-      size: (family) =>
-        `auto read${family}Size(std::intptr_t handle, std::intptr_t unit, int slot) -> int`,
-      item: (family) =>
-        `auto read${family}Item(std::intptr_t handle, std::intptr_t unit, int slot, int index) -> double`,
-      itemBig: (family) =>
-        `auto read${family}ItemBigInt(std::intptr_t handle, std::intptr_t unit, int slot, int index) -> std::int64_t`,
-      itemStr: (family) =>
-        `auto read${family}ItemString(std::intptr_t handle, std::intptr_t unit, int slot, int index) -> std::string`,
-      itemVal: (family) =>
-        `auto read${family}ItemVal(std::intptr_t handle, std::intptr_t unit, int slot, int index) -> val`,
+    const handle = "std::intptr_t handle";
+    const unit = "std::intptr_t unit";
+    const slotParameters = [handle, "int slot"];
+    const itemParameters = [handle, unit, "int slot", "int index"];
+    const signature: Record<string, [string[], string]> = {
+      num: [slotParameters, "double"],
+      big: [slotParameters, "std::int64_t"],
+      str: [slotParameters, "std::string"],
+      val: [slotParameters, "val"],
+      size: [[handle, unit, "int slot"], "int"],
+      item: [itemParameters, "double"],
+      itemBig: [itemParameters, "std::int64_t"],
+      itemStr: [itemParameters, "std::string"],
+      itemVal: [itemParameters, "val"],
     };
     const exportName: Record<string, (family: string) => string> = {
       num: (family) => `read${family}`,
@@ -1067,16 +1166,29 @@ auto arrayValue(const T& values, F convert) -> val {
       for (const channel of channels) {
         const cases = bodies[channel]!;
         if (!cases.length) continue;
+        const name = exportName[channel]!(family);
+        const [parameters, result] = signature[channel]!;
+        const head = wrapFunction(`auto ${name}`, parameters, result, ` {`);
         cpp.push(
-          `${signature[channel]!(family)} {\n  switch (slot) {\n${cases.join("\n")}\n  }\n  cxx_runtime_error("unknown model slot");\n}`,
+          `${head}\n  switch (slot) {\n${cases.join("\n")}\n  }\n  cxx_runtime_error("unknown model slot");\n}`,
         );
-        bindings.push(exportName[channel]!(family));
+        bindings.push(name);
       }
     }
 
     for (const family of kindedRoots) {
       cpp.push(
-        `auto get${family}Kind(std::intptr_t handle) -> int {\n  return static_cast<int>(reinterpret_cast<const ::cxx::${family}*>(handle)->kind());\n}`,
+        [
+          `auto get${family}Kind(std::intptr_t handle) -> int {`,
+          wrapExpression(
+            `  return `,
+            call(
+              "static_cast<int>",
+              `reinterpret_cast<const ::cxx::${family}*>(handle)->kind()`,
+            ),
+          ),
+          `}`,
+        ].join("\n"),
       );
       bindings.push(`get${family}Kind`);
     }
@@ -1331,18 +1443,4 @@ export function unitOf(owner: ModelOwner): UnitAST {
     console.error(
       `gen_reflection: ${gaps} accessors have no binding and were skipped`,
     );
-
-  const commands = [
-    ["clang-format", ["-i", `${root}/src/js/cxx/reflection.cc`]],
-    [
-      `${root}/node_modules/.bin/prettier`,
-      ["--write", `${root}/packages/cxx-frontend/src/model.ts`],
-    ],
-  ] as const;
-  for (const [command, args] of commands) {
-    const result = spawnSync(command, [...args], { encoding: "utf8" });
-    if (result.error) throw result.error;
-    if (result.status !== 0)
-      throw new Error(`${command} failed: ${result.stderr}`);
-  }
 }

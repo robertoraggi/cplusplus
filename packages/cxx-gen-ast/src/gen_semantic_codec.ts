@@ -20,6 +20,17 @@
 
 import * as fs from "node:fs";
 import { cpy_header } from "./cpy_header.ts";
+import {
+  LINE_WIDTH,
+  call,
+  wrapBraces,
+  wrapDefinition,
+  wrapExpression,
+  wrapFunction,
+  wrapIf,
+  wrapInitializer,
+  wrapVoidFunction,
+} from "./cxxText.ts";
 import type { CodecPlan, EntityPlan, FieldPlan } from "./semanticPlan.ts";
 import type { Wire } from "./semanticWire.ts";
 import {
@@ -119,47 +130,89 @@ function header(plan: CodecPlan): string {
 
   for (const entity of plan.names) {
     encoderMembers.push(
-      `  void writeName${entity.short}(ByteWriter& out, const ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void writeName${entity.short}`,
+        ["ByteWriter& out", `const ${entity.cpp}* self`],
+        `;`,
+      ),
     );
     decoderMembers.push(
-      `  [[nodiscard]] auto readName${entity.short}(ByteReader& in) -> const cxx::Name*;`,
+      wrapFunction(
+        `  [[nodiscard]] auto readName${entity.short}`,
+        ["ByteReader& in"],
+        `const cxx::Name*`,
+        `;`,
+      ),
     );
   }
 
   for (const entity of plan.types) {
     encoderMembers.push(
-      `  void writeType${entity.short}(ByteWriter& out, const ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void writeType${entity.short}`,
+        ["ByteWriter& out", `const ${entity.cpp}* self`],
+        `;`,
+      ),
     );
     decoderMembers.push(
-      `  [[nodiscard]] auto readType${entity.short}(ByteReader& in) -> const cxx::Type*;`,
+      wrapFunction(
+        `  [[nodiscard]] auto readType${entity.short}`,
+        ["ByteReader& in"],
+        `const cxx::Type*`,
+        `;`,
+      ),
     );
   }
 
   for (const entity of [...plan.symbolBases, ...plan.symbols]) {
     encoderMembers.push(
-      `  void writeSymbol${entity.short}(ByteWriter& out, ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void writeSymbol${entity.short}`,
+        ["ByteWriter& out", `${entity.cpp}* self`],
+        `;`,
+      ),
     );
     decoderMembers.push(
-      `  void readSymbol${entity.short}(ByteReader& in, ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void readSymbol${entity.short}`,
+        ["ByteReader& in", `${entity.cpp}* self`],
+        `;`,
+      ),
     );
   }
 
   for (const entity of [...plan.nodeBases, ...plan.nodes]) {
     encoderMembers.push(
-      `  void writeAst${entity.short}(ByteWriter& out, ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void writeAst${entity.short}`,
+        ["ByteWriter& out", `${entity.cpp}* self`],
+        `;`,
+      ),
     );
     decoderMembers.push(
-      `  void readAst${entity.short}(ByteReader& in, ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void readAst${entity.short}`,
+        ["ByteReader& in", `${entity.cpp}* self`],
+        `;`,
+      ),
     );
   }
 
   for (const entity of plan.structs) {
     const name = codecName(entity.name);
     encoderMembers.push(
-      `  void write${name}(ByteWriter& out, const ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void write${name}`,
+        ["ByteWriter& out", `const ${entity.cpp}* self`],
+        `;`,
+      ),
     );
     decoderMembers.push(
-      `  void read${name}(ByteReader& in, ${entity.cpp}* self);`,
+      wrapVoidFunction(
+        `  void read${name}`,
+        ["ByteReader& in", `${entity.cpp}* self`],
+        `;`,
+      ),
     );
   }
 
@@ -220,8 +273,12 @@ class SemanticEncoder final : public SemanticEncoderBase {
 
 ${sharedConstKindsOf(plan)
   .map(
-    (cpp, index) => `  [[nodiscard]] auto constRef(
-      const std::shared_ptr<${cpp}>& value) -> ConstRef {
+    (cpp, index) => `${wrapFunction(
+      `  [[nodiscard]] auto constRef`,
+      [`const std::shared_ptr<${cpp}>& value`],
+      `ConstRef`,
+      ` {`,
+    )}
     return ConstRef{constNodeRef(value, ${index})};
   }
 `,
@@ -278,8 +335,7 @@ class SemanticDecoder final : public SemanticDecoderBase {
       -> std::uint32_t;
   [[nodiscard]] auto readAbiTags(ByteReader& in)
       -> const std::vector<const cxx::Identifier*>*;
-  [[nodiscard]] auto readAttributes(ByteReader& in)
-      -> const cxx::AttributeMap*;
+  [[nodiscard]] auto readAttributes(ByteReader& in) -> const cxx::AttributeMap*;
   [[nodiscard]] auto readConstValue(ByteReader& in) -> cxx::ConstValue;
   [[nodiscard]] auto readTemplateArgument(ByteReader& in)
       -> cxx::TemplateArgument;
@@ -290,8 +346,9 @@ class SemanticDecoder final : public SemanticDecoderBase {
     auto tail = &result;
     const auto count = in.varCount(1);
     if (count > nodeRecords_.size()) {
-      fail(std::format("AST list of {} elements exceeds the {} nodes in the archive",
-                       count, nodeRecords_.size()));
+      fail(std::format(
+          "AST list of {} elements exceeds the {} nodes in the archive", count,
+          nodeRecords_.size()));
       return nullptr;
     }
     for (std::uint32_t i = 0; ok() && i < count; ++i) {
@@ -343,8 +400,6 @@ function source(plan: CodecPlan): string {
 
   return `// Generated file by: gen_semantic_codec.ts
 ${cpy_header}
-#include <cxx/private/semantic_codec.h>
-
 #include <cxx/arena.h>
 #include <cxx/ast.h>
 #include <cxx/attributes.h>
@@ -352,6 +407,7 @@ ${cpy_header}
 #include <cxx/control.h>
 #include <cxx/literals.h>
 #include <cxx/names.h>
+#include <cxx/private/semantic_codec.h>
 #include <cxx/symbols.h>
 #include <cxx/time_trace.h>
 #include <cxx/translation_unit.h>
@@ -376,7 +432,6 @@ auto countDetail(std::size_t count) -> std::string {
 }  // namespace
 
 ${out.join("\n")}
-
 }  // namespace cxx
 `;
 }
@@ -395,10 +450,23 @@ const sessionQueues = [
   { name: "cLanguageLinkageEntities", cpp: "cxx::Symbol" },
 ];
 
+function traceScope(name: string, detail: string): string[] {
+  return [
+    wrapBraces(
+      `    TimeTrace::Scope trace`,
+      [`timeTrace`, `"${name}"`, detail],
+      `;`,
+    ),
+  ];
+}
+
 function sessionQueueEntry(cpp: string): string {
-  const symbol = "symbolAt(SymbolRef{session.varU32()})";
-  if (cpp === "cxx::Symbol") return `      auto entry = ${symbol};`;
-  return `      auto entry = symbol_cast<${cpp.replace(/^cxx::/, "")}>(\n          ${symbol});`;
+  const symbol = call("symbolAt", "SymbolRef{session.varU32()}");
+  if (cpp === "cxx::Symbol") return wrapInitializer(`      auto entry`, symbol);
+  return wrapInitializer(
+    `      auto entry`,
+    call(`symbol_cast<${cpp.replace(/^cxx::/, "")}>`, symbol),
+  );
 }
 
 function encoderEntryPoint(plan: CodecPlan): string {
@@ -422,7 +490,13 @@ function encoderEntryPoint(plan: CodecPlan): string {
   lines.push(``);
   for (const queue of queues) {
     lines.push(
-      `  session.varU32(static_cast<std::uint32_t>(roots.${queue}.size()));`,
+      wrapExpression(
+        `  `,
+        call(
+          "session.varU32",
+          call("static_cast<std::uint32_t>", `roots.${queue}.size()`),
+        ),
+      ),
     );
     lines.push(`  for (auto entry : roots.${queue})`);
     lines.push(
@@ -523,9 +597,7 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(``);
   lines.push(`  {`);
   lines.push(`    auto strings = archive.section(ArchiveSection::kStrings);`);
-  lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Decode strings", sectionDetail(strings)};`,
-  );
+  lines.push(...traceScope(`Decode strings`, `sectionDetail(strings)`));
   lines.push(`    if (!readStrings(strings)) return false;`);
   lines.push(`  }`);
   lines.push(``);
@@ -533,9 +605,7 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(
     `    auto sourceMap = archive.section(ArchiveSection::kSourceMap);`,
   );
-  lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Decode source map", sectionDetail(sourceMap)};`,
-  );
+  lines.push(...traceScope(`Decode source map`, `sectionDetail(sourceMap)`));
   lines.push(`    if (!readSourceMap(sourceMap)) return false;`);
   lines.push(`  }`);
   lines.push(``);
@@ -551,7 +621,7 @@ function decoderEntryPoint(plan: CodecPlan): string {
       `    auto section = archive.section(ArchiveSection::${section});`,
     );
     lines.push(
-      `    TimeTrace::Scope trace{timeTrace, "Split ${section} records", sectionDetail(section)};`,
+      ...traceScope(`Split ${section} records`, `sectionDetail(section)`),
     );
     lines.push(`    if (!readRecords(section, ${records})) {`);
     lines.push(`      fail("${section} section is truncated");`);
@@ -568,14 +638,13 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(``);
   lines.push(`  {`);
   lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Allocate symbols", countDetail(symbolRecords_.size())};`,
+    ...traceScope(`Allocate symbols`, `countDetail(symbolRecords_.size())`),
   );
   lines.push(`    symbols_.reserve(symbolRecords_.size());`);
   lines.push(`    for (const auto& record : symbolRecords_) {`);
   lines.push(`      ByteReader in{record.bytes};`);
-  lines.push(`      const auto kind =`);
   lines.push(
-    `          static_cast<cxx::SymbolKind>(readEnum(in, ${plan.symbols.length}));`,
+    `      const auto kind = static_cast<cxx::SymbolKind>(readEnum(in, ${plan.symbols.length}));`,
   );
   lines.push(`      if (!ok()) return false;`);
   lines.push(`      auto symbol = allocateSymbol(kind);`);
@@ -591,14 +660,13 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(``);
   lines.push(`  {`);
   lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Allocate AST nodes", countDetail(nodeRecords_.size())};`,
+    ...traceScope(`Allocate AST nodes`, `countDetail(nodeRecords_.size())`),
   );
   lines.push(`    nodes_.reserve(nodeRecords_.size());`);
   lines.push(`    for (const auto& record : nodeRecords_) {`);
   lines.push(`      ByteReader in{record.bytes};`);
-  lines.push(`      const auto kind =`);
   lines.push(
-    `          static_cast<cxx::ASTKind>(readEnum(in, ${plan.nodes.length}));`,
+    `      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, ${plan.nodes.length}));`,
   );
   lines.push(`      if (!ok()) return false;`);
   lines.push(`      auto node = allocateAst(kind);`);
@@ -614,7 +682,7 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(``);
   lines.push(`  {`);
   lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Decode symbols", countDetail(symbolRecords_.size())};`,
+    ...traceScope(`Decode symbols`, `countDetail(symbolRecords_.size())`),
   );
   lines.push(
     `    for (std::size_t i = 0; ok() && i < symbolRecords_.size(); ++i) {`,
@@ -624,16 +692,16 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(`      decodeSymbolFields(in, symbols_[i]);`);
   lines.push(`      if (ok() && !in.atEnd()) {`);
   lines.push(
-    `        fail(std::format("symbol record {} of kind {} has {} trailing bytes",`,
+    `        fail(std::format("symbol record {} of kind {} has {} trailing bytes", i,`,
   );
-  lines.push(`                         i, kind, in.remaining()));`);
+  lines.push(`                         kind, in.remaining()));`);
   lines.push(`      }`);
   lines.push(`    }`);
   lines.push(`  }`);
   lines.push(``);
   lines.push(`  {`);
   lines.push(
-    `    TimeTrace::Scope trace{timeTrace, "Decode AST nodes", countDetail(nodeRecords_.size())};`,
+    ...traceScope(`Decode AST nodes`, `countDetail(nodeRecords_.size())`),
   );
   lines.push(
     `    for (std::size_t i = 0; ok() && i < nodeRecords_.size(); ++i) {`,
@@ -643,9 +711,9 @@ function decoderEntryPoint(plan: CodecPlan): string {
   lines.push(`      decodeAstFields(in, nodes_[i]);`);
   lines.push(`      if (ok() && !in.atEnd()) {`);
   lines.push(
-    `        fail(std::format("AST record {} of kind {} has {} trailing bytes",`,
+    `        fail(std::format("AST record {} of kind {} has {} trailing bytes", i,`,
   );
-  lines.push(`                         i, kind, in.remaining()));`);
+  lines.push(`                         kind, in.remaining()));`);
   lines.push(`      }`);
   lines.push(`    }`);
   lines.push(`  }`);
@@ -680,7 +748,9 @@ function decoderEntryPoint(plan: CodecPlan): string {
     lines.push(`    const auto count = session.varCount(1);`);
     lines.push(`    for (std::uint32_t i = 0; ok() && i < count; ++i) {`);
     lines.push(sessionQueueEntry(queue.cpp));
-    lines.push(`      if (entry) roots.${queue.name}.push_back(entry);`);
+    lines.push(
+      wrapIf(`      if (entry)`, `roots.${queue.name}.push_back(entry);`),
+    );
     lines.push(`    }`);
     lines.push(`  }`);
   }
@@ -710,14 +780,22 @@ function decoderEntryPoint(plan: CodecPlan): string {
 function encoderDispatch(plan: CodecPlan): string {
   const lines: string[] = [];
 
-  lines.push(`void SemanticEncoder::writeName(ByteWriter& out,`);
-  lines.push(`                                const cxx::Name* name) {`);
+  lines.push(
+    `void SemanticEncoder::writeName(ByteWriter& out, const cxx::Name* name) {`,
+  );
   lines.push(`  out.varU32(static_cast<std::uint32_t>(name->kind()));`);
   lines.push(`  switch (name->kind()) {`);
   for (const entity of plan.names) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      writeName${entity.short}(out, static_cast<const ${entity.cpp}*>(name));`,
+      wrapExpression(
+        `      `,
+        call(
+          `writeName${entity.short}`,
+          "out",
+          call(`static_cast<const ${entity.cpp}*>`, "name"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -725,14 +803,22 @@ function encoderDispatch(plan: CodecPlan): string {
   lines.push(`}`);
   lines.push(``);
 
-  lines.push(`void SemanticEncoder::writeType(ByteWriter& out,`);
-  lines.push(`                                const cxx::Type* type) {`);
+  lines.push(
+    `void SemanticEncoder::writeType(ByteWriter& out, const cxx::Type* type) {`,
+  );
   lines.push(`  out.varU32(static_cast<std::uint32_t>(type->kind()));`);
   lines.push(`  switch (type->kind()) {`);
   for (const entity of plan.types) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      writeType${entity.short}(out, static_cast<const ${entity.cpp}*>(type));`,
+      wrapExpression(
+        `      `,
+        call(
+          `writeType${entity.short}`,
+          "out",
+          call(`static_cast<const ${entity.cpp}*>`, "type"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -748,7 +834,14 @@ function encoderDispatch(plan: CodecPlan): string {
   for (const entity of plan.symbols) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      writeSymbol${entity.short}(out, static_cast<${entity.cpp}*>(symbol));`,
+      wrapExpression(
+        `      `,
+        call(
+          `writeSymbol${entity.short}`,
+          "out",
+          call(`static_cast<${entity.cpp}*>`, "symbol"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -764,7 +857,14 @@ function encoderDispatch(plan: CodecPlan): string {
   for (const entity of plan.nodes) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      writeAst${entity.short}(out, static_cast<${entity.cpp}*>(ast));`,
+      wrapExpression(
+        `      `,
+        call(
+          `writeAst${entity.short}`,
+          "out",
+          call(`static_cast<${entity.cpp}*>`, "ast"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -780,7 +880,14 @@ function encoderDispatch(plan: CodecPlan): string {
   sharedConstKindsOf(plan).forEach((cpp, index) => {
     lines.push(`    case ${index}:`);
     lines.push(
-      `      write${codecName(cpp)}(out, static_cast<const ${cpp}*>(node.owner.get()));`,
+      wrapExpression(
+        `      `,
+        call(
+          `write${codecName(cpp)}`,
+          "out",
+          call(`static_cast<const ${cpp}*>`, "node.owner.get()"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   });
@@ -870,13 +977,16 @@ function encoderHelpers(plan: CodecPlan): string {
   lines.push(`}`);
   lines.push(``);
 
-  lines.push(`void SemanticEncoder::writeAttributes(`);
-  lines.push(`    ByteWriter& out, const cxx::AttributeMap* attributes) {`);
+  lines.push(`void SemanticEncoder::writeAttributes(ByteWriter& out,`);
+  lines.push(
+    `                                      const cxx::AttributeMap* attributes) {`,
+  );
   lines.push(`  out.boolean(attributes != nullptr);`);
   lines.push(`  if (!attributes) return;`);
   lines.push(`  out.varU32(static_cast<std::uint32_t>(attributes->size()));`);
-  lines.push(`  for (const auto& attribute : *attributes)`);
-  lines.push(`    writecxxAttribute(out, &attribute);`);
+  lines.push(
+    `  for (const auto& attribute : *attributes) writecxxAttribute(out, &attribute);`,
+  );
   lines.push(`}`);
   lines.push(``);
 
@@ -944,14 +1054,15 @@ function encodeFactoryEntity(entity: EntityPlan, domain: string): string {
   const lines: string[] = [];
   const names = new Names();
 
-  lines.push(`void SemanticEncoder::write${domain}${entity.short}(`);
-  lines.push(
-    `    ByteWriter& out, [[maybe_unused]] const ${entity.cpp}* self) {`,
+  const signature = wrapVoidFunction(
+    `void SemanticEncoder::write${domain}${entity.short}`,
+    ["ByteWriter& out", `[[maybe_unused]] const ${entity.cpp}* self`],
+    ` {`,
   );
 
   for (const parameter of entity.factory?.parameters ?? []) {
     if (parameter.read === "{}" || parameter.read === "nullptr") continue;
-    lines.push(`  // ${parameter.name}`);
+    lines.push(`  // ${parameter.name}`.trimEnd());
     emitWrite(
       lines,
       "  ",
@@ -961,40 +1072,35 @@ function encodeFactoryEntity(entity: EntityPlan, domain: string): string {
     );
   }
 
-  lines.push(`}`);
-  lines.push(``);
-
-  return lines.join("\n");
+  return `${wrapDefinition(signature, lines)}\n`;
 }
 
 function encodeFieldEntity(entity: EntityPlan, domain: string): string {
   const lines: string[] = [];
 
-  lines.push(`void SemanticEncoder::write${domain}${entity.short}(`);
-  lines.push(`    ByteWriter& out, [[maybe_unused]] ${entity.cpp}* self) {`);
+  const signature = wrapVoidFunction(
+    `void SemanticEncoder::write${domain}${entity.short}`,
+    ["ByteWriter& out", `[[maybe_unused]] ${entity.cpp}* self`],
+    ` {`,
+  );
   if (entity.base)
     lines.push(`  write${domain}${entity.base.short}(out, self);`);
   lines.push(...fieldWrites(entity.fields, "self"));
-  lines.push(`}`);
-  lines.push(``);
-
-  return lines.join("\n");
+  return `${wrapDefinition(signature, lines)}\n`;
 }
 
 function encodeStructEntity(entity: EntityPlan): string {
   const lines: string[] = [];
 
-  lines.push(`void SemanticEncoder::write${codecName(entity.name)}(`);
-  lines.push(
-    `    ByteWriter& out, [[maybe_unused]] const ${entity.cpp}* self) {`,
+  const signature = wrapVoidFunction(
+    `void SemanticEncoder::write${codecName(entity.name)}`,
+    ["ByteWriter& out", `[[maybe_unused]] const ${entity.cpp}* self`],
+    ` {`,
   );
   if (entity.base)
     lines.push(`  write${codecName(entity.base.name)}(out, self);`);
   lines.push(...fieldWrites(entity.fields, "self"));
-  lines.push(`}`);
-  lines.push(``);
-
-  return lines.join("\n");
+  return `${wrapDefinition(signature, lines)}\n`;
 }
 
 function decoderDispatch(plan: CodecPlan): string {
@@ -1005,8 +1111,8 @@ function decoderDispatch(plan: CodecPlan): string {
   );
   lines.push(`  switch (kind) {`);
   for (const entity of plan.symbols) {
-    const call = entity.factory?.call;
-    if (!call) {
+    const factory = entity.factory?.call;
+    if (!factory) {
       lines.push(`    case ${entity.tag}:`);
       lines.push(`      return nullptr;`);
       continue;
@@ -1015,7 +1121,9 @@ function decoderDispatch(plan: CodecPlan): string {
       parameter.name === "enclosingScope" ? "nullptr" : "{}",
     );
     lines.push(`    case ${entity.tag}:`);
-    lines.push(`      return control()->${call}(${args.join(", ")});`);
+    lines.push(
+      wrapExpression(`      return `, call(`control()->${factory}`, ...args)),
+    );
   }
   lines.push(`  }`);
   lines.push(`  return nullptr;`);
@@ -1116,7 +1224,14 @@ function decoderDispatch(plan: CodecPlan): string {
   for (const entity of plan.symbols) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      readSymbol${entity.short}(in, static_cast<${entity.cpp}*>(symbol));`,
+      wrapExpression(
+        `      `,
+        call(
+          `readSymbol${entity.short}`,
+          "in",
+          call(`static_cast<${entity.cpp}*>`, "symbol"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -1131,7 +1246,14 @@ function decoderDispatch(plan: CodecPlan): string {
   for (const entity of plan.nodes) {
     lines.push(`    case ${entity.tag}:`);
     lines.push(
-      `      readAst${entity.short}(in, static_cast<${entity.cpp}*>(ast));`,
+      wrapExpression(
+        `      `,
+        call(
+          `readAst${entity.short}`,
+          "in",
+          call(`static_cast<${entity.cpp}*>`, "ast"),
+        ),
+      ),
     );
     lines.push(`      break;`);
   }
@@ -1219,7 +1341,8 @@ function decoderHelpers(plan: CodecPlan): string {
   lines.push(`      return cxx::TemplateArgument{readConstValue(in)};`);
   lines.push(`    case 3:`);
   lines.push(
-    `      return cxx::TemplateArgument{ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}))};`,
+    `      return cxx::TemplateArgument{
+          ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}))};`,
   );
   lines.push(`    default:`);
   lines.push(`      fail("unknown template argument alternative");`);
@@ -1266,10 +1389,12 @@ function decodeFactoryEntity(entity: EntityPlan, domain: string): string {
   const names = new Names();
   const arguments_: string[] = [];
 
-  lines.push(
-    `auto SemanticDecoder::read${domain}${entity.short}(ByteReader& in)`,
+  const signature = wrapFunction(
+    `auto SemanticDecoder::read${domain}${entity.short}`,
+    ["ByteReader& in"],
+    `const cxx::${domain}*`,
+    ` {`,
   );
-  lines.push(`    -> const cxx::${domain}* {`);
 
   for (const parameter of entity.factory?.parameters ?? []) {
     if (parameter.read === "{}" || parameter.read === "nullptr") {
@@ -1281,18 +1406,30 @@ function decodeFactoryEntity(entity: EntityPlan, domain: string): string {
     arguments_.push(`std::move(${variable})`);
   }
 
-  const call = entity.factory?.call;
-  if (call) {
-    lines.push(`  return control()->${call}(${arguments_.join(", ")});`);
+  const factory = entity.factory?.call;
+  if (factory) {
+    lines.push(
+      wrapExpression(`  return `, call(`control()->${factory}`, ...arguments_)),
+    );
   } else {
     lines.push(`  fail("no factory for ${entity.name}");`);
     lines.push(`  return nullptr;`);
   }
 
-  lines.push(`}`);
-  lines.push(``);
+  return `${wrapDefinition(signature, lines)}\n`;
+}
 
-  return lines.join("\n");
+function wrapStatement(indent: string, statement: string): string {
+  const line = `${indent}${statement};`;
+  const [, callee, operands] = statement.match(/^([^\s(]+)\((.*)\)$/) ?? [];
+  if (line.length <= LINE_WIDTH || !callee || !operands) return line;
+  const [condition, alternatives] = operands.split(" ? ");
+  if (alternatives) {
+    const column = indent.length + callee.length + condition!.length + 2;
+    return line.replace(" : ", `\n${" ".repeat(column)}: `);
+  }
+  const args = operands.split(/, (?![^()]*\))/);
+  return wrapExpression(indent, call(callee, ...args));
 }
 
 function fieldReads(fields: FieldPlan[], self: string): string[] {
@@ -1322,7 +1459,10 @@ function fieldReads(fields: FieldPlan[], self: string): string[] {
       lines.push(`  }`);
     } else if (field.write) {
       lines.push(
-        `  ${substitute(field.write, self, `std::move(${variable})`)};`,
+        wrapStatement(
+          `  `,
+          substitute(field.write, self, `std::move(${variable})`),
+        ),
       );
     }
   }
@@ -1333,32 +1473,28 @@ function fieldReads(fields: FieldPlan[], self: string): string[] {
 function decodeFieldEntity(entity: EntityPlan, domain: string): string {
   const lines: string[] = [];
 
-  lines.push(`void SemanticDecoder::read${domain}${entity.short}(`);
-  lines.push(
-    `    [[maybe_unused]] ByteReader& in, [[maybe_unused]] ${entity.cpp}* self) {`,
+  const signature = wrapVoidFunction(
+    `void SemanticDecoder::read${domain}${entity.short}`,
+    ["[[maybe_unused]] ByteReader& in", `[[maybe_unused]] ${entity.cpp}* self`],
+    ` {`,
   );
   if (entity.base) lines.push(`  read${domain}${entity.base.short}(in, self);`);
   lines.push(...fieldReads(entity.fields, "self"));
-  lines.push(`}`);
-  lines.push(``);
-
-  return lines.join("\n");
+  return `${wrapDefinition(signature, lines)}\n`;
 }
 
 function decodeStructEntity(entity: EntityPlan): string {
   const lines: string[] = [];
 
-  lines.push(`void SemanticDecoder::read${codecName(entity.name)}(`);
-  lines.push(
-    `    [[maybe_unused]] ByteReader& in, [[maybe_unused]] ${entity.cpp}* self) {`,
+  const signature = wrapVoidFunction(
+    `void SemanticDecoder::read${codecName(entity.name)}`,
+    ["[[maybe_unused]] ByteReader& in", `[[maybe_unused]] ${entity.cpp}* self`],
+    ` {`,
   );
   if (entity.base)
     lines.push(`  read${codecName(entity.base.name)}(in, self);`);
   lines.push(...fieldReads(entity.fields, "self"));
-  lines.push(`}`);
-  lines.push(``);
-
-  return lines.join("\n");
+  return `${wrapDefinition(signature, lines)}\n`;
 }
 
 export { allEntities };

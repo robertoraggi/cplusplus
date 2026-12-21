@@ -6094,9 +6094,8 @@ static inline auto classifyBuiltinFunction27(const char* s)
                                                   if (s[24] == 'e') {
                                                     if (s[25] == '_') {
                                                       if (s[26] == 'n') {
-                                                        return cxx::
-                                                            BuiltinFunctionKind::
-                                                                T___ATOMIC_COMPARE_EXCHANGE_N;
+                                                        return cxx::BuiltinFunctionKind::
+                                                            T___ATOMIC_COMPARE_EXCHANGE_N;
                                                       }
                                                     }
                                                   }
@@ -6146,9 +6145,8 @@ static inline auto classifyBuiltinFunction27(const char* s)
                                                   if (s[24] == 'i') {
                                                     if (s[25] == 'g') {
                                                       if (s[26] == 'n') {
-                                                        return cxx::
-                                                            BuiltinFunctionKind::
-                                                                T___BUILTIN_ALLOCA_WITH_ALIGN;
+                                                        return cxx::BuiltinFunctionKind::
+                                                            T___BUILTIN_ALLOCA_WITH_ALIGN;
                                                       }
                                                     }
                                                   }
@@ -6198,9 +6196,8 @@ static inline auto classifyBuiltinFunction27(const char* s)
                                                   if (s[24] == 'w') {
                                                     if (s[25] == 'a') {
                                                       if (s[26] == 'p') {
-                                                        return cxx::
-                                                            BuiltinFunctionKind::
-                                                                T___SYNC_VAL_COMPARE_AND_SWAP;
+                                                        return cxx::BuiltinFunctionKind::
+                                                            T___SYNC_VAL_COMPARE_AND_SWAP;
                                                       }
                                                     }
                                                   }
@@ -6261,9 +6258,8 @@ static inline auto classifyBuiltinFunction28(const char* s)
                                                     if (s[25] == 'i') {
                                                       if (s[26] == 'e') {
                                                         if (s[27] == 'r') {
-                                                          return cxx::
-                                                              BuiltinFunctionKind::
-                                                                  T___BUILTIN_CXX_MEMORY_BARRIER;
+                                                          return cxx::BuiltinFunctionKind::
+                                                              T___BUILTIN_CXX_MEMORY_BARRIER;
                                                         }
                                                       }
                                                     }
@@ -6299,9 +6295,8 @@ static inline auto classifyBuiltinFunction28(const char* s)
                                                     if (s[25] == 'i') {
                                                       if (s[26] == 'm') {
                                                         if (s[27] == 'e') {
-                                                          return cxx::
-                                                              BuiltinFunctionKind::
-                                                                  T___BUILTIN_IS_WITHIN_LIFETIME;
+                                                          return cxx::BuiltinFunctionKind::
+                                                              T___BUILTIN_IS_WITHIN_LIFETIME;
                                                         }
                                                       }
                                                     }
@@ -6353,9 +6348,8 @@ static inline auto classifyBuiltinFunction28(const char* s)
                                                     if (s[25] == 'w') {
                                                       if (s[26] == 'a') {
                                                         if (s[27] == 'p') {
-                                                          return cxx::
-                                                              BuiltinFunctionKind::
-                                                                  T___SYNC_BOOL_COMPARE_AND_SWAP;
+                                                          return cxx::BuiltinFunctionKind::
+                                                              T___SYNC_BOOL_COMPARE_AND_SWAP;
                                                         }
                                                       }
                                                     }
@@ -6418,9 +6412,8 @@ static inline auto classifyBuiltinFunction29(const char* s)
                                                       if (s[26] == 'i') {
                                                         if (s[27] == 'e') {
                                                           if (s[28] == 'r') {
-                                                            return cxx::
-                                                                BuiltinFunctionKind::
-                                                                    T___BUILTIN_CXX_CONTROL_BARRIER;
+                                                            return cxx::BuiltinFunctionKind::
+                                                                T___BUILTIN_CXX_CONTROL_BARRIER;
                                                           }
                                                         }
                                                       }
@@ -6458,9 +6451,8 @@ static inline auto classifyBuiltinFunction29(const char* s)
                                                       if (s[26] == 's') {
                                                         if (s[27] == 'a') {
                                                           if (s[28] == 't') {
-                                                            return cxx::
-                                                                BuiltinFunctionKind::
-                                                                    T___BUILTIN_ELEMENTWISE_ADD_SAT;
+                                                            return cxx::BuiltinFunctionKind::
+                                                                T___BUILTIN_ELEMENTWISE_ADD_SAT;
                                                           }
                                                         }
                                                       }
@@ -6474,9 +6466,8 @@ static inline auto classifyBuiltinFunction29(const char* s)
                                                       if (s[26] == 's') {
                                                         if (s[27] == 'a') {
                                                           if (s[28] == 't') {
-                                                            return cxx::
-                                                                BuiltinFunctionKind::
-                                                                    T___BUILTIN_ELEMENTWISE_SUB_SAT;
+                                                            return cxx::BuiltinFunctionKind::
+                                                                T___BUILTIN_ELEMENTWISE_SUB_SAT;
                                                           }
                                                         }
                                                       }
@@ -6541,11 +6532,9 @@ static inline auto classifyBuiltinFunction31(const char* s)
                                                         if (s[27] == 'a') {
                                                           if (s[28] == 't') {
                                                             if (s[29] == 'e') {
-                                                              if (s[30] ==
-                                                                  'd') {
-                                                                return cxx::
-                                                                    BuiltinFunctionKind::
-                                                                        T___BUILTIN_IS_CONSTANT_EVALUATED;
+                                                              if (s[30] == 'd') {
+                                                                return cxx::BuiltinFunctionKind::
+                                                                    T___BUILTIN_IS_CONSTANT_EVALUATED;
                                                               }
                                                             }
                                                           }
@@ -6612,13 +6601,10 @@ static inline auto classifyBuiltinFunction32(const char* s)
                                                         if (s[27] == 'e') {
                                                           if (s[28] == 'a') {
                                                             if (s[29] == 'b') {
-                                                              if (s[30] ==
-                                                                  'l') {
-                                                                if (s[31] ==
-                                                                    'e') {
-                                                                  return cxx::
-                                                                      BuiltinFunctionKind::
-                                                                          T___BUILTIN_ASSUME_DEREFERENCEABLE;
+                                                              if (s[30] == 'l') {
+                                                                if (s[31] == 'e') {
+                                                                  return cxx::BuiltinFunctionKind::
+                                                                      T___BUILTIN_ASSUME_DEREFERENCEABLE;
                                                                 }
                                                               }
                                                             }
@@ -6686,17 +6672,12 @@ static inline auto classifyBuiltinFunction34(const char* s)
                                                         if (s[27] == 'g') {
                                                           if (s[28] == 'e') {
                                                             if (s[29] == '_') {
-                                                              if (s[30] ==
-                                                                  'w') {
-                                                                if (s[31] ==
-                                                                    'e') {
-                                                                  if (s[32] ==
-                                                                      'a') {
-                                                                    if (s[33] ==
-                                                                        'k') {
-                                                                      return cxx::
-                                                                          BuiltinFunctionKind::
-                                                                              T___C11_ATOMIC_COMPARE_EXCHANGE_WEAK;
+                                                              if (s[30] == 'w') {
+                                                                if (s[31] == 'e') {
+                                                                  if (s[32] == 'a') {
+                                                                    if (s[33] == 'k') {
+                                                                      return cxx::BuiltinFunctionKind::
+                                                                          T___C11_ATOMIC_COMPARE_EXCHANGE_WEAK;
                                                                     }
                                                                   }
                                                                 }
@@ -6766,21 +6747,14 @@ static inline auto classifyBuiltinFunction36(const char* s)
                                                         if (s[27] == 'g') {
                                                           if (s[28] == 'e') {
                                                             if (s[29] == '_') {
-                                                              if (s[30] ==
-                                                                  's') {
-                                                                if (s[31] ==
-                                                                    't') {
-                                                                  if (s[32] ==
-                                                                      'r') {
-                                                                    if (s[33] ==
-                                                                        'o') {
-                                                                      if (s[34] ==
-                                                                          'n') {
-                                                                        if (s[35] ==
-                                                                            'g') {
-                                                                          return cxx::
-                                                                              BuiltinFunctionKind::
-                                                                                  T___C11_ATOMIC_COMPARE_EXCHANGE_STRONG;
+                                                              if (s[30] == 's') {
+                                                                if (s[31] == 't') {
+                                                                  if (s[32] == 'r') {
+                                                                    if (s[33] == 'o') {
+                                                                      if (s[34] == 'n') {
+                                                                        if (s[35] == 'g') {
+                                                                          return cxx::BuiltinFunctionKind::
+                                                                              T___C11_ATOMIC_COMPARE_EXCHANGE_STRONG;
                                                                         }
                                                                       }
                                                                     }
@@ -6852,25 +6826,16 @@ static inline auto classifyBuiltinFunction38(const char* s)
                                                         if (s[27] == 's') {
                                                           if (s[28] == 't') {
                                                             if (s[29] == 'a') {
-                                                              if (s[30] ==
-                                                                  'n') {
-                                                                if (s[31] ==
-                                                                    't') {
-                                                                  if (s[32] ==
-                                                                      'S') {
-                                                                    if (s[33] ==
-                                                                        't') {
-                                                                      if (s[34] ==
-                                                                          'r') {
-                                                                        if (s[35] ==
-                                                                            'i') {
-                                                                          if (s[36] ==
-                                                                              'n') {
-                                                                            if (s[37] ==
-                                                                                'g') {
-                                                                              return cxx::
-                                                                                  BuiltinFunctionKind::
-                                                                                      T___BUILTIN___CFSTRINGMAKECONSTANTSTRING;
+                                                              if (s[30] == 'n') {
+                                                                if (s[31] == 't') {
+                                                                  if (s[32] == 'S') {
+                                                                    if (s[33] == 't') {
+                                                                      if (s[34] == 'r') {
+                                                                        if (s[35] == 'i') {
+                                                                          if (s[36] == 'n') {
+                                                                            if (s[37] == 'g') {
+                                                                              return cxx::BuiltinFunctionKind::
+                                                                                  T___BUILTIN___CFSTRINGMAKECONSTANTSTRING;
                                                                             }
                                                                           }
                                                                         }

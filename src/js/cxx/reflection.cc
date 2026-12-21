@@ -9077,288 +9077,152 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
     case ClassSymbolSlotBase + 59: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
+      // clang-format off
       return optionalValue(self->vtableLayout(), [&](const auto& item) {
         return [&]() -> val {
           auto result = val::object();
           result.set("main", [&]() -> val {
             auto result = val::object();
-            result.set(
-                "base",
-                val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                    static_cast<const ::cxx::Symbol*>(((item).main).base)))));
-            result.set("offset",
-                       val(static_cast<std::uint64_t>(((item).main).offset)));
-            result.set(
-                "tables",
-                arrayValue(((item).main).tables, [&](const auto& item) {
+            result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(((item).main).base)))));
+            result.set("offset", val(static_cast<std::uint64_t>(((item).main).offset)));
+            result.set("tables", arrayValue(((item).main).tables, [&](const auto& item) {
+              return [&]() -> val {
+                auto result = val::object();
+                result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).base)))));
+                result.set("offset", val(static_cast<std::uint64_t>((item).offset)));
+                result.set("enclosingVirtualBase", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).enclosingVirtualBase)))));
+                result.set("offsetToTop", val(static_cast<std::int64_t>((item).offsetToTop)));
+                result.set("offsets", arrayValue((item).offsets, [&](const auto& item) {
                   return [&]() -> val {
                     auto result = val::object();
-                    result.set(
-                        "base",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>((item).base)))));
-                    result.set("offset",
-                               val(static_cast<std::uint64_t>((item).offset)));
-                    result.set(
-                        "enclosingVirtualBase",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                (item).enclosingVirtualBase)))));
-                    result.set(
-                        "offsetToTop",
-                        val(static_cast<std::int64_t>((item).offsetToTop)));
-                    result.set(
-                        "offsets",
-                        arrayValue((item).offsets, [&](const auto& item) {
-                          return [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "subject",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Symbol*>(
-                                            (item).subject)))));
-                            result.set(
-                                "value",
-                                val(static_cast<std::int64_t>((item).value)));
-                            return result;
-                          }();
-                        }));
-                    result.set(
-                        "slots",
-                        arrayValue((item).slots, [&](const auto& item) {
-                          return [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "function",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Symbol*>(
-                                            (item).function)))));
-                            result.set("kind",
-                                       val(static_cast<double>((item).kind)));
-                            result.set(
-                                "introducingFunction",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Symbol*>(
-                                            (item).introducingFunction)))));
-                            result.set("thisAdjustment", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "nonVirtual",
-                                  val(static_cast<std::int64_t>(
-                                      ((item).thisAdjustment).nonVirtual)));
-                              result.set(
-                                  "virtualOffset",
-                                  val(static_cast<std::int64_t>(
-                                      ((item).thisAdjustment).virtualOffset)));
-                              return result;
-                            }());
-                            result.set("returnAdjustment", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "nonVirtual",
-                                  val(static_cast<std::int64_t>(
-                                      ((item).returnAdjustment).nonVirtual)));
-                              result.set("virtualOffset",
-                                         val(static_cast<std::int64_t>(
-                                             ((item).returnAdjustment)
-                                                 .virtualOffset)));
-                              return result;
-                            }());
-                            return result;
-                          }();
-                        }));
+                    result.set("subject", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).subject)))));
+                    result.set("value", val(static_cast<std::int64_t>((item).value)));
                     return result;
                   }();
                 }));
+                result.set("slots", arrayValue((item).slots, [&](const auto& item) {
+                  return [&]() -> val {
+                    auto result = val::object();
+                    result.set("function", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).function)))));
+                    result.set("kind", val(static_cast<double>((item).kind)));
+                    result.set("introducingFunction", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).introducingFunction)))));
+                    result.set("thisAdjustment", [&]() -> val {
+                      auto result = val::object();
+                      result.set("nonVirtual", val(static_cast<std::int64_t>(((item).thisAdjustment).nonVirtual)));
+                      result.set("virtualOffset", val(static_cast<std::int64_t>(((item).thisAdjustment).virtualOffset)));
+                      return result;
+                    }());
+                    result.set("returnAdjustment", [&]() -> val {
+                      auto result = val::object();
+                      result.set("nonVirtual", val(static_cast<std::int64_t>(((item).returnAdjustment).nonVirtual)));
+                      result.set("virtualOffset", val(static_cast<std::int64_t>(((item).returnAdjustment).virtualOffset)));
+                      return result;
+                    }());
+                    return result;
+                  }();
+                }));
+                return result;
+              }();
+            }));
             return result;
           }());
-          result.set(
-              "constructionGroups",
-              arrayValue((item).constructionGroups, [&](const auto& item) {
+          result.set("constructionGroups", arrayValue((item).constructionGroups, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).base)))));
+              result.set("offset", val(static_cast<std::uint64_t>((item).offset)));
+              result.set("tables", arrayValue((item).tables, [&](const auto& item) {
                 return [&]() -> val {
                   auto result = val::object();
-                  result.set(
-                      "base",
-                      val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                          static_cast<const ::cxx::Symbol*>((item).base)))));
-                  result.set("offset",
-                             val(static_cast<std::uint64_t>((item).offset)));
-                  result.set(
-                      "tables",
-                      arrayValue((item).tables, [&](const auto& item) {
-                        return [&]() -> val {
-                          auto result = val::object();
-                          result.set("base",
-                                     val(static_cast<double>(
-                                         reinterpret_cast<std::intptr_t>(
-                                             static_cast<const ::cxx::Symbol*>(
-                                                 (item).base)))));
-                          result.set(
-                              "offset",
-                              val(static_cast<std::uint64_t>((item).offset)));
-                          result.set(
-                              "enclosingVirtualBase",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Symbol*>(
-                                          (item).enclosingVirtualBase)))));
-                          result.set("offsetToTop",
-                                     val(static_cast<std::int64_t>(
-                                         (item).offsetToTop)));
-                          result.set(
-                              "offsets",
-                              arrayValue((item).offsets, [&](const auto& item) {
-                                return [&]() -> val {
-                                  auto result = val::object();
-                                  result.set(
-                                      "subject",
-                                      val(static_cast<double>(
-                                          reinterpret_cast<std::intptr_t>(
-                                              static_cast<const ::cxx::Symbol*>(
-                                                  (item).subject)))));
-                                  result.set("value",
-                                             val(static_cast<std::int64_t>(
-                                                 (item).value)));
-                                  return result;
-                                }();
-                              }));
-                          result.set(
-                              "slots",
-                              arrayValue((item).slots, [&](const auto& item) {
-                                return [&]() -> val {
-                                  auto result = val::object();
-                                  result.set(
-                                      "function",
-                                      val(static_cast<double>(
-                                          reinterpret_cast<std::intptr_t>(
-                                              static_cast<const ::cxx::Symbol*>(
-                                                  (item).function)))));
-                                  result.set(
-                                      "kind",
-                                      val(static_cast<double>((item).kind)));
-                                  result.set(
-                                      "introducingFunction",
-                                      val(static_cast<double>(
-                                          reinterpret_cast<std::intptr_t>(
-                                              static_cast<const ::cxx::Symbol*>(
-                                                  (item)
-                                                      .introducingFunction)))));
-                                  result.set("thisAdjustment", [&]() -> val {
-                                    auto result = val::object();
-                                    result.set("nonVirtual",
-                                               val(static_cast<std::int64_t>(
-                                                   ((item).thisAdjustment)
-                                                       .nonVirtual)));
-                                    result.set("virtualOffset",
-                                               val(static_cast<std::int64_t>(
-                                                   ((item).thisAdjustment)
-                                                       .virtualOffset)));
-                                    return result;
-                                  }());
-                                  result.set("returnAdjustment", [&]() -> val {
-                                    auto result = val::object();
-                                    result.set("nonVirtual",
-                                               val(static_cast<std::int64_t>(
-                                                   ((item).returnAdjustment)
-                                                       .nonVirtual)));
-                                    result.set("virtualOffset",
-                                               val(static_cast<std::int64_t>(
-                                                   ((item).returnAdjustment)
-                                                       .virtualOffset)));
-                                    return result;
-                                  }());
-                                  return result;
-                                }();
-                              }));
-                          return result;
-                        }();
-                      }));
+                  result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).base)))));
+                  result.set("offset", val(static_cast<std::uint64_t>((item).offset)));
+                  result.set("enclosingVirtualBase", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).enclosingVirtualBase)))));
+                  result.set("offsetToTop", val(static_cast<std::int64_t>((item).offsetToTop)));
+                  result.set("offsets", arrayValue((item).offsets, [&](const auto& item) {
+                    return [&]() -> val {
+                      auto result = val::object();
+                      result.set("subject", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).subject)))));
+                      result.set("value", val(static_cast<std::int64_t>((item).value)));
+                      return result;
+                    }();
+                  }));
+                  result.set("slots", arrayValue((item).slots, [&](const auto& item) {
+                    return [&]() -> val {
+                      auto result = val::object();
+                      result.set("function", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).function)))));
+                      result.set("kind", val(static_cast<double>((item).kind)));
+                      result.set("introducingFunction", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).introducingFunction)))));
+                      result.set("thisAdjustment", [&]() -> val {
+                        auto result = val::object();
+                        result.set("nonVirtual", val(static_cast<std::int64_t>(((item).thisAdjustment).nonVirtual)));
+                        result.set("virtualOffset", val(static_cast<std::int64_t>(((item).thisAdjustment).virtualOffset)));
+                        return result;
+                      }());
+                      result.set("returnAdjustment", [&]() -> val {
+                        auto result = val::object();
+                        result.set("nonVirtual", val(static_cast<std::int64_t>(((item).returnAdjustment).nonVirtual)));
+                        result.set("virtualOffset", val(static_cast<std::int64_t>(((item).returnAdjustment).virtualOffset)));
+                        return result;
+                      }());
+                      return result;
+                    }();
+                  }));
                   return result;
                 }();
               }));
-          result.set(
-              "vtt", arrayValue((item).vtt, [&](const auto& item) {
-                return [&]() -> val {
-                  auto result = val::object();
-                  result.set("group", val(static_cast<double>((item).group)));
-                  result.set("table", val(static_cast<double>((item).table)));
-                  return result;
-                }();
-              }));
-          result.set("tableVTTIndices",
-                     arrayValue((item).tableVTTIndices, [&](const auto& item) {
-                       return val(static_cast<double>(item));
-                     }));
-          result.set(
-              "baseSubVTTs",
-              arrayValue((item).baseSubVTTs, [&](const auto& item) {
-                return [&]() -> val {
-                  auto result = val::object();
-                  result.set(
-                      "base",
-                      val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                          static_cast<const ::cxx::Symbol*>((item).base)))));
-                  result.set("index", val(static_cast<double>((item).index)));
-                  return result;
-                }();
-              }));
-          result.set(
-              "virtualBaseSubVTTs",
-              arrayValue((item).virtualBaseSubVTTs, [&](const auto& item) {
-                return [&]() -> val {
-                  auto result = val::object();
-                  result.set(
-                      "base",
-                      val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                          static_cast<const ::cxx::Symbol*>((item).base)))));
-                  result.set("index", val(static_cast<double>((item).index)));
-                  return result;
-                }();
-              }));
-          result.set(
-              "adjustingEntryPoints",
-              arrayValue((item).adjustingEntryPoints, [&](const auto& item) {
-                return [&]() -> val {
-                  auto result = val::object();
-                  result.set(
-                      "function",
-                      val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                          static_cast<const ::cxx::Symbol*>(
-                              (item).function)))));
-                  result.set("kind", val(static_cast<double>((item).kind)));
-                  result.set("thisAdjustment", [&]() -> val {
-                    auto result = val::object();
-                    result.set("nonVirtual",
-                               val(static_cast<std::int64_t>(
-                                   ((item).thisAdjustment).nonVirtual)));
-                    result.set("virtualOffset",
-                               val(static_cast<std::int64_t>(
-                                   ((item).thisAdjustment).virtualOffset)));
-                    return result;
-                  }());
-                  result.set("returnAdjustment", [&]() -> val {
-                    auto result = val::object();
-                    result.set("nonVirtual",
-                               val(static_cast<std::int64_t>(
-                                   ((item).returnAdjustment).nonVirtual)));
-                    result.set("virtualOffset",
-                               val(static_cast<std::int64_t>(
-                                   ((item).returnAdjustment).virtualOffset)));
-                    return result;
-                  }());
-                  return result;
-                }();
-              }));
-          result.set(
-              "keyFunction",
-              val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                  static_cast<const ::cxx::Symbol*>((item).keyFunction)))));
+              return result;
+            }();
+          }));
+          result.set("vtt", arrayValue((item).vtt, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("group", val(static_cast<double>((item).group)));
+              result.set("table", val(static_cast<double>((item).table)));
+              return result;
+            }();
+          }));
+          result.set("tableVTTIndices", arrayValue((item).tableVTTIndices, [&](const auto& item) { return val(static_cast<double>(item)); }));
+          result.set("baseSubVTTs", arrayValue((item).baseSubVTTs, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).base)))));
+              result.set("index", val(static_cast<double>((item).index)));
+              return result;
+            }();
+          }));
+          result.set("virtualBaseSubVTTs", arrayValue((item).virtualBaseSubVTTs, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("base", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).base)))));
+              result.set("index", val(static_cast<double>((item).index)));
+              return result;
+            }();
+          }));
+          result.set("adjustingEntryPoints", arrayValue((item).adjustingEntryPoints, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("function", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).function)))));
+              result.set("kind", val(static_cast<double>((item).kind)));
+              result.set("thisAdjustment", [&]() -> val {
+                auto result = val::object();
+                result.set("nonVirtual", val(static_cast<std::int64_t>(((item).thisAdjustment).nonVirtual)));
+                result.set("virtualOffset", val(static_cast<std::int64_t>(((item).thisAdjustment).virtualOffset)));
+                return result;
+              }());
+              result.set("returnAdjustment", [&]() -> val {
+                auto result = val::object();
+                result.set("nonVirtual", val(static_cast<std::int64_t>(((item).returnAdjustment).nonVirtual)));
+                result.set("virtualOffset", val(static_cast<std::int64_t>(((item).returnAdjustment).virtualOffset)));
+                return result;
+              }());
+              return result;
+            }();
+          }));
+          result.set("keyFunction", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).keyFunction)))));
           return result;
         }();
       });
+      // clang-format on
     }
     case FunctionSymbolSlotBase + 29: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
@@ -9376,311 +9240,182 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
     case FunctionSymbolSlotBase + 61: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
+      // clang-format off
       return optionalValue(self->pendingBody(), [&](const auto& item) {
         return [&]() -> val {
           auto result = val::object();
-          result.set("pattern",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).pattern)))));
-          result.set("instance",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).instance)))));
-          result.set(
-              "templateArguments",
-              arrayValue((item).templateArguments, [&](const auto& item) {
-                return [&]() -> val {
+          result.set("pattern", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).pattern)))));
+          result.set("instance", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).instance)))));
+          result.set("templateArguments", arrayValue((item).templateArguments, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("index", item.index());
+              switch (item.index()) {
+                case 0:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                  break;
+                case 1:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                  break;
+                case 2:
+                result.set("value", [&]() -> val {
                   auto result = val::object();
-                  result.set("index", item.index());
-                  switch (item.index()) {
+                  result.set("index", std::get<2>(item).index());
+                  switch (std::get<2>(item).index()) {
                     case 0:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Type*>(
-                                             std::get<0>(item))))));
+                    result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                       break;
                     case 1:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Symbol*>(
-                                             std::get<1>(item))))));
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                       break;
                     case 2:
-                      result.set("value", [&]() -> val {
-                        auto result = val::object();
-                        result.set("index", std::get<2>(item).index());
-                        switch (std::get<2>(item).index()) {
-                          case 0:
-                            result.set(
-                                "value",
-                                val(std::get<0>(std::get<2>(item)).toString()));
-                            break;
-                          case 1:
-                            result.set(
-                                "value",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Literal*>(
-                                            std::get<1>(std::get<2>(item)))))));
-                            break;
-                          case 2:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<2>(std::get<2>(item)))));
-                            break;
-                          case 3:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<3>(std::get<2>(item)))));
-                            break;
-                          case 4:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<4>(std::get<2>(item)))));
-                            break;
-                          case 5:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<5>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 6:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<6>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 7:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<7>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 8:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<8>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 9:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<9>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 10:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<10>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 11:
-                            result.set("value", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "bits",
-                                  val(static_cast<double>(
-                                      (std::get<11>(std::get<2>(item))).bits)));
-                              return result;
-                            }());
-                            break;
-                          case 12:
-                            result.set("value", val::undefined());
-                            break;
-                          case 13:
-                            result.set("value", val::undefined());
-                            break;
-                        }
-                        return result;
-                      }());
+                    result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                       break;
                     case 3:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::AST*>(
-                                             std::get<3>(item))))));
+                    result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                      break;
+                    case 4:
+                    result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                      break;
+                    case 5:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                      break;
+                    case 6:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                      break;
+                    case 7:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                      break;
+                    case 8:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                      break;
+                    case 9:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                      break;
+                    case 10:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                      break;
+                    case 11:
+                    result.set("value", [&]() -> val {
+                      auto result = val::object();
+                      result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                      return result;
+                    }());
+                      break;
+                    case 12:
+                    result.set("value", val::undefined());
+                      break;
+                    case 13:
+                    result.set("value", val::undefined());
                       break;
                   }
                   return result;
-                }();
-              }));
-          result.set(
-              "parentScope",
-              val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                  static_cast<const ::cxx::Symbol*>((item).parentScope)))));
+                }());
+                  break;
+                case 3:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                  break;
+              }
+              return result;
+            }();
+          }));
+          result.set("parentScope", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).parentScope)))));
           result.set("depth", val(static_cast<double>((item).depth)));
           result.set("state", val(static_cast<double>((item).state)));
           return result;
         }();
       });
+      // clang-format on
     }
     case FunctionSymbolSlotBase + 64: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return optionalValue(
-          self->pendingExceptionSpecification(), [&](const auto& item) {
+      // clang-format off
+      return optionalValue(self->pendingExceptionSpecification(), [&](const auto& item) {
+        return [&]() -> val {
+          auto result = val::object();
+          result.set("pattern", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).pattern)))));
+          result.set("instance", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).instance)))));
+          result.set("templateArguments", arrayValue((item).templateArguments, [&](const auto& item) {
             return [&]() -> val {
               auto result = val::object();
-              result.set(
-                  "pattern",
-                  val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                      static_cast<const ::cxx::AST*>((item).pattern)))));
-              result.set(
-                  "instance",
-                  val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                      static_cast<const ::cxx::AST*>((item).instance)))));
-              result.set(
-                  "templateArguments",
-                  arrayValue((item).templateArguments, [&](const auto& item) {
-                    return [&]() -> val {
+              result.set("index", item.index());
+              switch (item.index()) {
+                case 0:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                  break;
+                case 1:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                  break;
+                case 2:
+                result.set("value", [&]() -> val {
+                  auto result = val::object();
+                  result.set("index", std::get<2>(item).index());
+                  switch (std::get<2>(item).index()) {
+                    case 0:
+                    result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
+                      break;
+                    case 1:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
+                      break;
+                    case 2:
+                    result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
+                      break;
+                    case 3:
+                    result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                      break;
+                    case 4:
+                    result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                      break;
+                    case 5:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                      break;
+                    case 6:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                      break;
+                    case 7:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                      break;
+                    case 8:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                      break;
+                    case 9:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                      break;
+                    case 10:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                      break;
+                    case 11:
+                    result.set("value", [&]() -> val {
                       auto result = val::object();
-                      result.set("index", item.index());
-                      switch (item.index()) {
-                        case 0:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         reinterpret_cast<std::intptr_t>(
-                                             static_cast<const ::cxx::Type*>(
-                                                 std::get<0>(item))))));
-                          break;
-                        case 1:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         reinterpret_cast<std::intptr_t>(
-                                             static_cast<const ::cxx::Symbol*>(
-                                                 std::get<1>(item))))));
-                          break;
-                        case 2:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set("index", std::get<2>(item).index());
-                            switch (std::get<2>(item).index()) {
-                              case 0:
-                                result.set("value",
-                                           val(std::get<0>(std::get<2>(item))
-                                                   .toString()));
-                                break;
-                              case 1:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            static_cast<const ::cxx::Literal*>(
-                                                std::get<1>(
-                                                    std::get<2>(item)))))));
-                                break;
-                              case 2:
-                                result.set("value",
-                                           val(static_cast<double>(std::get<2>(
-                                               std::get<2>(item)))));
-                                break;
-                              case 3:
-                                result.set("value",
-                                           val(static_cast<double>(std::get<3>(
-                                               std::get<2>(item)))));
-                                break;
-                              case 4:
-                                result.set("value",
-                                           val(static_cast<double>(std::get<4>(
-                                               std::get<2>(item)))));
-                                break;
-                              case 5:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<5>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 6:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<6>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 7:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<7>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 8:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<8>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 9:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<9>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 10:
-                                result.set(
-                                    "value",
-                                    val(static_cast<double>(
-                                        reinterpret_cast<std::intptr_t>(
-                                            std::get<10>(std::get<2>(item))
-                                                .get()))));
-                                break;
-                              case 11:
-                                result.set("value", [&]() -> val {
-                                  auto result = val::object();
-                                  result.set(
-                                      "bits",
-                                      val(static_cast<double>(
-                                          (std::get<11>(std::get<2>(item)))
-                                              .bits)));
-                                  return result;
-                                }());
-                                break;
-                              case 12:
-                                result.set("value", val::undefined());
-                                break;
-                              case 13:
-                                result.set("value", val::undefined());
-                                break;
-                            }
-                            return result;
-                          }());
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         reinterpret_cast<std::intptr_t>(
-                                             static_cast<const ::cxx::AST*>(
-                                                 std::get<3>(item))))));
-                          break;
-                      }
+                      result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
                       return result;
-                    }();
-                  }));
-              result.set(
-                  "parentScope",
-                  val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                      static_cast<const ::cxx::Symbol*>((item).parentScope)))));
-              result.set("depth", val(static_cast<double>((item).depth)));
-              result.set("state", val(static_cast<double>((item).state)));
+                    }());
+                      break;
+                    case 12:
+                    result.set("value", val::undefined());
+                      break;
+                    case 13:
+                    result.set("value", val::undefined());
+                      break;
+                  }
+                  return result;
+                }());
+                  break;
+                case 3:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                  break;
+              }
               return result;
             }();
-          });
+          }));
+          result.set("parentScope", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).parentScope)))));
+          result.set("depth", val(static_cast<double>((item).depth)));
+          result.set("state", val(static_cast<double>((item).state)));
+          return result;
+        }();
+      });
+      // clang-format on
     }
     case FunctionSymbolSlotBase + 66: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
@@ -9789,151 +9524,92 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
     case VariableSymbolSlotBase + 38: {
       auto self = static_cast<const ::cxx::VariableSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
+      // clang-format off
       return optionalValue(self->pendingInitializer(), [&](const auto& item) {
         return [&]() -> val {
           auto result = val::object();
-          result.set("pattern",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).pattern)))));
-          result.set("instance",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).instance)))));
-          result.set(
-              "templateArguments",
-              arrayValue((item).templateArguments, [&](const auto& item) {
-                return [&]() -> val {
+          result.set("pattern", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).pattern)))));
+          result.set("instance", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).instance)))));
+          result.set("templateArguments", arrayValue((item).templateArguments, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("index", item.index());
+              switch (item.index()) {
+                case 0:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                  break;
+                case 1:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                  break;
+                case 2:
+                result.set("value", [&]() -> val {
                   auto result = val::object();
-                  result.set("index", item.index());
-                  switch (item.index()) {
+                  result.set("index", std::get<2>(item).index());
+                  switch (std::get<2>(item).index()) {
                     case 0:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Type*>(
-                                             std::get<0>(item))))));
+                    result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                       break;
                     case 1:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Symbol*>(
-                                             std::get<1>(item))))));
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                       break;
                     case 2:
-                      result.set("value", [&]() -> val {
-                        auto result = val::object();
-                        result.set("index", std::get<2>(item).index());
-                        switch (std::get<2>(item).index()) {
-                          case 0:
-                            result.set(
-                                "value",
-                                val(std::get<0>(std::get<2>(item)).toString()));
-                            break;
-                          case 1:
-                            result.set(
-                                "value",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Literal*>(
-                                            std::get<1>(std::get<2>(item)))))));
-                            break;
-                          case 2:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<2>(std::get<2>(item)))));
-                            break;
-                          case 3:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<3>(std::get<2>(item)))));
-                            break;
-                          case 4:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<4>(std::get<2>(item)))));
-                            break;
-                          case 5:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<5>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 6:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<6>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 7:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<7>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 8:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<8>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 9:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<9>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 10:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<10>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 11:
-                            result.set("value", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "bits",
-                                  val(static_cast<double>(
-                                      (std::get<11>(std::get<2>(item))).bits)));
-                              return result;
-                            }());
-                            break;
-                          case 12:
-                            result.set("value", val::undefined());
-                            break;
-                          case 13:
-                            result.set("value", val::undefined());
-                            break;
-                        }
-                        return result;
-                      }());
+                    result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                       break;
                     case 3:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::AST*>(
-                                             std::get<3>(item))))));
+                    result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                      break;
+                    case 4:
+                    result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                      break;
+                    case 5:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                      break;
+                    case 6:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                      break;
+                    case 7:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                      break;
+                    case 8:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                      break;
+                    case 9:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                      break;
+                    case 10:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                      break;
+                    case 11:
+                    result.set("value", [&]() -> val {
+                      auto result = val::object();
+                      result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                      return result;
+                    }());
+                      break;
+                    case 12:
+                    result.set("value", val::undefined());
+                      break;
+                    case 13:
+                    result.set("value", val::undefined());
                       break;
                   }
                   return result;
-                }();
-              }));
-          result.set(
-              "parentScope",
-              val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                  static_cast<const ::cxx::Symbol*>((item).parentScope)))));
+                }());
+                  break;
+                case 3:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                  break;
+              }
+              return result;
+            }();
+          }));
+          result.set("parentScope", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).parentScope)))));
           result.set("depth", val(static_cast<double>((item).depth)));
           result.set("state", val(static_cast<double>((item).state)));
           return result;
         }();
       });
+      // clang-format on
     }
     case FieldSymbolSlotBase + 5: {
       auto self = static_cast<const ::cxx::FieldSymbol*>(
@@ -10107,151 +9783,92 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
     case FieldSymbolSlotBase + 28: {
       auto self = static_cast<const ::cxx::FieldSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
+      // clang-format off
       return optionalValue(self->pendingInitializer(), [&](const auto& item) {
         return [&]() -> val {
           auto result = val::object();
-          result.set("pattern",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).pattern)))));
-          result.set("instance",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).instance)))));
-          result.set(
-              "templateArguments",
-              arrayValue((item).templateArguments, [&](const auto& item) {
-                return [&]() -> val {
+          result.set("pattern", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).pattern)))));
+          result.set("instance", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).instance)))));
+          result.set("templateArguments", arrayValue((item).templateArguments, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("index", item.index());
+              switch (item.index()) {
+                case 0:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                  break;
+                case 1:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                  break;
+                case 2:
+                result.set("value", [&]() -> val {
                   auto result = val::object();
-                  result.set("index", item.index());
-                  switch (item.index()) {
+                  result.set("index", std::get<2>(item).index());
+                  switch (std::get<2>(item).index()) {
                     case 0:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Type*>(
-                                             std::get<0>(item))))));
+                    result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                       break;
                     case 1:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Symbol*>(
-                                             std::get<1>(item))))));
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                       break;
                     case 2:
-                      result.set("value", [&]() -> val {
-                        auto result = val::object();
-                        result.set("index", std::get<2>(item).index());
-                        switch (std::get<2>(item).index()) {
-                          case 0:
-                            result.set(
-                                "value",
-                                val(std::get<0>(std::get<2>(item)).toString()));
-                            break;
-                          case 1:
-                            result.set(
-                                "value",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Literal*>(
-                                            std::get<1>(std::get<2>(item)))))));
-                            break;
-                          case 2:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<2>(std::get<2>(item)))));
-                            break;
-                          case 3:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<3>(std::get<2>(item)))));
-                            break;
-                          case 4:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<4>(std::get<2>(item)))));
-                            break;
-                          case 5:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<5>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 6:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<6>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 7:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<7>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 8:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<8>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 9:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<9>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 10:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<10>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 11:
-                            result.set("value", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "bits",
-                                  val(static_cast<double>(
-                                      (std::get<11>(std::get<2>(item))).bits)));
-                              return result;
-                            }());
-                            break;
-                          case 12:
-                            result.set("value", val::undefined());
-                            break;
-                          case 13:
-                            result.set("value", val::undefined());
-                            break;
-                        }
-                        return result;
-                      }());
+                    result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                       break;
                     case 3:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::AST*>(
-                                             std::get<3>(item))))));
+                    result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                      break;
+                    case 4:
+                    result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                      break;
+                    case 5:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                      break;
+                    case 6:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                      break;
+                    case 7:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                      break;
+                    case 8:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                      break;
+                    case 9:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                      break;
+                    case 10:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                      break;
+                    case 11:
+                    result.set("value", [&]() -> val {
+                      auto result = val::object();
+                      result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                      return result;
+                    }());
+                      break;
+                    case 12:
+                    result.set("value", val::undefined());
+                      break;
+                    case 13:
+                    result.set("value", val::undefined());
                       break;
                   }
                   return result;
-                }();
-              }));
-          result.set(
-              "parentScope",
-              val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                  static_cast<const ::cxx::Symbol*>((item).parentScope)))));
+                }());
+                  break;
+                case 3:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                  break;
+              }
+              return result;
+            }();
+          }));
+          result.set("parentScope", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).parentScope)))));
           result.set("depth", val(static_cast<double>((item).depth)));
           result.set("state", val(static_cast<double>((item).state)));
           return result;
         }();
       });
+      // clang-format on
     }
     case ParameterSymbolSlotBase + 2: {
       auto self = static_cast<const ::cxx::ParameterSymbol*>(
@@ -10288,152 +9905,92 @@ auto readSymbolVal(std::intptr_t handle, int slot) -> val {
     case ParameterSymbolSlotBase + 5: {
       auto self = static_cast<const ::cxx::ParameterSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return optionalValue(self->pendingDefaultArgument(), [&](const auto&
-                                                                   item) {
+      // clang-format off
+      return optionalValue(self->pendingDefaultArgument(), [&](const auto& item) {
         return [&]() -> val {
           auto result = val::object();
-          result.set("pattern",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).pattern)))));
-          result.set("instance",
-                     val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                         static_cast<const ::cxx::AST*>((item).instance)))));
-          result.set(
-              "templateArguments",
-              arrayValue((item).templateArguments, [&](const auto& item) {
-                return [&]() -> val {
+          result.set("pattern", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).pattern)))));
+          result.set("instance", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>((item).instance)))));
+          result.set("templateArguments", arrayValue((item).templateArguments, [&](const auto& item) {
+            return [&]() -> val {
+              auto result = val::object();
+              result.set("index", item.index());
+              switch (item.index()) {
+                case 0:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                  break;
+                case 1:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                  break;
+                case 2:
+                result.set("value", [&]() -> val {
                   auto result = val::object();
-                  result.set("index", item.index());
-                  switch (item.index()) {
+                  result.set("index", std::get<2>(item).index());
+                  switch (std::get<2>(item).index()) {
                     case 0:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Type*>(
-                                             std::get<0>(item))))));
+                    result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                       break;
                     case 1:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::Symbol*>(
-                                             std::get<1>(item))))));
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                       break;
                     case 2:
-                      result.set("value", [&]() -> val {
-                        auto result = val::object();
-                        result.set("index", std::get<2>(item).index());
-                        switch (std::get<2>(item).index()) {
-                          case 0:
-                            result.set(
-                                "value",
-                                val(std::get<0>(std::get<2>(item)).toString()));
-                            break;
-                          case 1:
-                            result.set(
-                                "value",
-                                val(static_cast<double>(
-                                    reinterpret_cast<std::intptr_t>(
-                                        static_cast<const ::cxx::Literal*>(
-                                            std::get<1>(std::get<2>(item)))))));
-                            break;
-                          case 2:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<2>(std::get<2>(item)))));
-                            break;
-                          case 3:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<3>(std::get<2>(item)))));
-                            break;
-                          case 4:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           std::get<4>(std::get<2>(item)))));
-                            break;
-                          case 5:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<5>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 6:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<6>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 7:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<7>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 8:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<8>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 9:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<9>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 10:
-                            result.set("value",
-                                       val(static_cast<double>(
-                                           reinterpret_cast<std::intptr_t>(
-                                               std::get<10>(std::get<2>(item))
-                                                   .get()))));
-                            break;
-                          case 11:
-                            result.set("value", [&]() -> val {
-                              auto result = val::object();
-                              result.set(
-                                  "bits",
-                                  val(static_cast<double>(
-                                      (std::get<11>(std::get<2>(item))).bits)));
-                              return result;
-                            }());
-                            break;
-                          case 12:
-                            result.set("value", val::undefined());
-                            break;
-                          case 13:
-                            result.set("value", val::undefined());
-                            break;
-                        }
-                        return result;
-                      }());
+                    result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                       break;
                     case 3:
-                      result.set("value",
-                                 val(static_cast<double>(
-                                     reinterpret_cast<std::intptr_t>(
-                                         static_cast<const ::cxx::AST*>(
-                                             std::get<3>(item))))));
+                    result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                      break;
+                    case 4:
+                    result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                      break;
+                    case 5:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                      break;
+                    case 6:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                      break;
+                    case 7:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                      break;
+                    case 8:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                      break;
+                    case 9:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                      break;
+                    case 10:
+                    result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                      break;
+                    case 11:
+                    result.set("value", [&]() -> val {
+                      auto result = val::object();
+                      result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                      return result;
+                    }());
+                      break;
+                    case 12:
+                    result.set("value", val::undefined());
+                      break;
+                    case 13:
+                    result.set("value", val::undefined());
                       break;
                   }
                   return result;
-                }();
-              }));
-          result.set(
-              "parentScope",
-              val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                  static_cast<const ::cxx::Symbol*>((item).parentScope)))));
+                }());
+                  break;
+                case 3:
+                result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                  break;
+              }
+              return result;
+            }();
+          }));
+          result.set("parentScope", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).parentScope)))));
           result.set("depth", val(static_cast<double>((item).depth)));
           result.set("state", val(static_cast<double>((item).state)));
           return result;
         }();
       });
+      // clang-format on
     }
     case EnumeratorSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::EnumeratorSymbol*>(
@@ -11219,160 +10776,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case ConceptSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::ConceptSymbol*>(
@@ -11612,160 +11107,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case DeductionGuideSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::DeductionGuideSymbol*>(
@@ -12005,160 +11438,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case ClassSymbolSlotBase + 12: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
@@ -12398,140 +11769,86 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->templateFriendships();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set(
-            "befriendingClass",
-            val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                static_cast<const ::cxx::Symbol*>((item).befriendingClass)))));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("befriendingClass", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).befriendingClass)))));
         return result;
       }();
+      // clang-format on
     }
     case ClassSymbolSlotBase + 70: {
       auto self = static_cast<const ::cxx::ClassSymbol*>(
@@ -12774,160 +12091,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case EnumSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::EnumSymbol*>(
@@ -13167,160 +12422,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case ScopedEnumSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::ScopedEnumSymbol*>(
@@ -13560,160 +12753,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case FunctionSymbolSlotBase + 12: {
       auto self = static_cast<const ::cxx::FunctionSymbol*>(
@@ -13836,140 +12967,86 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->templateFriendships();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set(
-            "befriendingClass",
-            val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                static_cast<const ::cxx::Symbol*>((item).befriendingClass)))));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("befriendingClass", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).befriendingClass)))));
         return result;
       }();
+      // clang-format on
     }
     case TypeAliasSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::TypeAliasSymbol*>(
@@ -14093,160 +13170,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case TypeAliasSymbolSlotBase + 12: {
       auto self = static_cast<const ::cxx::TypeAliasSymbol*>(
@@ -14486,160 +13501,98 @@ auto readSymbolItemVal(std::intptr_t handle, std::intptr_t unit, int slot,
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->specializations();
       const auto& item = *std::next(std::begin(container), index);
+      // clang-format off
       return [&]() -> val {
         auto result = val::object();
-        result.set(
-            "arguments", arrayValue((item).arguments, [&](const auto& item) {
-              return [&]() -> val {
+        result.set("arguments", arrayValue((item).arguments, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("index", item.index());
+            switch (item.index()) {
+              case 0:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Type*>(std::get<0>(item))))));
+                break;
+              case 1:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>(std::get<1>(item))))));
+                break;
+              case 2:
+              result.set("value", [&]() -> val {
                 auto result = val::object();
-                result.set("index", item.index());
-                switch (item.index()) {
+                result.set("index", std::get<2>(item).index());
+                switch (std::get<2>(item).index()) {
                   case 0:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Type*>(
-                                std::get<0>(item))))));
+                  result.set("value", val(std::get<0>(std::get<2>(item)).toString()));
                     break;
                   case 1:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::Symbol*>(
-                                std::get<1>(item))))));
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Literal*>(std::get<1>(std::get<2>(item)))))));
                     break;
                   case 2:
-                    result.set("value", [&]() -> val {
-                      auto result = val::object();
-                      result.set("index", std::get<2>(item).index());
-                      switch (std::get<2>(item).index()) {
-                        case 0:
-                          result.set(
-                              "value",
-                              val(std::get<0>(std::get<2>(item)).toString()));
-                          break;
-                        case 1:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      static_cast<const ::cxx::Literal*>(
-                                          std::get<1>(std::get<2>(item)))))));
-                          break;
-                        case 2:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<2>(std::get<2>(item)))));
-                          break;
-                        case 3:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<3>(std::get<2>(item)))));
-                          break;
-                        case 4:
-                          result.set("value",
-                                     val(static_cast<double>(
-                                         std::get<4>(std::get<2>(item)))));
-                          break;
-                        case 5:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<5>(std::get<2>(item)).get()))));
-                          break;
-                        case 6:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<6>(std::get<2>(item)).get()))));
-                          break;
-                        case 7:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<7>(std::get<2>(item)).get()))));
-                          break;
-                        case 8:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<8>(std::get<2>(item)).get()))));
-                          break;
-                        case 9:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<9>(std::get<2>(item)).get()))));
-                          break;
-                        case 10:
-                          result.set(
-                              "value",
-                              val(static_cast<double>(
-                                  reinterpret_cast<std::intptr_t>(
-                                      std::get<10>(std::get<2>(item)).get()))));
-                          break;
-                        case 11:
-                          result.set("value", [&]() -> val {
-                            auto result = val::object();
-                            result.set(
-                                "bits",
-                                val(static_cast<double>(
-                                    (std::get<11>(std::get<2>(item))).bits)));
-                            return result;
-                          }());
-                          break;
-                        case 12:
-                          result.set("value", val::undefined());
-                          break;
-                        case 13:
-                          result.set("value", val::undefined());
-                          break;
-                      }
-                      return result;
-                    }());
+                  result.set("value", val(static_cast<double>(std::get<2>(std::get<2>(item)))));
                     break;
                   case 3:
-                    result.set(
-                        "value",
-                        val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                            static_cast<const ::cxx::AST*>(
-                                std::get<3>(item))))));
+                  result.set("value", val(static_cast<double>(std::get<3>(std::get<2>(item)))));
+                    break;
+                  case 4:
+                  result.set("value", val(static_cast<double>(std::get<4>(std::get<2>(item)))));
+                    break;
+                  case 5:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<5>(std::get<2>(item)).get()))));
+                    break;
+                  case 6:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<6>(std::get<2>(item)).get()))));
+                    break;
+                  case 7:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<7>(std::get<2>(item)).get()))));
+                    break;
+                  case 8:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<8>(std::get<2>(item)).get()))));
+                    break;
+                  case 9:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<9>(std::get<2>(item)).get()))));
+                    break;
+                  case 10:
+                  result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(std::get<10>(std::get<2>(item)).get()))));
+                    break;
+                  case 11:
+                  result.set("value", [&]() -> val {
+                    auto result = val::object();
+                    result.set("bits", val(static_cast<double>((std::get<11>(std::get<2>(item))).bits)));
+                    return result;
+                  }());
+                    break;
+                  case 12:
+                  result.set("value", val::undefined());
+                    break;
+                  case 13:
+                  result.set("value", val::undefined());
                     break;
                 }
                 return result;
-              }();
-            }));
-        result.set("symbol",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       static_cast<const ::cxx::Symbol*>((item).symbol)))));
-        result.set(
-            "instantiationErrors",
-            arrayValue((item).instantiationErrors, [&](const auto& item) {
-              return [&]() -> val {
-                auto result = val::object();
-                result.set("location",
-                           val(static_cast<double>((item).location.index())));
-                result.set("message", val(std::string((item).message)));
-                result.set("severity",
-                           val(static_cast<double>((item).severity)));
-                return result;
-              }();
-            }));
-        result.set("pendingArgumentList",
-                   val(static_cast<double>(reinterpret_cast<std::intptr_t>(
-                       (item).pendingArgumentList))));
-        result.set(
-            "pendingInstantiationLoc",
-            val(static_cast<double>((item).pendingInstantiationLoc.index())));
-        result.set("isPendingInstantiation",
-                   val(static_cast<double>((item).isPendingInstantiation)));
+              }());
+                break;
+              case 3:
+              result.set("value", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::AST*>(std::get<3>(item))))));
+                break;
+            }
+            return result;
+          }();
+        }));
+        result.set("symbol", val(static_cast<double>(reinterpret_cast<std::intptr_t>(static_cast<const ::cxx::Symbol*>((item).symbol)))));
+        result.set("instantiationErrors", arrayValue((item).instantiationErrors, [&](const auto& item) {
+          return [&]() -> val {
+            auto result = val::object();
+            result.set("location", val(static_cast<double>((item).location.index())));
+            result.set("message", val(std::string((item).message)));
+            result.set("severity", val(static_cast<double>((item).severity)));
+            return result;
+          }();
+        }));
+        result.set("pendingArgumentList", val(static_cast<double>(reinterpret_cast<std::intptr_t>((item).pendingArgumentList))));
+        result.set("pendingInstantiationLoc", val(static_cast<double>((item).pendingInstantiationLoc.index())));
+        result.set("isPendingInstantiation", val(static_cast<double>((item).isPendingInstantiation)));
         return result;
       }();
+      // clang-format on
     }
     case VariableSymbolSlotBase + 13: {
       auto self = static_cast<const ::cxx::VariableSymbol*>(

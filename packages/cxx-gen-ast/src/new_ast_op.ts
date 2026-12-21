@@ -20,11 +20,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import * as fs from "node:fs";
 import * as path from "node:path";
 import * as process from "node:process";
 import * as child_process from "child_process";
-import { loadModel } from "./parseModel.ts";
+import { readHeaderModel } from "./headerModel.ts";
+import { ModelIndex } from "./parseModel.ts";
 import { parseAST } from "./parseAST.ts";
 import { new_ast_op_h } from "./new_ast_op_h.ts";
 import { new_ast_op_cc } from "./new_ast_op_cc.ts";
@@ -44,13 +44,13 @@ interface MainArgs {
   name: string;
 }
 
-function main(args: MainArgs) {
+async function main(args: MainArgs) {
   const opName = args.name;
   const baseFileName = toSnakeName(opName);
 
   const outdir = process.cwd();
 
-  const ast = parseAST(loadModel(fs.readFileSync("packages/cxx-gen-ast/semantic-model.json", "utf8")));
+  const ast = parseAST(new ModelIndex(await readHeaderModel(outdir)));
 
   new_ast_op_h({
     ast,

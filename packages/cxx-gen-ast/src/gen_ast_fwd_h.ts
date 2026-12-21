@@ -19,13 +19,13 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter } from "./cxxText.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import type { AST } from "./parseAST.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_fwd_h({ ast, output }: { ast: AST; output: string }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
@@ -41,15 +41,14 @@ export function gen_ast_fwd_h({ ast, output }: { ast: AST; output: string }) {
   by_base.forEach((nodes, base) => {
     if (!Array.isArray(nodes)) throw new Error("not an array");
     emit();
-    emit(`  // ${base}`);
+    emit(`// ${base}`);
     nodes.forEach(({ name }) => {
-      emit(`  class ${name};`);
+      emit(`class ${name};`);
     });
   });
 
   const out = `// Generated file by: gen_ast_fwd_h.ts
 ${cpy_header}
-
 #pragma once
 
 #include <string_view>
@@ -61,7 +60,7 @@ class List;
 
 class AST;
 
-enum class ValueCategory  {
+enum class ValueCategory {
   kNone,
   kLValue,
   kXValue,
@@ -97,14 +96,14 @@ enum class ImplicitCastKind {
   kAddressSpaceConversion,
 };
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
 enum class ASTKind;
 auto to_string(ASTKind kind) -> std::string_view;
 auto to_string(ValueCategory valueCategory) -> std::string_view;
 auto to_string(ImplicitCastKind implicitCastKind) -> std::string_view;
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

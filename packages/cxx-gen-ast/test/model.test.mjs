@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import test from "node:test";
-import { loadModel } from "../src/parseModel.ts";
+import { fileURLToPath } from "node:url";
+import { ModelIndex } from "../src/parseModel.ts";
 import { astFromModel } from "../src/astFromModel.ts";
-import { normalizeModel } from "../src/modelSnapshot.ts";
+import { readHeaderModel } from "../src/headerModel.ts";
+import { normalizeModel } from "../src/modelSpelling.ts";
 
-const source = fs.readFileSync(
-  new URL("../semantic-model.json", import.meta.url),
-  "utf8",
-);
-const index = loadModel(source);
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const headerModel = await readHeaderModel(root);
+const index = new ModelIndex(headerModel);
 
-test("AST generation uses the snapshot and preserves declaration spellings", () => {
+test("AST generation reads the headers and preserves declaration spellings", () => {
   const ast = astFromModel(index);
   assert.ok(ast.nodes.length > 200);
   const field = ast.nodes
@@ -32,7 +31,7 @@ test("AST generation uses the snapshot and preserves declaration spellings", () 
 });
 
 test("model locations are repository relative and normalization preserves order", () => {
-  assert.ok(!source.includes("/Users/"));
+  assert.ok(!JSON.stringify(headerModel).includes(root));
   const model = {
     enums: [],
     classes: [

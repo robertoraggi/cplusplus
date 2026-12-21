@@ -32,7 +32,7 @@ export function normalizeModel(model: Model, root: string): Model {
   ) as Model;
 }
 
-export function snapshotModel(model: Model, root: string): Model {
+export function spellDeclarations(model: Model, root: string): Model {
   const sources = new Map<string, string[]>();
   function source(span: Span): string {
     let lines = sources.get(span.file);

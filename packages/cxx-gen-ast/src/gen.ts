@@ -25,17 +25,13 @@ import { gen_ast_printer_cc } from "./gen_ast_printer_cc.ts";
 import { gen_ast_printer_h } from "./gen_ast_printer_h.ts";
 import { gen_ast_fwd_h } from "./gen_ast_fwd_h.ts";
 import { gen_ast_h } from "./gen_ast_h.ts";
-import { gen_ast_kind_h } from "./gen_ast_kind_h.ts";
+import { astKindNames, gen_ast_kind_h } from "./gen_ast_kind_h.ts";
 import { gen_ast_visitor_h } from "./gen_ast_visitor_h.ts";
 import { gen_ast_visitor_cc } from "./gen_ast_visitor_cc.ts";
 import { gen_reflection } from "./gen_reflection.ts";
 import { gen_traverse_ts } from "./gen_traverse_ts.ts";
-import { loadModel } from "./parseModel.ts";
-import {
-  missingFrontend,
-  modelSnapshotPath,
-  refreshSemanticModel,
-} from "./modelRefresh.ts";
+import { ModelIndex } from "./parseModel.ts";
+import { readHeaderModel } from "./headerModel.ts";
 import { parseAST } from "./parseAST.ts";
 import { gen_token_fwd_h } from "./gen_token_fwd_h.ts";
 import { gen_tokenkind_ts } from "./gen_tokenkind_ts.ts";
@@ -55,15 +51,17 @@ import { gen_cxx_to_math_h } from "./gen_cxx_to_math_h.ts";
 import { gen_attribute_kind_h, gen_attributes_h } from "./gen_attributes_h.ts";
 import { gen_emitter_delegate_h } from "./gen_emitter_delegate_h.ts";
 import { gen_emitter_ts } from "./gen_emitter_ts.ts";
+import { gen_semantic_codec } from "./gen_semantic_codec.ts";
+import { gen_semantic_model_h } from "./gen_semantic_model_h.ts";
+import { PlanBuilder } from "./semanticPlan.ts";
 
 import {
   restoreUnchangedFileTimes,
   snapshotFileStates,
 } from "./preserveFileTimes.ts";
 
-import * as fs from "node:fs";
 import * as path from "node:path";
-import * as process from "node:process";
+import process from "node:process";
 import * as child_process from "child_process";
 
 const outdir = process.cwd();
@@ -74,59 +72,6 @@ const generatedFileStates = snapshotFileStates(
 
 const tokenDeclarations = path.join(outdir, "src/parser/cxx/token_fwd.h");
 gen_token_fwd_h({ output: tokenDeclarations });
-child_process.execFileSync("clang-format", ["-i", tokenDeclarations]);
-
-const snapshot = modelSnapshotPath(outdir);
-const missing = process.argv.includes("--no-refresh")
-  ? "--no-refresh"
-  : missingFrontend(outdir);
-
-if (!missing) {
-  if (await refreshSemanticModel(outdir))
-    console.error("cxx-gen-ast: semantic-model.json refreshed");
-} else if (fs.existsSync(snapshot)) {
-  console.error(
-    `cxx-gen-ast: ${missing === "--no-refresh" ? "--no-refresh was given" : `${path.relative(outdir, missing)} is missing`}, keeping the existing semantic-model.json`,
-  );
-} else {
-  throw new Error(
-    `${path.relative(outdir, snapshot)} does not exist and it cannot be generated ` +
-      `(${missing === "--no-refresh" ? "--no-refresh was given" : `${path.relative(outdir, missing)} is missing`}); ` +
-      "run npm run build:cxx-frontend first",
-  );
-}
-
-const model = loadModel(fs.readFileSync(snapshot, "utf8"));
-const ast = parseAST(model);
-
-gen_ast_fwd_h({ ast, output: path.join(outdir, "src/parser/cxx/ast_fwd.h") });
-gen_ast_h({ ast, output: path.join(outdir, "src/parser/cxx/ast.h") });
-gen_ast_cc({ ast, output: path.join(outdir, "src/parser/cxx/ast.cc") });
-gen_ast_visitor_h({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_visitor.h"),
-});
-gen_ast_visitor_cc({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_visitor.cc"),
-});
-gen_ast_printer_h({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_printer.h"),
-});
-gen_ast_printer_cc({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_printer.cc"),
-});
-gen_ast_pretty_printer_h({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_pretty_printer.h"),
-});
-gen_ast_pretty_printer_cc({
-  ast,
-  output: path.join(outdir, "src/parser/cxx/ast_pretty_printer.cc"),
-});
-gen_ast_kind_h({ ast, output: path.join(outdir, "src/parser/cxx/ast_kind.h") });
 
 gen_builtins_h({
   output: path.join(outdir, "src/parser/cxx/private/builtins-priv.h"),
@@ -196,54 +141,101 @@ gen_builtin_function_kwgen({
   ),
 });
 
-child_process.execSync("clang-format -i *.h *.cc", {
-  cwd: path.join(outdir, "src/parser/cxx"),
+const model = new ModelIndex(await readHeaderModel(outdir));
+const ast = parseAST(model);
+model.setEnumerators("::cxx::ASTKind", astKindNames(ast));
+
+gen_ast_fwd_h({ ast, output: path.join(outdir, "src/parser/cxx/ast_fwd.h") });
+gen_ast_h({ ast, output: path.join(outdir, "src/parser/cxx/ast.h") });
+gen_ast_cc({ ast, output: path.join(outdir, "src/parser/cxx/ast.cc") });
+gen_ast_visitor_h({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_visitor.h"),
 });
-
-child_process.execSync("clang-format -i *.h", {
-  cwd: path.join(outdir, "src/parser/cxx/private"),
+gen_ast_visitor_cc({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_visitor.cc"),
 });
-
-child_process.execSync("clang-format -i *.h *.cc", {
-  cwd: path.join(outdir, "src/frontend/cxx"),
+gen_ast_printer_h({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_printer.h"),
 });
+gen_ast_printer_cc({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_printer.cc"),
+});
+gen_ast_pretty_printer_h({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_pretty_printer.h"),
+});
+gen_ast_pretty_printer_cc({
+  ast,
+  output: path.join(outdir, "src/parser/cxx/ast_pretty_printer.cc"),
+});
+gen_ast_kind_h({ ast, output: path.join(outdir, "src/parser/cxx/ast_kind.h") });
 
-if (!missing && (await refreshSemanticModel(outdir)))
-  console.error(
-    "cxx-gen-ast: semantic-model.json refreshed after AST declarations",
-  );
-
-const finalModel = loadModel(fs.readFileSync(snapshot, "utf8"));
-const finalAST = parseAST(finalModel);
-gen_reflection(finalModel, outdir);
-gen_traverse_ts({ ast: finalAST, index: finalModel, root: outdir });
+gen_reflection(model, outdir);
+gen_traverse_ts({ ast, index: model, root: outdir });
 gen_emitter_delegate_h({
-  model: finalModel,
+  model,
   output: path.join(outdir, "src/js/cxx/emitter_delegate-priv.h"),
 });
 gen_emitter_ts({
-  model: finalModel,
+  model,
   output: path.join(outdir, "packages/cxx-frontend/src/Emitter.ts"),
 });
 
-child_process.execSync(
-  "clang-format -i emitter_delegate-priv.h reflection.cc",
-  {
-    cwd: path.join(outdir, "src/js/cxx"),
-  },
+child_process.execFileSync(
+  path.join(outdir, "node_modules/.bin/prettier"),
+  [
+    "--write",
+    "--log-level=warn",
+    ...["Emitter.ts", "TokenKind.ts", "model.ts", "traverse.ts"].map((file) =>
+      path.join(outdir, "packages/cxx-frontend/src", file),
+    ),
+  ],
+  { stdio: "inherit" },
 );
 
-child_process.execSync("clang-format -i builtins_codegen-priv.h", {
-  cwd: path.join(outdir, "src/codegen/cxx/codegen"),
-});
+const plan = new PlanBuilder(model).build();
 
-child_process.execSync("clang-format -i cxx_to_math-priv.h", {
-  cwd: path.join(outdir, "src/mlir/transforms/cxx/mlir/private"),
-});
+if (plan.diagnostics.length > 0) {
+  const unique = [...new Set(plan.diagnostics)];
+  console.error(
+    `the persistence model is incomplete (${unique.length} unresolved):`,
+  );
+  for (const diagnostic of unique) console.error(`  - ${diagnostic}`);
+  console.error(
+    "\nclassify the field in packages/cxx-gen-ast/src/semanticClassification.ts",
+  );
+  process.exitCode = 1;
+} else {
+  gen_semantic_model_h({
+    plan,
+    output: path.join(outdir, "src/parser/cxx/private/semantic_model.h"),
+  });
 
-child_process.execSync("npm run --silent prettier:fix", {
-  cwd: path.join(outdir, "packages/cxx-frontend"),
-  stdio: "ignore",
-});
+  gen_semantic_codec({
+    plan,
+    headerOutput: path.join(outdir, "src/parser/cxx/private/semantic_codec.h"),
+    sourceOutput: path.join(outdir, "src/parser/cxx/semantic_codec.cc"),
+  });
+
+  const counts: Record<string, number> = {};
+  for (const field of plan.report)
+    counts[field.cls] = (counts[field.cls] ?? 0) + 1;
+
+  console.log(
+    `semantic model: ${plan.names.length} names, ${plan.types.length} types, ` +
+      `${plan.symbols.length} symbols, ${plan.nodes.length} AST nodes, ` +
+      `${plan.structs.length} structs`,
+  );
+  console.log(
+    `classification: ${Object.entries(counts)
+      .sort()
+      .map(([key, value]) => `${key}=${value}`)
+      .join(" ")}`,
+  );
+}
 
 restoreUnchangedFileTimes(generatedFileStates);

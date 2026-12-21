@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter } from "./cxxText.ts";
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import type { AST } from "./parseAST.ts";
 import * as fs from "node:fs";
@@ -30,8 +31,7 @@ export function gen_ast_visitor_h({
   ast: AST;
   output: string;
 }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
@@ -46,7 +46,6 @@ export function gen_ast_visitor_h({
 
   const out = `// Generated file by: gen_ast_visitor_h.ts
 ${cpy_header}
-
 #pragma once
 
 #include <cxx/ast_fwd.h>
@@ -54,7 +53,7 @@ ${cpy_header}
 namespace cxx {
 
 class ASTVisitor {
-public:
+ public:
   virtual ~ASTVisitor() = default;
 
   void accept(AST* ast);
@@ -62,10 +61,10 @@ public:
   [[nodiscard]] virtual bool preVisit(AST* ast);
   virtual void postVisit(AST* ast);
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 };
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

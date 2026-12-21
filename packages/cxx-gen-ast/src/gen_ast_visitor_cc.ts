@@ -21,6 +21,7 @@
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import { type AST, getASTNodes } from "./parseAST.ts";
 import { cpy_header } from "./cpy_header.ts";
+import { cxxWriter, wrapDefinition } from "./cxxText.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_visitor_cc({
@@ -30,8 +31,7 @@ export function gen_ast_visitor_cc({
   ast: AST;
   output: string;
 }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
@@ -48,17 +48,16 @@ export function gen_ast_visitor_cc({
       members = getASTNodes(members);
 
       emit();
-      emit(`void ASTVisitor::visit(${name}* ast) {`);
-      members.forEach((m) => {
-        if (m.kind === "node") {
-          emit(`accept(ast->${m.name});`);
-        } else if (m.kind === "node-list") {
-          emit(`for (auto node : ListView{ast->${m.name}}) {`);
-          emit(`accept(node);`);
-          emit(`}`);
-        }
-      });
-      emit(`}`);
+      const body = members.map((m) =>
+        m.kind === "node"
+          ? `  accept(ast->${m.name});`
+          : [
+              `  for (auto node : ListView{ast->${m.name}}) {`,
+              `    accept(node);`,
+              `  }`,
+            ].join("\n"),
+      );
+      emit(wrapDefinition(`void ASTVisitor::visit(${name}* ast) {`, body));
     });
   });
 
@@ -71,21 +70,19 @@ ${cpy_header}
 
 namespace cxx {
 
-auto ASTVisitor::preVisit(AST*) -> bool {
-  return true;
-}
+auto ASTVisitor::preVisit(AST*) -> bool { return true; }
 
 void ASTVisitor::postVisit(AST*) {}
 
 void ASTVisitor::accept(AST* ast) {
-    if (!ast) return;
-    if (preVisit(ast)) ast->accept(this);
-    postVisit(ast);
+  if (!ast) return;
+  if (preVisit(ast)) ast->accept(this);
+  postVisit(ast);
 }
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);

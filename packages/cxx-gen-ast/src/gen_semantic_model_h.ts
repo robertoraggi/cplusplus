@@ -20,6 +20,7 @@
 
 import * as fs from "node:fs";
 import { cpy_header } from "./cpy_header.ts";
+import { wrapBraces, wrapLiteral } from "./cxxText.ts";
 import type { CodecPlan } from "./semanticPlan.ts";
 
 const persistenceNames: Record<string, string> = {
@@ -45,9 +46,17 @@ export function gen_semantic_model_h({
     const key = `${field.owner}::${field.name}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const note = (field.why ?? "").replace(/"/g, '\\"');
     rows.push(
-      `    {"${field.owner}", "${field.name}", FieldPersistence::${persistenceNames[field.cls]}, "${note}"},`,
+      wrapBraces(
+        `    `,
+        [
+          `"${field.owner}"`,
+          `"${field.name}"`,
+          `FieldPersistence::${persistenceNames[field.cls]}`,
+          wrapLiteral(field.why ?? "", 5, `},`),
+        ],
+        `,`,
+      ),
     );
   }
 
@@ -86,7 +95,8 @@ inline constexpr FieldDescriptor kSemanticFieldModelStorage[] = {
 ${rows.join("\n")}
 };
 
-[[nodiscard]] inline auto semanticFieldModel() -> std::span<const FieldDescriptor> {
+[[nodiscard]] inline auto semanticFieldModel()
+    -> std::span<const FieldDescriptor> {
   return kSemanticFieldModelStorage;
 }
 

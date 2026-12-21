@@ -21,6 +21,7 @@
 import { groupNodesByBaseType } from "./groupNodesByBaseType.ts";
 import type { AST, Member } from "./parseAST.ts";
 import { cpy_header } from "./cpy_header.ts";
+import { call, cxxWriter, wrapInitializer } from "./cxxText.ts";
 import * as fs from "node:fs";
 
 export function gen_ast_printer_cc({
@@ -30,8 +31,7 @@ export function gen_ast_printer_cc({
   ast: AST;
   output: string;
 }) {
-  const code: string[] = [];
-  const emit = (line = "") => code.push(line);
+  const { code, emit } = cxxWriter();
 
   const by_base = groupNodesByBaseType(ast);
 
@@ -56,14 +56,14 @@ export function gen_ast_printer_cc({
       }
       emit(`    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(`    out_ = std::format_to(out_, "{}\\n", "${fieldName}");`);
-      emit(`    for (auto node: ListView{ast->${member.name}}) {`);
+      emit(`    for (auto node : ListView{ast->${member.name}}) {`);
       if (isTranslationOrModuleUnit) {
-        emit(`        auto loc = firstSourceLocation(node);`);
+        emit(`      auto loc = firstSourceLocation(node);`);
         emit(
-          `        if (unit_->tokenAt(loc).fileId() == builtinsFileId) continue;`,
+          `      if (unit_->tokenAt(loc).fileId() == builtinsFileId) continue;`,
         );
       }
-      emit(`        accept(node);`);
+      emit(`      accept(node);`);
       emit(`    }`);
       emit(`    --indent_;`);
       emit(`  }`);
@@ -76,7 +76,15 @@ export function gen_ast_printer_cc({
       emit(`    ++indent_;`);
       emit(`    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(
-        `    out_ = std::format_to(out_, "${fieldName}: {}\\n", ast->${member.name});`,
+        wrapInitializer(
+          `    out_`,
+          call(
+            "std::format_to",
+            `out_`,
+            `"${fieldName}: {}\\n"`,
+            `ast->${member.name}`,
+          ),
+        ),
       );
       emit(`    --indent_;`);
       emit(`  }`);
@@ -84,7 +92,15 @@ export function gen_ast_printer_cc({
       emit(`  ++indent_;`);
       emit(`  out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(
-        `  out_ = std::format_to(out_, "${fieldName}: {}\\n", ast->${member.name});`,
+        wrapInitializer(
+          `  out_`,
+          call(
+            "std::format_to",
+            `out_`,
+            `"${fieldName}: {}\\n"`,
+            `ast->${member.name}`,
+          ),
+        ),
       );
       emit(`  --indent_;`);
     } else if (member.kind == "attribute" && member.type.endsWith("Literal")) {
@@ -92,7 +108,15 @@ export function gen_ast_printer_cc({
       emit(`    ++indent_;`);
       emit(`    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(
-        `    out_ = std::format_to(out_, "${fieldName}: {}\\n", ast->${member.name}->value());`,
+        wrapInitializer(
+          `    out_`,
+          call(
+            "std::format_to",
+            `out_`,
+            `"${fieldName}: {}\\n"`,
+            `ast->${member.name}->value()`,
+          ),
+        ),
       );
       emit(`    --indent_;`);
       emit(`  }`);
@@ -104,7 +128,15 @@ export function gen_ast_printer_cc({
       emit(`    ++indent_;`);
       emit(`    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(
-        `    out_ = std::format_to(out_, "${fieldName}: {}\\n", Token::spell(ast->${member.name}));`,
+        wrapInitializer(
+          `    out_`,
+          call(
+            "std::format_to",
+            `out_`,
+            `"${fieldName}: {}\\n"`,
+            `Token::spell(ast->${member.name})`,
+          ),
+        ),
       );
       emit(`    --indent_;`);
       emit(`  }`);
@@ -115,7 +147,15 @@ export function gen_ast_printer_cc({
       emit(`  ++indent_;`);
       emit(`  out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);`);
       emit(
-        `  out_ = std::format_to(out_, "${fieldName}: {}\\n", to_string(ast->${member.name}));`,
+        wrapInitializer(
+          `  out_`,
+          call(
+            "std::format_to",
+            `out_`,
+            `"${fieldName}: {}\\n"`,
+            `to_string(ast->${member.name})`,
+          ),
+        ),
       );
       emit(`  --indent_;`);
     }
@@ -129,7 +169,16 @@ export function gen_ast_printer_cc({
         emit(`  out_ = std::format_to(out_, "{}", "${astName(name)}");`);
         emit(`  if (ast->type) {`);
         emit(
-          `    out_ = std::format_to(out_, " [{} {}]", to_string(ast->valueCategory), formatType(ast->type));`,
+          wrapInitializer(
+            `    out_`,
+            call(
+              "std::format_to",
+              `out_`,
+              `" [{} {}]"`,
+              `to_string(ast->valueCategory)`,
+              `formatType(ast->type)`,
+            ),
+          ),
         );
         emit(`  }`);
         emit(`  out_ = std::format_to(out_, "{}", "\\n");`);
@@ -164,24 +213,21 @@ ${cpy_header}
 
 // cxx
 #include <cxx/ast.h>
-#include <cxx/translation_unit.h>
-#include <cxx/names.h>
 #include <cxx/literals.h>
+#include <cxx/names.h>
 #include <cxx/preprocessor.h>
 #include <cxx/printing.h>
-#include <format>
+#include <cxx/translation_unit.h>
 
 #include <algorithm>
+#include <format>
 
 namespace cxx {
 
 ASTPrinter::ASTPrinter(TranslationUnit* unit, std::format_context::iterator out)
-  : unit_(unit)
-  , out_(out) {}
+    : unit_(unit), out_(out) {}
 
-void ASTPrinter::operator()(AST* ast) {
-  accept(ast);
-}
+void ASTPrinter::operator()(AST* ast) { accept(ast); }
 
 void ASTPrinter::accept(AST* ast, std::string_view field) {
   if (!ast) return;
@@ -203,9 +249,9 @@ void ASTPrinter::accept(const Identifier* id, std::string_view field) {
   --indent_;
 }
 
-${code.join("\n")}
+${code.join("\n").trimEnd()}
 
-} // namespace cxx
+}  // namespace cxx
 `;
 
   fs.writeFileSync(output, out);
