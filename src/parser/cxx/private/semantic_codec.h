@@ -798,8 +798,7 @@ class SemanticEncoder final : public SemanticEncoderBase {
                                       const cxx::TemplateSpecialization* self);
   void writecxxInstantiationError(ByteWriter& out,
                                   const cxx::InstantiationError* self);
-  void writecxxTemplateFriendship(ByteWriter& out,
-                                  const cxx::TemplateFriendship* self);
+  void writecxxFriend(ByteWriter& out, const cxx::Friend* self);
   void writecxxClassLayout(ByteWriter& out, const cxx::ClassLayout* self);
   void writecxxClassLayoutMemberInfo(ByteWriter& out,
                                      const cxx::ClassLayout::MemberInfo* self);
@@ -1514,7 +1513,7 @@ class SemanticDecoder final : public SemanticDecoderBase {
   void readcxxTemplateSpecialization(ByteReader& in,
                                      cxx::TemplateSpecialization* self);
   void readcxxInstantiationError(ByteReader& in, cxx::InstantiationError* self);
-  void readcxxTemplateFriendship(ByteReader& in, cxx::TemplateFriendship* self);
+  void readcxxFriend(ByteReader& in, cxx::Friend* self);
   void readcxxClassLayout(ByteReader& in, cxx::ClassLayout* self);
   void readcxxClassLayoutMemberInfo(ByteReader& in,
                                     cxx::ClassLayout::MemberInfo* self);

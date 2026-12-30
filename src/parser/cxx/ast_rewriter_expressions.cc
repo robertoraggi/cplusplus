@@ -354,7 +354,9 @@ auto ASTRewriter::constantExpression(ExpressionAST* ast) -> ExpressionAST* {
 auto ASTRewriter::constantValueExpression(ExpressionAST* ast)
     -> ExpressionAST* {
   auto copy = constantExpression(ast);
-  StandardConversion{unit_}.prepareConstantValueOperand(copy);
+  StandardConversion conversions{unit_};
+  conversions.setAccessingScope(binder_.scope());
+  conversions.prepareConstantValueOperand(copy);
   return copy;
 }
 

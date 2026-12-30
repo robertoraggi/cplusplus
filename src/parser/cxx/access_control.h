@@ -24,18 +24,13 @@
 #include <cxx/source_location.h>
 #include <cxx/symbols_fwd.h>
 
+#include <cstddef>
 #include <span>
-#include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace cxx {
-
-enum class AccessResult {
-  kInaccessible,
-  kAccessible,
-  kDependent,
-};
 
 [[nodiscard]] auto declaringClassOf(Symbol* member) -> ClassSymbol*;
 
@@ -54,6 +49,7 @@ struct DeferredAccessCheck {
   Symbol* member = nullptr;
   ClassSymbol* designatingClass = nullptr;
   SourceLocation loc;
+  ClassSymbol* objectClass = nullptr;
 };
 
 void checkDeferredAccess(TranslationUnit* unit, ScopeSymbol* accessingScope,
@@ -76,29 +72,46 @@ class AccessContext {
                                            ClassSymbol* base) const -> bool;
 
  private:
+  enum class Result {
+    kInaccessible,
+    kAccessible,
+    kDependent,
+  };
+
+  struct BaseClassAccessKey {
+    ClassSymbol* derived = nullptr;
+    ClassSymbol* base = nullptr;
+    ClassSymbol* object = nullptr;
+
+    [[nodiscard]] auto operator==(const BaseClassAccessKey&) const
+        -> bool = default;
+  };
+
+  struct BaseClassAccessKeyHash {
+    [[nodiscard]] auto operator()(const BaseClassAccessKey& key) const
+        -> std::size_t {
+      auto h = std::hash<ClassSymbol*>{}(key.derived);
+      h ^= std::hash<ClassSymbol*>{}(key.base) + 0x9e3779b9 + (h << 6) +
+           (h >> 2);
+      h ^= std::hash<ClassSymbol*>{}(key.object) + 0x9e3779b9 + (h << 6) +
+           (h >> 2);
+      return h;
+    }
+  };
+
+  class FriendMatcher;
   class Query;
-
-  using BaseClassAccessKey =
-      std::tuple<ClassSymbol*, ClassSymbol*, ClassSymbol*>;
-
-  [[nodiscard]] auto checkAccess(Symbol* member, ClassSymbol* designatingClass,
-                                 ClassSymbol* objectClass) const
-      -> AccessResult;
 
   void materialize() const;
 
-  [[nodiscard]] auto isMemberOf(ClassSymbol* classSymbol) const -> bool;
-  [[nodiscard]] auto isFriendOf(ClassSymbol* classSymbol) const -> bool;
-
   [[nodiscard]] auto baseClassAccess(ClassSymbol* derived, ClassSymbol* base,
-                                     ClassSymbol* objectClass) const
-      -> AccessResult;
+                                     ClassSymbol* objectClass) const -> Result;
 
   TranslationUnit* unit_;
   ScopeSymbol* accessingScope_;
   mutable std::vector<ClassSymbol*> memberClasses_;
-  mutable std::vector<ClassSymbol*> friendClasses_;
-  mutable std::vector<std::pair<BaseClassAccessKey, AccessResult>>
+  mutable std::vector<FunctionSymbol*> enclosingFunctions_;
+  mutable std::unordered_map<BaseClassAccessKey, Result, BaseClassAccessKeyHash>
       baseClassAccess_;
   mutable bool materialized_ = false;
 };

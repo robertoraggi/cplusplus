@@ -1960,6 +1960,17 @@ auto TypeTraits::is_scoped_enum(const Type* type) const -> bool {
   return type && visit(IsScopedEnum{}, type);
 }
 
+auto TypeTraits::designated_base_class(IdExpressionAST* expression,
+                                       const Type* objectType) -> ClassSymbol* {
+  auto qualifier = expression->nestedNameSpecifier;
+  auto designated =
+      qualifier ? symbol_cast<ClassSymbol>(qualifier->symbol) : nullptr;
+  if (!designated || !objectType) return nullptr;
+  designated = designated->resolvedDefinition();
+  if (is_same(remove_cv(objectType), designated->type())) return nullptr;
+  return is_base_of(designated->type(), objectType) ? designated : nullptr;
+}
+
 auto TypeTraits::is_member_of_object_type(const Type* objectType,
                                           Symbol* member) -> bool {
   if (!member || !objectType) return false;
@@ -3537,9 +3548,18 @@ auto TypeTraits::is_virtual_base_of(const Type* base, const Type* derived) const
   if (!baseClassType) return false;
   auto derivedClassType = unqualified_cast<ClassType>(derived);
   if (!derivedClassType) return false;
-  if (derivedClassType->symbol() == baseClassType->symbol()) return false;
-  return derivedClassType->symbol()->hasVirtualBasePath(
-      baseClassType->symbol());
+  auto baseClass = baseClassType->definition();
+  std::vector<ClassSymbol*> visited{derivedClassType->definition()};
+  for (std::size_t index = 0; index < visited.size(); ++index) {
+    for (auto specifier : visited[index]->baseClasses()) {
+      auto cls = symbol_cast<ClassSymbol>(specifier->symbol());
+      if (!cls) continue;
+      cls = cls->resolvedDefinition();
+      if (specifier->isVirtual() && cls == baseClass) return true;
+      if (!std::ranges::contains(visited, cls)) visited.push_back(cls);
+    }
+  }
+  return false;
 }
 
 auto TypeTraits::overrides(const FunctionSymbol* overrider,

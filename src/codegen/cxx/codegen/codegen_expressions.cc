@@ -64,7 +64,7 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   [[nodiscard]] auto emitMemberAccess(MemberExpressionAST* ast)
       -> std::optional<std::pair<ir::ValueRef, ClassLayout::MemberInfo>>;
 
-  [[nodiscard]] auto emitFieldAddress(FieldSymbol* field, SourceLocation loc)
+  [[nodiscard]] auto emitFieldAddress(FieldSymbol* field, IdExpressionAST* ast)
       -> std::optional<std::pair<ir::ValueRef, ClassLayout::MemberInfo>>;
 
   [[nodiscard]] auto emitBitFieldAccess(ExpressionAST* ast)
@@ -852,10 +852,8 @@ auto Codegen::ExpressionVisitor::operator()(IdExpressionAST* ast)
     return gen.expression(alias->initializer(), format);
 
   if (auto var = symbol_cast<VariableSymbol>(ast->symbol)) {
-    if (var->isConstexpr() && gen.traits.is_reference(var->type()) &&
-        var->constValue())
-      return {gen.emitConstInitValue(ast->firstSourceLocation(), var->type(),
-                                     *var->constValue())};
+    if (auto referent = gen.constantReferent(ast->firstSourceLocation(), var))
+      return {referent};
     ir::ValueRef val;
     bool found = false;
 
@@ -884,7 +882,7 @@ auto Codegen::ExpressionVisitor::operator()(IdExpressionAST* ast)
     }
 
     if (!field->isStatic()) {
-      auto access = emitFieldAddress(field, ast->firstSourceLocation());
+      auto access = emitFieldAddress(field, ast);
       if (!access) {
         return {gen.emitTodoExpr(ast->firstSourceLocation(),
                                  "could not access member through 'this'")};
@@ -1258,8 +1256,7 @@ auto Codegen::ExpressionVisitor::operator()(CallExpressionAST* ast)
         auto classSymbol = symbol_cast<ClassSymbol>(functionSymbol->parent());
 
         ClassSymbol* currentClass = nullptr;
-        auto loadedThis =
-            gen.loadEnclosingObject(loc, classSymbol, currentClass);
+        auto loadedThis = gen.loadImplicitObject(id, classSymbol, currentClass);
 
         auto adjustedThis = gen.emitBaseClassAddress(loc, loadedThis,
                                                      currentClass, classSymbol);
@@ -1544,7 +1541,7 @@ auto Codegen::navigateToClass(SourceLocation loc, ir::ValueRef value,
 }
 
 auto Codegen::ExpressionVisitor::emitFieldAddress(FieldSymbol* field,
-                                                  SourceLocation srcLoc)
+                                                  IdExpressionAST* ast)
     -> std::optional<std::pair<ir::ValueRef, ClassLayout::MemberInfo>> {
   if (!field || field->isStatic()) return std::nullopt;
 
@@ -1557,7 +1554,7 @@ auto Codegen::ExpressionVisitor::emitFieldAddress(FieldSymbol* field,
   auto fieldInfo = layout->getFieldInfo(field);
   if (!fieldInfo) return std::nullopt;
 
-  auto loc = srcLoc;
+  auto loc = ast->firstSourceLocation();
 
   if (auto variable = classSymbol->anonymousVariable()) {
     ir::ValueRef address;
@@ -1572,7 +1569,7 @@ auto Codegen::ExpressionVisitor::emitFieldAddress(FieldSymbol* field,
   }
 
   ClassSymbol* currentClass = nullptr;
-  auto thisPtr = gen.loadEnclosingObject(loc, classSymbol, currentClass);
+  auto thisPtr = gen.loadImplicitObject(ast, classSymbol, currentClass);
   if (!thisPtr) return std::nullopt;
 
   auto adjustedThis =
@@ -1660,8 +1657,8 @@ auto Codegen::ExpressionVisitor::emitBitFieldAccess(ExpressionAST* ast)
       symbol_cast<FieldSymbol>(idExpr ? idExpr->symbol : member->symbol);
   if (!field || field->isStatic() || !field->isBitField()) return std::nullopt;
 
-  auto access = idExpr ? emitFieldAddress(field, idExpr->firstSourceLocation())
-                       : emitMemberAccess(member);
+  auto access =
+      idExpr ? emitFieldAddress(field, idExpr) : emitMemberAccess(member);
   if (!access) return std::nullopt;
 
   return BitFieldAccess{access->first, access->second, field,
@@ -2123,8 +2120,7 @@ auto Codegen::ExpressionVisitor::operator()(MemberExpressionAST* ast)
     if (format == ExpressionFormat::kSideEffect) return {};
     if (auto address =
             gen.staticStorageAddress(ast->firstSourceLocation(), field))
-      return {gen.loadReferenceBinding(ast->firstSourceLocation(),
-                                       field->type(), address)};
+      return {address};
   }
 
   if (auto function = symbol_cast<FunctionSymbol>(symbol);

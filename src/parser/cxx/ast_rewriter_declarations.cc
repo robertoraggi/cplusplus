@@ -344,14 +344,9 @@ auto ASTRewriter::DeclarationVisitor::operator()(SimpleDeclarationAST* ast)
 
   if (rewrite.shouldStopSubstitution()) return nullptr;
 
-  if (declSpecifierListCtx.isFriend) {
-    auto friendType =
-        rewrite.unit_->typeTraits().remove_cv(declSpecifierListCtx.type());
-    auto classType = type_cast<ClassType>(friendType);
-    auto befriendingClass =
-        symbol_cast<ClassSymbol>(rewrite.binder().declaringScope());
-    if (classType && befriendingClass)
-      classType->definition()->addBefriendingClass(befriendingClass);
+  if (declSpecifierListCtx.isFriend && !ast->initDeclaratorList) {
+    rewrite.binder().recordFriendType(copy->declSpecifierList,
+                                      declSpecifierListCtx);
   }
 
   if (!ast->initDeclaratorList) {

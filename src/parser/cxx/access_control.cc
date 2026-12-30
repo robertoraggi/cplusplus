@@ -24,6 +24,7 @@
 #include <cxx/names.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
+#include <cxx/type_traits.h>
 #include <cxx/types.h>
 #include <cxx/views/symbols.h>
 
@@ -32,6 +33,8 @@
 #include <memory_resource>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace cxx {
 
@@ -53,72 +56,74 @@ enum class Derivation {
   return classSymbol->resolvedDefinition();
 }
 
-[[nodiscard]] auto baseClassOf(BaseClassSymbol* baseClass) -> ClassSymbol* {
-  return normalize(symbol_cast<ClassSymbol>(baseClass->symbol()));
-}
-
 [[nodiscard]] auto innermostClassOf(ScopeSymbol* scope) -> ClassSymbol* {
   if (auto classSymbol = symbol_cast<ClassSymbol>(scope)) return classSymbol;
   return scope->enclosingClass();
 }
 
-void addUnique(std::vector<ClassSymbol*>& classes, ClassSymbol* classSymbol) {
-  classSymbol = normalize(classSymbol);
-  if (!classSymbol) return;
-  if (std::ranges::contains(classes, classSymbol)) return;
-  classes.push_back(classSymbol);
-}
-
-[[nodiscard]] auto eitherOf(AccessResult lhs, AccessResult rhs)
-    -> AccessResult {
-  if (lhs == AccessResult::kAccessible) return lhs;
-  if (rhs == AccessResult::kAccessible) return rhs;
-  if (lhs == AccessResult::kDependent) return lhs;
-  return rhs;
-}
-
-[[nodiscard]] auto bothOf(AccessResult lhs, AccessResult rhs) -> AccessResult {
-  if (lhs == AccessResult::kInaccessible) return lhs;
-  if (rhs == AccessResult::kInaccessible) return rhs;
-  if (lhs == AccessResult::kDependent) return lhs;
-  return rhs;
-}
-
-[[nodiscard]] auto accessGrantedBy(Derivation derivation) -> AccessResult {
-  switch (derivation) {
-    case Derivation::kDerived:
-      return AccessResult::kAccessible;
-    case Derivation::kDependent:
-      return AccessResult::kDependent;
-    case Derivation::kUnrelated:
-      return AccessResult::kInaccessible;
+[[nodiscard]] auto instantiationParentOf(ClassSymbol* symbol) -> ClassSymbol* {
+  if (auto primary = symbol->primaryTemplateSymbol())
+    return primary->canonical();
+  auto pattern = symbol_cast<ClassSymbol>(symbol->instantiationPattern());
+  if (!pattern) {
+    pattern = symbol_cast<ClassSymbol>(
+        symbol->resolvedDefinition()->instantiationPattern());
   }
-  return AccessResult::kInaccessible;
+  return pattern ? pattern->canonical() : nullptr;
 }
 
-[[nodiscard]] auto enclosingScopeOf(ClassSymbol* classSymbol) -> ScopeSymbol* {
-  auto scope = classSymbol->parent();
-  while (symbol_cast<TemplateParametersSymbol>(scope)) scope = scope->parent();
-  return scope;
+[[nodiscard]] auto instantiationParentOf(FunctionSymbol* symbol)
+    -> FunctionSymbol* {
+  if (auto primary = symbol->primaryTemplateSymbol())
+    return primary->canonical();
+  auto pattern = symbol_cast<FunctionSymbol>(symbol->instantiationPattern());
+  return pattern ? pattern->canonical() : nullptr;
 }
 
-[[nodiscard]] auto mayShareEnclosingScope(ClassSymbol* lhs, ClassSymbol* rhs)
+template <typename SymbolT>
+[[nodiscard]] auto isDerivedFromPattern(SymbolT* target, SymbolT* pattern)
     -> bool {
-  auto lhsScope = enclosingScopeOf(lhs);
-  auto rhsScope = enclosingScopeOf(rhs);
-  if (lhsScope == rhsScope) return true;
-  if (symbol_cast<NamespaceSymbol>(lhsScope)) return false;
-  if (symbol_cast<NamespaceSymbol>(rhsScope)) return false;
-  return true;
+  auto targetPattern = pattern->canonical();
+  auto current = target->canonical();
+  while (current) {
+    if (current == targetPattern) return true;
+    auto next = instantiationParentOf(current);
+    if (!next || next == current) break;
+    current = next;
+  }
+  return false;
 }
 
-[[nodiscard]] auto mightInstantiateTo(TranslationUnit* unit,
-                                      ClassSymbol* pattern,
-                                      ClassSymbol* classSymbol) -> bool {
-  if (pattern == classSymbol) return false;
-  if (pattern->name() != classSymbol->name()) return false;
+[[nodiscard]] auto canInstantiateTo(TranslationUnit* unit, ClassSymbol* pattern,
+                                    ClassSymbol* target) -> bool {
+  if (!pattern || !target) return false;
+  if (!isDependent(unit, pattern->type())) return false;
+  auto effectivePattern = pattern->primaryTemplateSymbol()
+                              ? pattern->primaryTemplateSymbol()
+                              : pattern;
+  return isDerivedFromPattern(target, effectivePattern);
+}
+
+[[nodiscard]] auto canInstantiateTo(TranslationUnit* unit,
+                                    FunctionSymbol* pattern,
+                                    FunctionSymbol* target) -> bool {
+  if (!pattern || !target) return false;
   if (!isEnclosedInDependentTemplate(unit, pattern, true)) return false;
-  return mayShareEnclosingScope(pattern, classSymbol);
+  return isDerivedFromPattern(target, pattern);
+}
+
+[[nodiscard]] auto matchesQualifier(ScopeSymbol* parent, ClassSymbol* qualifier)
+    -> bool {
+  auto parentClass = symbol_cast<ClassSymbol>(parent);
+  if (!parentClass || !qualifier) return false;
+  auto canonicalParent = parentClass->canonical();
+  qualifier = qualifier->canonical();
+  if (canonicalParent == qualifier) return true;
+  if (isDerivedFromPattern(canonicalParent, qualifier)) return true;
+  auto qualifierParent = symbol_cast<ClassSymbol>(qualifier->parent());
+  if (!qualifierParent || canonicalParent->name() != qualifier->name())
+    return false;
+  return matchesQualifier(canonicalParent->parent(), qualifierParent);
 }
 
 [[nodiscard]] auto derivationOf(TranslationUnit* unit, ClassSymbol* derived,
@@ -129,45 +134,29 @@ void addUnique(std::vector<ClassSymbol*>& classes, ClassSymbol* classSymbol) {
   if (derived == base) return Derivation::kDerived;
 
   auto derivation = Derivation::kUnrelated;
-  std::vector<ClassSymbol*> visited{derived};
+  auto scratch = unit->control()->scratchMemory();
+  std::pmr::vector<ClassSymbol*> queue{{derived}, scratch};
+  std::pmr::unordered_set<ClassSymbol*> visited{{derived}, scratch};
 
-  for (std::size_t index = 0; index < visited.size(); ++index) {
-    auto current = visited[index];
+  for (std::size_t index = 0; index < queue.size(); ++index) {
+    auto current = queue[index];
 
-    if (mightInstantiateTo(unit, current, base))
+    if (canInstantiateTo(unit, current, base))
       derivation = Derivation::kDependent;
 
     for (auto baseClass : current->baseClasses()) {
       if (isDependentBaseClass(unit, current, baseClass))
         derivation = Derivation::kDependent;
 
-      auto candidate = baseClassOf(baseClass);
+      auto candidate = resolved_base_class(baseClass);
       if (candidate == base) return Derivation::kDerived;
       if (!candidate) continue;
-      if (std::ranges::contains(visited, candidate)) continue;
-      visited.push_back(candidate);
+      if (!visited.insert(candidate).second) continue;
+      queue.push_back(candidate);
     }
   }
 
   return derivation;
-}
-
-template <typename Key, typename Value, typename Allocator>
-[[nodiscard]] auto cachedValue(
-    std::vector<std::pair<Key, Value>, Allocator>& cache, const Key& key)
-    -> Value* {
-  auto cached = std::ranges::find(cache, key, &std::pair<Key, Value>::first);
-  if (cached == cache.end()) return nullptr;
-  return &cached->second;
-}
-
-[[nodiscard]] auto hasDependentArgument(
-    TranslationUnit* unit, std::span<const TemplateArgument> arguments)
-    -> bool {
-  for (const auto& argument : arguments) {
-    if (isDependentTemplateArgument(unit, argument)) return true;
-  }
-  return false;
 }
 
 [[nodiscard]] auto isFriendDeclaration(Symbol* symbol) -> bool {
@@ -232,11 +221,9 @@ template <typename Key, typename Value, typename Allocator>
   auto enclosingClass = symbol_cast<ClassSymbol>(classSymbol->parent());
   if (!enclosingClass) return false;
 
+  auto target = normalize(classSymbol);
   for (auto field : views::members(enclosingClass) | views::non_static_fields) {
-    if (field->name()) continue;
-    auto fieldClass = unqualified_cast<ClassType>(field->type());
-    if (!fieldClass) continue;
-    if (normalize(fieldClass->symbol()) == normalize(classSymbol)) return true;
+    if (normalize(anonymous_member_class(field)) == target) return true;
   }
 
   return false;
@@ -286,205 +273,518 @@ template <typename Key, typename Value, typename Allocator>
   return std::max(*accessInBase, baseAccess);
 }
 
-class EffectiveAccess {
+class SubobjectHierarchy {
  public:
-  EffectiveAccess(std::pmr::memory_resource* scratchMemory, Symbol* member,
-                  DeclaredMember declared, bool ignoreUsingDeclarations = false)
-      : member_(member),
+  struct BaseEdge {
+    int subobject = 0;
+    AccessSpecifier access = AccessSpecifier::kPublic;
+  };
+
+  struct Node {
+    ClassSymbol* type = nullptr;
+    std::pmr::vector<BaseEdge> bases;
+    std::optional<AccessSpecifier> directAccess;
+    bool isDominated = false;
+
+    Node(ClassSymbol* type, std::pmr::memory_resource* scratchMemory)
+        : type(type), bases(scratchMemory) {}
+  };
+
+  SubobjectHierarchy(std::pmr::memory_resource* scratchMemory,
+                     ClassSymbol* root, Symbol* member, DeclaredMember declared,
+                     bool ignoreUsingDeclarations)
+      : scratchMemory_(scratchMemory),
+        member_(member),
         declared_(declared),
         ignoreUsingDeclarations_(ignoreUsingDeclarations),
-        cache_(scratchMemory) {}
-
-  [[nodiscard]] auto asMemberOf(ClassSymbol* classSymbol)
-      -> std::optional<AccessSpecifier> {
-    if (auto cached = cachedValue(cache_, classSymbol)) return *cached;
-    cache_.emplace_back(classSymbol, std::nullopt);
-    auto access = computeAsMemberOf(classSymbol);
-    *cachedValue(cache_, classSymbol) = access;
-    return access;
+        nodes_(scratchMemory),
+        postOrder_(scratchMemory),
+        declNodes_(scratchMemory) {
+    build(root);
+    markDominatedDeclarations();
   }
 
+  [[nodiscard]] auto node(int index) const -> const Node& {
+    return nodes_[index];
+  }
+
+  [[nodiscard]] auto postOrder() const -> std::span<const int> {
+    return postOrder_;
+  }
+
+  [[nodiscard]] auto size() const -> std::size_t { return nodes_.size(); }
+
  private:
-  [[nodiscard]] auto computeAsMemberOf(ClassSymbol* classSymbol)
-      -> std::optional<AccessSpecifier> {
-    if (classSymbol == declared_.declaringClass)
-      return declared_.accessSpecifier;
+  struct Frame {
+    int index = 0;
+    std::size_t nextBase = 0;
+    bool enteredPath = false;
+  };
 
-    if (!ignoreUsingDeclarations_) {
-      if (auto usingDeclaration =
-              usingDeclarationIntroducing(member_, classSymbol))
-        return usingDeclaration->accessSpecifier();
+  [[nodiscard]] auto addNode(ClassSymbol* type) -> int {
+    const auto index = static_cast<int>(nodes_.size());
+    nodes_.emplace_back(type, scratchMemory_);
+    if (type == declared_.declaringClass) {
+      nodes_[index].directAccess = declared_.accessSpecifier;
+      declNodes_.push_back(index);
+    } else if (!ignoreUsingDeclarations_ && member_) {
+      if (auto usingDecl = usingDeclarationIntroducing(member_, type)) {
+        nodes_[index].directAccess = usingDecl->accessSpecifier();
+        declNodes_.push_back(index);
+      }
     }
+    return index;
+  }
 
-    std::optional<AccessSpecifier> best;
+  void build(ClassSymbol* root) {
+    std::pmr::unordered_map<ClassSymbol*, int> virtualBases{scratchMemory_};
+    std::pmr::unordered_set<ClassSymbol*> path{scratchMemory_};
+    std::pmr::vector<Frame> frames{scratchMemory_};
 
-    for (auto baseClass : classSymbol->baseClasses()) {
-      auto base = baseClassOf(baseClass);
+    auto push = [&](int index) {
+      auto type = nodes_[index].type;
+      if (type == declared_.declaringClass || !path.insert(type).second) {
+        postOrder_.push_back(index);
+        return;
+      }
+      frames.push_back({index, 0, true});
+    };
+
+    push(addNode(root));
+
+    while (!frames.empty()) {
+      auto& frame = frames.back();
+      auto type = nodes_[frame.index].type;
+      const auto& baseClasses = type->baseClasses();
+
+      if (frame.nextBase >= baseClasses.size()) {
+        if (frame.enteredPath) path.erase(type);
+        postOrder_.push_back(frame.index);
+        frames.pop_back();
+        continue;
+      }
+
+      auto baseClass = baseClasses[frame.nextBase++];
+      auto base = resolved_base_class(baseClass);
       if (!base) continue;
 
-      auto access =
-          inheritedAccess(asMemberOf(base), baseClass->accessSpecifier());
-      if (!access) continue;
-      if (best && *best <= *access) continue;
-      best = access;
-    }
+      if (baseClass->isVirtual()) {
+        if (auto it = virtualBases.find(base); it != virtualBases.end()) {
+          nodes_[frame.index].bases.push_back(
+              {it->second, baseClass->accessSpecifier()});
+          continue;
+        }
+        const auto baseIndex = addNode(base);
+        virtualBases.emplace(base, baseIndex);
+        nodes_[frame.index].bases.push_back(
+            {baseIndex, baseClass->accessSpecifier()});
+        push(baseIndex);
+        continue;
+      }
 
-    return best;
+      const auto baseIndex = addNode(base);
+      nodes_[frame.index].bases.push_back(
+          {baseIndex, baseClass->accessSpecifier()});
+      push(baseIndex);
+    }
   }
 
+  void markDominatedDeclarations() {
+    if (declNodes_.size() <= 1) return;
+
+    std::pmr::vector<bool> visited(nodes_.size(), false, scratchMemory_);
+    std::pmr::vector<int> queue{scratchMemory_};
+
+    for (auto declIndex : declNodes_) {
+      for (const auto& edge : nodes_[declIndex].bases) {
+        if (!visited[edge.subobject]) {
+          visited[edge.subobject] = true;
+          queue.push_back(edge.subobject);
+        }
+      }
+    }
+
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+      const auto current = queue[i];
+      if (nodes_[current].directAccess) nodes_[current].isDominated = true;
+      for (const auto& edge : nodes_[current].bases) {
+        if (!visited[edge.subobject]) {
+          visited[edge.subobject] = true;
+          queue.push_back(edge.subobject);
+        }
+      }
+    }
+  }
+
+  std::pmr::memory_resource* scratchMemory_;
   Symbol* member_;
   DeclaredMember declared_;
-  bool ignoreUsingDeclarations_ = false;
-  std::pmr::vector<std::pair<ClassSymbol*, std::optional<AccessSpecifier>>>
-      cache_;
+  bool ignoreUsingDeclarations_;
+  std::pmr::vector<Node> nodes_;
+  std::pmr::vector<int> postOrder_;
+  std::pmr::vector<int> declNodes_;
 };
 
-class FriendshipCollector {
+class EffectiveAccess {
  public:
-  FriendshipCollector(TranslationUnit* unit,
-                      std::vector<ClassSymbol*>& friendClasses)
-      : unit_(unit), friendClasses_(friendClasses) {}
+  EffectiveAccess(std::pmr::memory_resource* scratchMemory,
+                  const SubobjectHierarchy& hierarchy)
+      : access_(hierarchy.size(), std::nullopt, scratchMemory) {
+    for (int index : hierarchy.postOrder()) {
+      const auto& current = hierarchy.node(index);
+      if (current.directAccess) {
+        access_[index] =
+            current.isDominated ? std::nullopt : current.directAccess;
+        continue;
+      }
 
-  void collect(ClassSymbol* seed) {
-    auto arguments = seed->templateArguments();
-    const auto dependent = isDependentSeed(arguments, seed);
-    auto scratchMemory = unit_->control()->scratchMemory();
-    std::pmr::vector<ClassSymbol*> visited{scratchMemory};
-    std::pmr::vector<ClassSymbol*> pending{{seed}, scratchMemory};
-
-    while (!pending.empty()) {
-      auto classSymbol = pending.back();
-      pending.pop_back();
-      if (!classSymbol) continue;
-      if (std::ranges::contains(visited, classSymbol)) continue;
-      visited.push_back(classSymbol);
-
-      addFriendClasses(classSymbol->befriendingClasses());
-      addTemplateFriendships(classSymbol->templateFriendships(), arguments,
-                             dependent);
-
-      pending.push_back(classSymbol->canonical());
-      pending.push_back(classSymbol->resolvedDefinition());
-      pending.push_back(classSymbol->instantiationTemplate());
-      pending.push_back(classSymbol->primaryTemplateSymbol());
+      std::optional<AccessSpecifier> best;
+      for (const auto& edge : current.bases) {
+        auto inherited = inheritedAccess(access_[edge.subobject], edge.access);
+        if (!inherited) continue;
+        if (best && *best <= *inherited) continue;
+        best = inherited;
+      }
+      access_[index] = best;
     }
   }
 
-  void collect(FunctionSymbol* seed) {
-    auto arguments = seed->templateArguments();
-    const auto dependent = isDependentSeed(arguments, seed);
-
-    for (auto function = seed; function;
-         function = function->canonical()->primaryTemplateSymbol()) {
-      auto canonical = function->canonical();
-      addFriendClasses(canonical->befriendingClasses());
-      addTemplateFriendships(canonical->templateFriendships(), arguments,
-                             dependent);
-    }
+  [[nodiscard]] auto asSubobject(int index) const
+      -> std::optional<AccessSpecifier> {
+    return access_[index];
   }
 
  private:
-  void addFriendClasses(const std::vector<ClassSymbol*>& befriendingClasses) {
-    for (auto befriendingClass : befriendingClasses)
-      addUnique(friendClasses_, befriendingClass);
-  }
+  std::pmr::vector<std::optional<AccessSpecifier>> access_;
+};
 
-  [[nodiscard]] auto isDependentSeed(
-      std::span<const TemplateArgument> arguments, ScopeSymbol* seed) const
-      -> bool {
-    return hasDependentArgument(unit_, arguments) ||
-           isEnclosedInDependentTemplate(unit_, seed,
-                                         /*stopAtConcreteSpecialization=*/true);
-  }
+[[nodiscard]] auto deniedMemberOf(std::pmr::memory_resource* scratchMemory,
+                                  Symbol* member, ClassSymbol* designatingClass)
+    -> DeclaredMember {
+  auto declared = declaredMemberOf(member);
+  designatingClass = normalize(designatingClass);
+  if (!designatingClass) return declared;
 
-  void addTemplateFriendships(
-      const std::vector<TemplateFriendship>& friendships,
-      std::span<const TemplateArgument> arguments, bool dependent) {
-    if (friendships.empty()) return;
+  SubobjectHierarchy hierarchy{scratchMemory, designatingClass, member,
+                               declared, false};
+  EffectiveAccess effectiveAccess{scratchMemory, hierarchy};
+  auto access =
+      effectiveAccess.asSubobject(0).value_or(AccessSpecifier::kPrivate);
 
-    for (const auto& friendship : friendships) {
-      if (!dependent && !compare_args(unit_, friendship.arguments, arguments))
-        continue;
-      addUnique(friendClasses_, friendship.befriendingClass);
+  std::pmr::vector<bool> visited(hierarchy.size(), false, scratchMemory);
+  std::pmr::vector<int> queue(1, 0, scratchMemory);
+  visited[0] = true;
+
+  for (std::size_t i = 0; i < queue.size(); ++i) {
+    const auto& current = hierarchy.node(queue[i]);
+    if (current.directAccess) {
+      if (!current.isDominated && current.type != declared.declaringClass &&
+          *current.directAccess == access) {
+        return {current.type, access};
+      }
+      continue;
+    }
+
+    for (const auto& edge : current.bases) {
+      if (!visited[edge.subobject]) {
+        visited[edge.subobject] = true;
+        queue.push_back(edge.subobject);
+      }
     }
   }
 
-  TranslationUnit* unit_;
-  std::vector<ClassSymbol*>& friendClasses_;
-};
+  return {declared.declaringClass, access};
+}
+
+[[nodiscard]] auto accessKindOf(AccessSpecifier access) -> std::string_view {
+  if (access == AccessSpecifier::kProtected) return "protected";
+  return "private";
+}
+
+[[nodiscard]] auto checkMember(TranslationUnit* unit,
+                               const AccessContext& accessContext,
+                               Symbol* member, ClassSymbol* designatingClass,
+                               ClassSymbol* objectClass, SourceLocation loc)
+    -> bool {
+  if (accessContext.isAccessible(member, designatingClass, objectClass))
+    return true;
+
+  auto denied = deniedMemberOf(unit->control()->scratchMemory(), member,
+                               designatingClass);
+  if (!denied.declaringClass) return true;
+
+  unit->error(loc, std::format("'{}' is a {} member of '{}'",
+                               to_diag_string(member->name()),
+                               accessKindOf(denied.accessSpecifier),
+                               to_diag_string(denied.declaringClass->type())));
+
+  return false;
+}
 
 }  // namespace
+
+class AccessContext::FriendMatcher {
+ public:
+  explicit FriendMatcher(const AccessContext& context) : context_(context) {}
+
+  [[nodiscard]] static auto eitherOf(Result lhs, Result rhs) -> Result {
+    if (lhs == Result::kAccessible) return lhs;
+    if (rhs == Result::kAccessible) return rhs;
+    if (lhs == Result::kDependent) return lhs;
+    return rhs;
+  }
+
+  [[nodiscard]] static auto bothOf(Result lhs, Result rhs) -> Result {
+    if (lhs == Result::kInaccessible) return lhs;
+    if (rhs == Result::kInaccessible) return rhs;
+    if (lhs == Result::kDependent) return lhs;
+    return rhs;
+  }
+
+  [[nodiscard]] static auto accessGrantedBy(Derivation derivation) -> Result {
+    switch (derivation) {
+      case Derivation::kDerived:
+        return Result::kAccessible;
+      case Derivation::kDependent:
+        return Result::kDependent;
+      case Derivation::kUnrelated:
+        return Result::kInaccessible;
+    }
+    return Result::kInaccessible;
+  }
+
+  [[nodiscard]] auto isMemberOf(ClassSymbol* classSymbol) const -> bool {
+    context_.materialize();
+    return std::ranges::contains(context_.memberClasses_,
+                                 normalize(classSymbol));
+  }
+
+  [[nodiscard]] auto friendshipOf(ClassSymbol* classSymbol) const -> Result {
+    if (!classSymbol) return Result::kInaccessible;
+    context_.materialize();
+
+    auto result = Result::kInaccessible;
+    for (const auto& entry : classSymbol->canonical()->friends()) {
+      result = eitherOf(result, matches(entry));
+      if (result == Result::kAccessible) return result;
+    }
+    return result;
+  }
+
+ private:
+  [[nodiscard]] auto matches(const Friend& entry) const -> Result {
+    switch (entry.kind) {
+      case FriendKind::kEntity:
+        if (auto friendClass = symbol_cast<ClassSymbol>(entry.symbol))
+          return matchesEntity(
+              friendClass, context_.memberClasses_,
+              !friendClass->canonical()->isSpecialization() &&
+                  friendClass->canonical()->isTemplatePattern());
+        if (auto friendFunction = symbol_cast<FunctionSymbol>(entry.symbol))
+          return matchesEntity(
+              friendFunction, context_.enclosingFunctions_,
+              context_.unit_->typeTraits().is_function_template(
+                  friendFunction->canonical()));
+        return Result::kInaccessible;
+      case FriendKind::kFunctionTemplateSpecialization:
+        return matchesFunctionSpecialization(
+            symbol_cast<FunctionSymbol>(entry.symbol), entry.templateArguments);
+      case FriendKind::kDependentMemberClass:
+        return matchesDependentMember(symbol_cast<ClassSymbol>(entry.symbol),
+                                      entry.memberName,
+                                      context_.memberClasses_);
+      case FriendKind::kDependentMemberFunction:
+        return matchesDependentMember(symbol_cast<ClassSymbol>(entry.symbol),
+                                      entry.memberName,
+                                      context_.enclosingFunctions_);
+    }
+    return Result::kInaccessible;
+  }
+
+  template <typename SymbolT>
+  [[nodiscard]] auto matchesEntity(SymbolT* friendSymbol,
+                                   const std::vector<SymbolT*>& contexts,
+                                   bool isTemplate) const -> Result {
+    if (!friendSymbol) return Result::kInaccessible;
+    friendSymbol = friendSymbol->canonical();
+
+    auto result = Result::kInaccessible;
+    for (auto ctx : contexts) {
+      auto canonicalCtx = ctx->canonical();
+      if (canonicalCtx == friendSymbol) return Result::kAccessible;
+      if (isTemplate) {
+        auto primary = canonicalCtx->primaryTemplateSymbol();
+        if (primary && primary->canonical() == friendSymbol)
+          return Result::kAccessible;
+      }
+      if (canInstantiateTo(context_.unit_, ctx, friendSymbol))
+        result = Result::kDependent;
+    }
+    return result;
+  }
+
+  [[nodiscard]] auto matchesFunctionSpecialization(
+      FunctionSymbol* primary,
+      std::span<const TemplateArgument> arguments) const -> Result {
+    if (!primary) return Result::kInaccessible;
+    primary = primary->canonical();
+
+    auto result = Result::kInaccessible;
+    for (auto ctx : context_.enclosingFunctions_) {
+      if (ctx->isSpecialization()) {
+        auto ctxPrimary = ctx->primaryTemplateSymbol();
+        if (ctxPrimary && ctxPrimary->canonical() == primary &&
+            compare_args(context_.unit_, arguments, ctx->templateArguments())) {
+          return Result::kAccessible;
+        }
+      }
+      if (canInstantiateTo(context_.unit_, ctx, primary))
+        result = Result::kDependent;
+    }
+    return result;
+  }
+
+  template <typename SymbolT>
+  [[nodiscard]] auto matchesDependentMember(
+      ClassSymbol* qualifier, const Name* memberName,
+      const std::vector<SymbolT*>& contexts) const -> Result {
+    if (!qualifier || !memberName) return Result::kInaccessible;
+    qualifier = qualifier->canonical();
+
+    for (auto ctx : contexts) {
+      if (ctx->name() != memberName) continue;
+      if (matchesQualifier(ctx->canonical()->parent(), qualifier))
+        return Result::kAccessible;
+    }
+    return Result::kInaccessible;
+  }
+
+  const AccessContext& context_;
+};
 
 class AccessContext::Query {
  public:
   Query(const AccessContext& context, Symbol* member, DeclaredMember declared,
-        ClassSymbol* objectClass, bool ignoreUsingDeclarations = false)
+        ClassSymbol* designatingClass, ClassSymbol* objectClass,
+        bool ignoreUsingDeclarations = false)
       : context_(context),
-        ignoreUsingDeclarations_(ignoreUsingDeclarations),
-        effectiveAccess_(context.unit_->control()->scratchMemory(), member,
-                         declared, ignoreUsingDeclarations),
+        friends_(context),
+        hierarchy_(context.unit_->control()->scratchMemory(), designatingClass,
+                   member, declared, ignoreUsingDeclarations),
+        effectiveAccess_(context.unit_->control()->scratchMemory(), hierarchy_),
         member_(member),
         declaringClass_(declared.declaringClass),
         objectClass_(normalize(objectClass)),
-        accessible_(context.unit_->control()->scratchMemory()) {}
+        accessible_(hierarchy_.size(), Result::kInaccessible,
+                    context.unit_->control()->scratchMemory()) {}
 
-  [[nodiscard]] auto designatedIn(ClassSymbol* designatingClass)
-      -> AccessResult {
-    designatingClass = normalize(designatingClass);
-    if (!designatingClass) return AccessResult::kAccessible;
-    restrictsObject_ = restrictsObjectIn(designatingClass);
-    return accessibleIn(designatingClass);
-  }
-
- private:
-  [[nodiscard]] auto restrictsObjectIn(ClassSymbol* designatingClass) -> bool {
-    if (!objectClass_) return false;
-    if (!member_) return true;
-    if (!is_non_static_member(member_)) return false;
-    auto access = effectiveAccess_.asMemberOf(designatingClass);
-    return access == AccessSpecifier::kProtected;
-  }
-
-  [[nodiscard]] auto accessibleIn(ClassSymbol* namingClass) -> AccessResult {
-    if (auto cached = cachedValue(accessible_, namingClass)) return *cached;
-    accessible_.emplace_back(namingClass, AccessResult::kInaccessible);
-    auto result = computeAccessibleIn(namingClass);
-    *cachedValue(accessible_, namingClass) = result;
+  [[nodiscard]] auto run() -> Result {
+    auto result = accessInRoot();
+    if (result != Result::kInaccessible) return result;
+    if (isUnknownSpecialization(hierarchy_.node(0).type))
+      return Result::kDependent;
     return result;
   }
 
-  [[nodiscard]] auto computeAccessibleIn(ClassSymbol* namingClass)
-      -> AccessResult {
-    if (namingClass->isAccessControlDisabled())
-      return AccessResult::kAccessible;
+  [[nodiscard]] auto accessInRoot() -> Result {
+    restrictsObject_ = restrictsObjectInRoot();
 
-    auto result = AccessResult::kInaccessible;
-
-    if (auto access = effectiveAccess_.asMemberOf(namingClass))
-      result = grants(namingClass, *access);
-
-    if (result == AccessResult::kAccessible) return result;
-    if (!ignoreUsingDeclarations_ &&
-        usingDeclarationIntroducing(member_, namingClass))
-      return result;
-
-    for (auto baseClass : namingClass->baseClasses()) {
-      auto base = baseClassOf(baseClass);
-      if (!base) continue;
-      if (isInventedMemberOf(base)) continue;
-
-      auto inBase = accessibleIn(base);
-      if (inBase == AccessResult::kInaccessible) continue;
-
-      auto baseAccess =
-          context_.baseClassAccess(namingClass, base, restrictedObjectClass());
-      result = eitherOf(result, bothOf(baseAccess, inBase));
-      if (result == AccessResult::kAccessible) return result;
+    const auto& root = hierarchy_.node(0);
+    if (root.directAccess) {
+      if (root.isDominated) return Result::kInaccessible;
+      return grants(root.type, *root.directAccess);
+    }
+    if (auto access = effectiveAccess_.asSubobject(0)) {
+      if (grants(root.type, *access) == Result::kAccessible)
+        return Result::kAccessible;
     }
 
-    if (result != AccessResult::kInaccessible) return result;
-    if (!hasDependentBaseClass(context_.unit_, namingClass)) return result;
-    return AccessResult::kDependent;
+    for (int subobject : hierarchy_.postOrder()) {
+      const auto& current = hierarchy_.node(subobject);
+      auto namingClass = current.type;
+      if (current.directAccess) {
+        accessible_[subobject] =
+            current.isDominated ? Result::kInaccessible
+                                : grants(namingClass, *current.directAccess);
+        continue;
+      }
+
+      auto result = Result::kInaccessible;
+      if (auto access = effectiveAccess_.asSubobject(subobject))
+        result = grants(namingClass, *access);
+
+      if (result != Result::kAccessible) {
+        for (const auto& edge : current.bases) {
+          auto base = hierarchy_.node(edge.subobject).type;
+          if (isInventedMemberOf(base)) continue;
+
+          auto inBase = accessible_[edge.subobject];
+          if (inBase == Result::kInaccessible) continue;
+
+          auto baseAccess =
+              edge.access == AccessSpecifier::kPublic
+                  ? Result::kAccessible
+                  : context_.baseClassAccess(namingClass, base,
+                                             restrictedObjectClass());
+          result = FriendMatcher::eitherOf(
+              result, FriendMatcher::bothOf(baseAccess, inBase));
+          if (result == Result::kAccessible) break;
+        }
+      }
+
+      if (result == Result::kInaccessible &&
+          hasDependentBaseClass(context_.unit_, namingClass)) {
+        result = Result::kDependent;
+      }
+
+      accessible_[subobject] = result;
+    }
+
+    return accessible_[0];
+  }
+
+  [[nodiscard]] static auto check(const AccessContext& context, Symbol* member,
+                                  ClassSymbol* designatingClass,
+                                  ClassSymbol* objectClass) -> Result {
+    if (!member) return Result::kAccessible;
+
+    if (symbol_cast<OverloadSetSymbol>(member)) {
+      auto result = Result::kInaccessible;
+      for (auto function : views::each_function(member)) {
+        result = FriendMatcher::eitherOf(
+            result, check(context, function, designatingClass, objectClass));
+        if (result == Result::kAccessible) break;
+      }
+      return result;
+    }
+
+    auto declared = declaredMemberOf(member);
+    if (!declared.declaringClass) return Result::kAccessible;
+
+    if (!designatingClass) designatingClass = declared.declaringClass;
+    designatingClass = normalize(designatingClass);
+    if (!designatingClass) return Result::kAccessible;
+
+    Query query{context, member, declared, designatingClass, objectClass};
+    return query.run();
+  }
+
+ private:
+  [[nodiscard]] auto isUnknownSpecialization(ClassSymbol* namingClass) const
+      -> bool {
+    auto type = namingClass->type();
+    if (isCurrentInstantiation(context_.accessingScope_, type)) return false;
+    return isDependent(context_.unit_, type) ||
+           isEnclosedInDependentTemplate(context_.unit_, namingClass,
+                                         /*stopAtConcreteSpecialization=*/true);
+  }
+
+  [[nodiscard]] auto restrictsObjectInRoot() const -> bool {
+    if (!objectClass_) return false;
+    if (!member_) return true;
+    if (!is_non_static_member(member_)) return false;
+    auto access = effectiveAccess_.asSubobject(0);
+    return access == AccessSpecifier::kProtected;
   }
 
   [[nodiscard]] auto isInventedMemberOf(ClassSymbol* classSymbol) const
@@ -494,20 +794,24 @@ class AccessContext::Query {
   }
 
   [[nodiscard]] auto grants(ClassSymbol* namingClass, AccessSpecifier access)
-      -> AccessResult {
-    if (access == AccessSpecifier::kPublic) return AccessResult::kAccessible;
-    if (context_.isMemberOf(namingClass)) return AccessResult::kAccessible;
-    if (context_.isFriendOf(namingClass)) return AccessResult::kAccessible;
+      -> Result {
+    if (access == AccessSpecifier::kPublic) return Result::kAccessible;
+    if (friends_.isMemberOf(namingClass)) return Result::kAccessible;
 
-    auto result = membershipAfterInstantiation(namingClass);
+    auto result = friends_.friendshipOf(namingClass);
+    if (result == Result::kAccessible) return result;
+
+    result = FriendMatcher::eitherOf(result,
+                                     membershipAfterInstantiation(namingClass));
     if (access == AccessSpecifier::kPrivate) return result;
 
-    result = eitherOf(result, grantsThroughDerivedClasses(
-                                  context_.memberClasses_, namingClass));
-    if (!friendsOfDerivedClassesGrantAccess()) return result;
+    result = FriendMatcher::eitherOf(
+        result, grantsThroughDerivedMemberClasses(namingClass));
+    if (result == Result::kAccessible) return result;
 
-    return eitherOf(result, grantsThroughDerivedClasses(context_.friendClasses_,
-                                                        namingClass));
+    if (!restrictsObject_) return result;
+    return FriendMatcher::eitherOf(result,
+                                   grantsThroughObjectFriends(namingClass));
   }
 
   [[nodiscard]] auto restrictedObjectClass() const -> ClassSymbol* {
@@ -516,51 +820,77 @@ class AccessContext::Query {
   }
 
   [[nodiscard]] auto membershipAfterInstantiation(ClassSymbol* namingClass)
-      -> AccessResult {
+      -> Result {
     for (auto memberClass : context_.memberClasses_) {
-      if (mightInstantiateTo(context_.unit_, memberClass, namingClass))
-        return AccessResult::kDependent;
+      if (canInstantiateTo(context_.unit_, memberClass, namingClass))
+        return Result::kDependent;
     }
-    return AccessResult::kInaccessible;
+    return Result::kInaccessible;
   }
 
-  [[nodiscard]] auto friendsOfDerivedClassesGrantAccess() const -> bool {
-    if (!member_) return true;
-    return restrictsObject_;
-  }
+  [[nodiscard]] auto grantsThroughDerivedMemberClasses(ClassSymbol* namingClass)
+      -> Result {
+    auto result = Result::kInaccessible;
 
-  [[nodiscard]] auto grantsThroughDerivedClasses(
-      std::span<ClassSymbol* const> grantingClasses, ClassSymbol* namingClass)
-      -> AccessResult {
-    auto result = AccessResult::kInaccessible;
-
-    for (auto grantingClass : grantingClasses) {
+    for (auto grantingClass : context_.memberClasses_) {
       auto derivation =
           derivationOf(context_.unit_, grantingClass, namingClass);
-      auto granted = bothOf(accessGrantedBy(derivation),
-                            satisfiesObjectRestriction(grantingClass));
-      result = eitherOf(result, granted);
-      if (result == AccessResult::kAccessible) break;
+      auto granted =
+          FriendMatcher::bothOf(FriendMatcher::accessGrantedBy(derivation),
+                                satisfiesObjectRestriction(grantingClass));
+      result = FriendMatcher::eitherOf(result, granted);
+      if (result == Result::kAccessible) break;
+    }
+
+    return result;
+  }
+
+  [[nodiscard]] auto grantsThroughObjectFriends(ClassSymbol* namingClass)
+      -> Result {
+    auto result = Result::kInaccessible;
+    auto scratch = context_.unit_->control()->scratchMemory();
+    std::pmr::vector<ClassSymbol*> queue{{objectClass_}, scratch};
+    std::pmr::unordered_set<ClassSymbol*> visited{{objectClass_}, scratch};
+
+    for (std::size_t index = 0; index < queue.size(); ++index) {
+      auto candidate = queue[index];
+
+      if (candidate != namingClass) {
+        auto derivation = derivationOf(context_.unit_, candidate, namingClass);
+        auto granted =
+            FriendMatcher::bothOf(FriendMatcher::accessGrantedBy(derivation),
+                                  friends_.friendshipOf(candidate));
+        result = FriendMatcher::eitherOf(result, granted);
+        if (result == Result::kAccessible) return result;
+      }
+
+      for (auto baseClass : candidate->baseClasses()) {
+        auto base = resolved_base_class(baseClass);
+        if (!base) continue;
+        if (!visited.insert(base).second) continue;
+        queue.push_back(base);
+      }
     }
 
     return result;
   }
 
   [[nodiscard]] auto satisfiesObjectRestriction(ClassSymbol* grantingClass)
-      -> AccessResult {
-    if (!restrictsObject_) return AccessResult::kAccessible;
-    return accessGrantedBy(
+      -> Result {
+    if (!restrictsObject_) return Result::kAccessible;
+    return FriendMatcher::accessGrantedBy(
         derivationOf(context_.unit_, objectClass_, grantingClass));
   }
 
   const AccessContext& context_;
-  bool ignoreUsingDeclarations_ = false;
+  FriendMatcher friends_;
+  SubobjectHierarchy hierarchy_;
   EffectiveAccess effectiveAccess_;
   Symbol* member_;
   ClassSymbol* declaringClass_;
   ClassSymbol* objectClass_;
   bool restrictsObject_ = false;
-  std::pmr::vector<std::pair<ClassSymbol*, AccessResult>> accessible_;
+  std::pmr::vector<Result> accessible_;
 };
 
 auto declaringClassOf(Symbol* member) -> ClassSymbol* {
@@ -589,71 +919,35 @@ void AccessContext::materialize() const {
   if (materialized_) return;
   materialized_ = true;
 
-  FriendshipCollector friendships{unit_, friendClasses_};
-
   for (auto scope = accessingScope_; scope; scope = scope->parent()) {
-    if (auto classSymbol = symbol_cast<ClassSymbol>(scope)) {
-      addUnique(memberClasses_, classSymbol);
-      friendships.collect(classSymbol);
-      continue;
-    }
+    if (auto classSymbol = normalize(symbol_cast<ClassSymbol>(scope));
+        classSymbol && !std::ranges::contains(memberClasses_, classSymbol))
+      memberClasses_.push_back(classSymbol);
 
-    if (auto function = symbol_cast<FunctionSymbol>(scope))
-      friendships.collect(function);
+    auto function = symbol_cast<FunctionSymbol>(scope);
+    if (function &&
+        !std::ranges::contains(enclosingFunctions_, function->canonical()))
+      enclosingFunctions_.push_back(function->canonical());
   }
-}
-
-auto AccessContext::isMemberOf(ClassSymbol* classSymbol) const -> bool {
-  materialize();
-  return std::ranges::contains(memberClasses_, normalize(classSymbol));
-}
-
-auto AccessContext::isFriendOf(ClassSymbol* classSymbol) const -> bool {
-  materialize();
-  return std::ranges::contains(friendClasses_, normalize(classSymbol));
 }
 
 auto AccessContext::baseClassAccess(ClassSymbol* derived, ClassSymbol* base,
-                                    ClassSymbol* objectClass) const
-    -> AccessResult {
+                                    ClassSymbol* objectClass) const -> Result {
   const auto key = BaseClassAccessKey{derived, base, objectClass};
-  if (auto cached = cachedValue(baseClassAccess_, key)) return *cached;
+  if (auto it = baseClassAccess_.find(key); it != baseClassAccess_.end())
+    return it->second;
 
   Query query{*this, nullptr, DeclaredMember{base, AccessSpecifier::kPublic},
-              objectClass};
-  auto result = query.designatedIn(derived);
-  baseClassAccess_.emplace_back(key, result);
+              derived, objectClass};
+  auto result = query.run();
+  baseClassAccess_.emplace(key, result);
   return result;
-}
-
-auto AccessContext::checkAccess(Symbol* member, ClassSymbol* designatingClass,
-                                ClassSymbol* objectClass) const
-    -> AccessResult {
-  if (!member) return AccessResult::kAccessible;
-
-  if (symbol_cast<OverloadSetSymbol>(member)) {
-    auto result = AccessResult::kInaccessible;
-    for (auto function : views::each_function(member)) {
-      result = eitherOf(result,
-                        checkAccess(function, designatingClass, objectClass));
-      if (result == AccessResult::kAccessible) break;
-    }
-    return result;
-  }
-
-  auto declared = declaredMemberOf(member);
-  if (!declared.declaringClass) return AccessResult::kAccessible;
-
-  if (!designatingClass) designatingClass = declared.declaringClass;
-
-  Query query{*this, member, declared, objectClass};
-  return query.designatedIn(designatingClass);
 }
 
 auto AccessContext::isAccessible(Symbol* member, ClassSymbol* designatingClass,
                                  ClassSymbol* objectClass) const -> bool {
-  auto result = checkAccess(member, designatingClass, objectClass);
-  return result != AccessResult::kInaccessible;
+  return Query::check(*this, member, designatingClass, objectClass) !=
+         Result::kInaccessible;
 }
 
 auto AccessContext::isAccessibleDeclaration(Symbol* member,
@@ -661,10 +955,12 @@ auto AccessContext::isAccessibleDeclaration(Symbol* member,
     -> bool {
   auto declared = declaredMemberOf(member);
   if (!declared.declaringClass) return true;
-  if (designatingClass == member->enclosingClass())
+  if (normalize(designatingClass) == normalize(member->enclosingClass()))
     designatingClass = declared.declaringClass;
-  Query query{*this, member, declared, nullptr, true};
-  return query.designatedIn(designatingClass) != AccessResult::kInaccessible;
+  designatingClass = normalize(designatingClass);
+  if (!designatingClass) return true;
+  Query query{*this, member, declared, designatingClass, nullptr, true};
+  return query.run() != Result::kInaccessible;
 }
 
 auto AccessContext::isAccessibleBaseClass(ClassSymbol* derived,
@@ -673,61 +969,30 @@ auto AccessContext::isAccessibleBaseClass(ClassSymbol* derived,
   base = normalize(base);
   if (!derived || !base) return false;
   if (derived == base) return true;
-  return baseClassAccess(derived, base, nullptr) != AccessResult::kInaccessible;
+  return baseClassAccess(derived, base, nullptr) != Result::kInaccessible;
 }
-
-namespace {
-
-[[nodiscard]] auto deniedMemberOf(std::pmr::memory_resource* scratchMemory,
-                                  Symbol* member, ClassSymbol* designatingClass)
-    -> DeclaredMember {
-  auto declared = declaredMemberOf(member);
-  designatingClass = normalize(designatingClass);
-  if (!designatingClass) return declared;
-
-  EffectiveAccess effectiveAccess{scratchMemory, member, declared};
-  auto access = effectiveAccess.asMemberOf(designatingClass)
-                    .value_or(AccessSpecifier::kPrivate);
-
-  if (usingDeclarationIntroducing(member, designatingClass))
-    return {designatingClass, access};
-
-  return {declared.declaringClass, access};
-}
-
-[[nodiscard]] auto accessKindOf(AccessSpecifier access) -> std::string_view {
-  if (access == AccessSpecifier::kProtected) return "protected";
-  return "private";
-}
-
-}  // namespace
 
 auto checkMemberAccess(TranslationUnit* unit, ScopeSymbol* accessingScope,
                        Symbol* member, ClassSymbol* designatingClass,
                        ClassSymbol* objectClass, SourceLocation loc) -> bool {
-  if (!unit->config().checkTypes) return true;
-
-  AccessContext accessContext{unit, accessingScope};
-  if (accessContext.isAccessible(member, designatingClass, objectClass))
+  if (!unit->config().checkTypes ||
+      (unit->suppressAccessChecks() && !unit->isInstantiatingTemplate()))
     return true;
-
-  auto denied = deniedMemberOf(unit->control()->scratchMemory(), member,
-                               designatingClass);
-  if (!denied.declaringClass) return true;
-
-  unit->error(loc, std::format("'{}' is a {} member of '{}'",
-                               to_diag_string(member->name()),
-                               accessKindOf(denied.accessSpecifier),
-                               to_diag_string(denied.declaringClass->type())));
-
-  return false;
+  AccessContext accessContext{unit, accessingScope};
+  return checkMember(unit, accessContext, member, designatingClass, objectClass,
+                     loc);
 }
 
 void checkDeferredAccess(TranslationUnit* unit, ScopeSymbol* accessingScope,
                          std::span<const DeferredAccessCheck> checks) {
+  if (!unit->config().checkTypes ||
+      (unit->suppressAccessChecks() && !unit->isInstantiatingTemplate()) ||
+      checks.empty())
+    return;
+  AccessContext accessContext{unit, accessingScope};
   for (const auto& check : checks) {
-    (void)checkMemberAccess(unit, accessingScope, check.member,
-                            check.designatingClass, nullptr, check.loc);
+    (void)checkMember(unit, accessContext, check.member, check.designatingClass,
+                      check.objectClass, check.loc);
   }
 }
 

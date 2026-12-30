@@ -371,6 +371,15 @@ auto ASTRewriter::baseSpecifier(BaseSpecifierAST* ast) -> BaseSpecifierAST* {
       resolved = found;
   }
 
+  if (hasResolvedNNS && resolved &&
+      isDependent(unit_, ast->nestedNameSpecifier)) {
+    if (auto namingClass =
+            symbol_cast<ClassSymbol>(copy->nestedNameSpecifier->symbol)) {
+      checkNestedNameSpecifierAccess(
+          resolved, namingClass, copy->unqualifiedId->firstSourceLocation());
+    }
+  }
+
   if (!setResolvedBase(resolved) && ast->symbol) {
     auto location = ast->unqualifiedId
                         ? ast->unqualifiedId->firstSourceLocation()
@@ -970,6 +979,15 @@ auto ASTRewriter::SpecifierVisitor::operator()(ElaboratedTypeSpecifierAST* ast)
         binder()->resolve(copy->nestedNameSpecifier, copy->unqualifiedId,
                           /*checkTemplates=*/true);
     if (!copy->symbol) copy->symbol = rewrite.remapSymbol(ast->symbol);
+    if (hasResolvedNestedNameSpecifier && copy->symbol &&
+        isDependent(translationUnit(), ast->nestedNameSpecifier)) {
+      if (auto namingClass =
+              symbol_cast<ClassSymbol>(copy->nestedNameSpecifier->symbol)) {
+        rewrite.checkNestedNameSpecifierAccess(
+            copy->symbol, namingClass,
+            copy->unqualifiedId->firstSourceLocation());
+      }
+    }
   } else {
     copy->symbol = rewrite.remapSymbol(ast->symbol);
   }
@@ -1275,7 +1293,6 @@ void ASTRewriter::SpecifierVisitor::initializeClassDefinition(
     classSymbol->setExplicitAlignment(*alignment);
   }
   classSymbol->setPackAlignment(ast->symbol->packAlignment());
-  classSymbol->setAccessControlDisabled(ast->symbol->isAccessControlDisabled());
   binder()->inheritDeclarationAttributes(classSymbol, ast->symbol);
   classSymbol->setDeclaration(copy);
   classSymbol->setTemplateDeclaration(templateHead);
@@ -1330,6 +1347,10 @@ auto ASTRewriter::SpecifierVisitor::registerRewrittenSpecialization(
 
 void ASTRewriter::SpecifierVisitor::rewriteBaseSpecifiers(
     ClassSpecifierAST* ast, ClassSpecifierAST* copy, ClassSymbol* classSymbol) {
+  std::vector<DeferredAccessCheck> baseAccessChecks;
+  auto* savedDeferredAccessChecks = rewrite.deferredAccessChecks_;
+  rewrite.deferredAccessChecks_ = &baseAccessChecks;
+
   ListAppender<BaseSpecifierAST> append{arena(), copy->baseSpecifierList};
   for (auto node : ListView{ast->baseSpecifierList}) {
     if (node->isVariadic) {
@@ -1355,6 +1376,9 @@ void ASTRewriter::SpecifierVisitor::rewriteBaseSpecifiers(
 
     appendBaseSpecifier(append, rewrite.baseSpecifier(node), classSymbol);
   }
+
+  rewrite.deferredAccessChecks_ = savedDeferredAccessChecks;
+  checkDeferredAccess(translationUnit(), classSymbol, baseAccessChecks);
 }
 
 void ASTRewriter::SpecifierVisitor::appendBaseSpecifier(

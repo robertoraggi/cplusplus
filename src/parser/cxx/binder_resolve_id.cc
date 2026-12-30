@@ -183,14 +183,20 @@ auto Binder::ResolveUnqualifiedId::operator()(SimpleTemplateIdAST* templateId)
     }
   }
 
-  auto resolvedSymbol = resolvedType ? resolvedType : templateId->symbol;
-  if (!resolvedSymbol && nestedNameSpecifier) {
+  auto resolvedSymbol = resolvedType;
+  if (!resolvedSymbol && nestedNameSpecifier && nestedNameSpecifier->symbol) {
     auto lookupScope = nestedNameSpecifier->symbol;
-    if (lookupScope) {
-      auto candidate = qualifiedLookup(lookupScope, templateId->identifier);
-      resolvedSymbol = templated_symbol(candidate);
+    if (auto classSymbol = symbol_cast<ClassSymbol>(lookupScope)) {
+      if (!isDependent(binder.unit_, classSymbol->type())) {
+        binder.unit_->typeTraits().require_complete_class(classSymbol);
+        lookupScope = classSymbol->resolvedDefinition();
+      }
     }
+    auto candidate = qualifiedLookupType(lookupScope, templateId->identifier,
+                                         nullptr, NameUse::kTemplateName);
+    resolvedSymbol = templated_symbol(candidate);
   }
+  if (!resolvedSymbol) resolvedSymbol = templateId->symbol;
 
   if (auto injected = symbol_cast<InjectedClassNameSymbol>(resolvedSymbol)) {
     resolvedSymbol = injected->classSymbol();

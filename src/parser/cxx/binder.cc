@@ -315,9 +315,13 @@ void Binder::leaveExplicitTemplateHead() { --explicitTemplateHeadDepth_; }
 void Binder::enterExplicitInstantiation(bool isDefinition) {
   ++explicitInstantiationDepth_;
   explicitInstantiationIsDefinition_ = isDefinition;
+  unit_->enterSuppressAccessChecks();
 }
 
-void Binder::leaveExplicitInstantiation() { --explicitInstantiationDepth_; }
+void Binder::leaveExplicitInstantiation() {
+  --explicitInstantiationDepth_;
+  unit_->leaveSuppressAccessChecks();
+}
 
 auto Binder::inExplicitInstantiation() const -> bool {
   return explicitInstantiationDepth_ > 0;
@@ -458,14 +462,8 @@ auto Binder::declaresClassTemplate(TemplateDeclarationAST* templateHead,
 
 auto Binder::isDeclaredOnlyByDependentFriends(ClassSymbol* classSymbol) const
     -> bool {
-  if (!classSymbol->isFriend()) return false;
-  const auto& befriendingClasses = classSymbol->befriendingClasses();
-  if (befriendingClasses.empty()) return false;
-  return std::ranges::all_of(befriendingClasses, [this](
-                                                     ClassSymbol* befriending) {
-    return isEnclosedInDependentTemplate(unit_, befriending,
-                                         /*stopAtConcreteSpecialization=*/true);
-  });
+  return classSymbol->isFriend() &&
+         !classSymbol->hasNonDependentFriendDeclaration();
 }
 
 auto Binder::checkClassRedeclaration(ClassSymbol* found,
@@ -1494,8 +1492,9 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
       checkRedeclaredAlignment(classSymbol, *alignment, location);
     }
 
-    if (declSpecs.isFriend && classBeingDefined()) {
-      classSymbol->canonical()->addBefriendingClass(classBeingDefined());
+    if (declSpecs.isFriend && isDeclaration && classBeingDefined() &&
+        !isEnclosedInDependentTemplate(unit_, classBeingDefined(), true)) {
+      classSymbol->canonical()->setHasNonDependentFriendDeclaration(true);
     }
   }
 
@@ -1581,13 +1580,75 @@ auto Binder::adoptFriendDeclaredClass(ScopeSymbol* targetScope,
   return nullptr;
 }
 
-void Binder::disableAccessControlForUnsupportedFriend(
-    NestedNameSpecifierAST* nestedNameSpecifier,
-    ClassSymbol* befriendingClass) {
-  if (!inTemplate() || !isDependent(unit_, nestedNameSpecifier)) return;
+namespace {
+
+[[nodiscard]] auto resolveDependentQualifier(NestedNameSpecifierAST* nns)
+    -> ClassSymbol* {
+  if (!nns) return nullptr;
+  if (auto templateNns = ast_cast<TemplateNestedNameSpecifierAST>(nns)) {
+    if (!templateNns->templateId) return nullptr;
+    auto qualifier = symbol_cast<ClassSymbol>(
+        templated_symbol(templateNns->templateId->symbol));
+    return qualifier ? qualifier->canonical() : nullptr;
+  }
+  if (auto simpleNns = ast_cast<SimpleNestedNameSpecifierAST>(nns)) {
+    auto parent = resolveDependentQualifier(simpleNns->nestedNameSpecifier);
+    if (!parent || !simpleNns->identifier) return nullptr;
+    auto member = symbol_cast<ClassSymbol>(qualifiedLookupType(
+        parent->resolvedDefinition(), simpleNns->identifier));
+    return member ? member->canonical() : nullptr;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+void Binder::recordDependentMemberFriend(
+    ClassSymbol* befriendingClass, NestedNameSpecifierAST* nestedNameSpecifier,
+    const Name* memberName, FriendKind kind) {
+  if (!befriendingClass || !nestedNameSpecifier || !memberName) return;
+
+  auto qualifier = resolveDependentQualifier(nestedNameSpecifier);
+  if (!qualifier) return;
+
+  befriendingClass->canonical()->addFriend(
+      Friend{qualifier, {}, memberName, kind});
+}
+
+void Binder::recordFriendType(List<SpecifierAST*>* specifierList,
+                              const DeclSpecs& specs) {
+  if (!specs.isFriend) return;
+
+  auto befriendingClass = classBeingDefined();
   if (!befriendingClass) return;
 
-  befriendingClass->setAccessControlDisabled(true);
+  const auto isFriendTemplate = specs.templateHead != nullptr;
+  if (isFriendTemplate) {
+    for (auto specifier : ListView{specifierList}) {
+      auto elaborated = ast_cast<ElaboratedTypeSpecifierAST>(specifier);
+      if (!elaborated || !isDependent(unit_, elaborated->nestedNameSpecifier))
+        continue;
+      auto memberName = get_name(control(), elaborated->unqualifiedId);
+      recordDependentMemberFriend(befriendingClass,
+                                  elaborated->nestedNameSpecifier, memberName,
+                                  FriendKind::kDependentMemberClass);
+      return;
+    }
+  }
+
+  auto classType = type_cast<ClassType>(traits.remove_cv(specs.type()));
+  if (!classType) return;
+
+  auto friendClass = classType->definition();
+  if (!friendClass) return;
+  if (!isFriendTemplate && isDependent(unit_, friendClass->type())) return;
+
+  auto canonical = friendClass->canonical();
+  if (isFriendTemplate &&
+      isEnclosedInDependentTemplate(unit_, canonical->parent(), true))
+    return;
+
+  befriendingClass->canonical()->addFriend(Friend{canonical});
 }
 
 void Binder::checkExceptionDeclarationType(TypeExceptionDeclarationAST* ast,
@@ -2317,11 +2378,12 @@ void Binder::checkBaseClass(BaseSpecifierAST* ast, ClassSymbol* baseClass) {
   }
 }
 
-void Binder::bind(BaseSpecifierAST* ast, Symbol* resolvedType) {
+auto Binder::bind(BaseSpecifierAST* ast, Symbol* resolvedType) -> Symbol* {
   const auto checkTemplates = unit_->config().checkTypes;
 
   if (ast->nestedNameSpecifier && !ast->nestedNameSpecifier->symbol) {
-    if (rejectsUnresolvedNestedNameSpecifier(ast->nestedNameSpecifier)) return;
+    if (rejectsUnresolvedNestedNameSpecifier(ast->nestedNameSpecifier))
+      return nullptr;
   }
 
   Symbol* symbol = nullptr;
@@ -2346,6 +2408,8 @@ void Binder::bind(BaseSpecifierAST* ast, Symbol* resolvedType) {
                      checkTemplates, resolvedType);
   }
 
+  auto namedSymbol = symbol;
+
   if (!symbol && isDependent(unit_, ast->nestedNameSpecifier)) {
     auto alias = control()->newTypeAliasSymbol(
         scope(), ast->unqualifiedId->firstSourceLocation());
@@ -2368,22 +2432,23 @@ void Binder::bind(BaseSpecifierAST* ast, Symbol* resolvedType) {
         error(ast->unqualifiedId->firstSourceLocation(),
               std::format("unknown base class '{}'", to_diag_string(baseName)));
       }
-      return;
+      return nullptr;
     }
 
     if (isDependent(unit_, symbol->type())) {
       declareBaseClass(ast, symbol);
-      return;
+      return namedSymbol;
     }
     if (!inTemplate()) {
       error(ast->unqualifiedId->firstSourceLocation(),
             "base class specifier must be a class");
     }
-    return;
+    return namedSymbol;
   }
 
   checkBaseClass(ast, symbol_cast<ClassSymbol>(symbol));
   declareBaseClass(ast, symbol);
+  return namedSymbol;
 }
 
 void Binder::bind(NonTypeTemplateParameterAST* ast, int index, int depth) {
@@ -4085,7 +4150,57 @@ auto Binder::CopyCapture::objectParameter() const -> ParameterSymbol* {
   return nullptr;
 }
 
+void Binder::checkLambdaSpecifiers(LambdaExpressionAST* ast) {
+  if (unit_->isInstantiatingTemplate()) return;
+
+  auto parameters = clauseParameters(ast);
+  const auto hasExplicitObject =
+      parameters && std::ranges::any_of(
+                        views::members(parameters) | views::parameters,
+                        &ParameterSymbol::isExplicitObject);
+  const auto hasCapture =
+      ast->captureList || ast->captureDefault != TokenKind::T_EOF_SYMBOL;
+
+  std::vector<TokenKind> preceding;
+  for (auto node : ListView{ast->lambdaSpecifierList}) {
+    const auto specifier = node->specifier;
+    const auto isStatic = specifier == TokenKind::T_STATIC;
+
+    auto follows = [&](TokenKind other) {
+      return std::ranges::contains(preceding, other);
+    };
+    auto combines = [&](TokenKind first, TokenKind second) {
+      return (specifier == first && follows(second)) ||
+             (specifier == second && follows(first));
+    };
+
+    if (follows(specifier)) {
+      error(node->specifierLoc,
+            std::format("duplicate '{}' in a lambda-declarator",
+                        Token::spell(specifier)));
+    } else if (combines(TokenKind::T_CONSTEXPR, TokenKind::T_CONSTEVAL)) {
+      error(node->specifierLoc,
+            "a lambda cannot be both 'constexpr' and 'consteval'");
+    } else if (combines(TokenKind::T_MUTABLE, TokenKind::T_STATIC)) {
+      error(node->specifierLoc,
+            "a lambda cannot be both 'mutable' and 'static'");
+    } else if (hasExplicitObject &&
+               (isStatic || specifier == TokenKind::T_MUTABLE)) {
+      error(node->specifierLoc,
+            std::format("a lambda with an explicit object parameter cannot be "
+                        "'{}'",
+                        Token::spell(specifier)));
+    } else if (isStatic && hasCapture) {
+      error(node->specifierLoc, "a 'static' lambda cannot have captures");
+    }
+
+    preceding.push_back(specifier);
+  }
+}
+
 void Binder::bindLambdaSpecifiers(LambdaExpressionAST* ast) {
+  checkLambdaSpecifiers(ast);
+
   auto lambda = ast->symbol;
   for (auto specifier : ListView{ast->lambdaSpecifierList}) {
     switch (specifier->specifier) {

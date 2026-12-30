@@ -617,7 +617,11 @@ class ASTInterpreter {
 
   [[nodiscard]] auto designatedThis() -> DesignatedObject;
 
-  [[nodiscard]] auto implicitObjectFor(Symbol* member) -> DesignatedObject;
+  [[nodiscard]] auto implicitObjectFor(IdExpressionAST* ast, Symbol* member)
+      -> DesignatedObject;
+  [[nodiscard]] auto explicitClosureObject(FunctionSymbol* function,
+                                           const Frame& frame)
+      -> DesignatedObject;
 
   [[nodiscard]] auto locateSubobject(ConstValue& value,
                                      const ConstAddress& base,

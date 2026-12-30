@@ -2273,23 +2273,16 @@ void SemanticEncoder::writeSymbolClassSymbol(
   for (const auto& element5 : self->baseClasses()) {
     out.varU32(static_cast<std::uint32_t>(symbolRef(element5)));
   }
-  // ::cxx::ClassSymbol::befriendingClasses_
-  out.varU32(static_cast<std::uint32_t>(
-      std::ranges::size(self->befriendingClasses())));
-  for (const auto& element6 : self->befriendingClasses()) {
-    out.varU32(static_cast<std::uint32_t>(symbolRef(element6)));
-  }
-  // ::cxx::ClassSymbol::templateFriendships_
-  out.varU32(static_cast<std::uint32_t>(
-      std::ranges::size(self->templateFriendships())));
-  for (const auto& element7 : self->templateFriendships()) {
-    writecxxTemplateFriendship(out, &element7);
+  // ::cxx::ClassSymbol::friends_
+  out.varU32(static_cast<std::uint32_t>(std::ranges::size(self->friends())));
+  for (const auto& element6 : self->friends()) {
+    writecxxFriend(out, &element6);
   }
   // ::cxx::ClassSymbol::instantiationSubstitutionArguments_
   out.varU32(static_cast<std::uint32_t>(
       std::ranges::size(self->instantiationSubstitutionArguments())));
-  for (const auto& element8 : self->instantiationSubstitutionArguments()) {
-    writeTemplateArgument(out, element8);
+  for (const auto& element7 : self->instantiationSubstitutionArguments()) {
+    writeTemplateArgument(out, element7);
   }
   // ::cxx::ClassSymbol::instantiationSubstitutionDepth_
   out.varI32(static_cast<std::int32_t>(self->instantiationSubstitutionDepth()));
@@ -2299,8 +2292,8 @@ void SemanticEncoder::writeSymbolClassSymbol(
   // ::cxx::ClassSymbol::deductionGuides_
   out.varU32(
       static_cast<std::uint32_t>(std::ranges::size(self->deductionGuides())));
-  for (const auto& element9 : self->deductionGuides()) {
-    out.varU32(static_cast<std::uint32_t>(symbolRef(element9)));
+  for (const auto& element8 : self->deductionGuides()) {
+    out.varU32(static_cast<std::uint32_t>(symbolRef(element8)));
   }
   // ::cxx::ClassSymbol::layout_
   out.boolean(self->layout() != nullptr);
@@ -2332,8 +2325,9 @@ void SemanticEncoder::writeSymbolClassSymbol(
   out.varU32(static_cast<std::uint32_t>(self->isComplete()));
   // ::cxx::ClassSymbol::isFriend_
   out.varU32(static_cast<std::uint32_t>(self->isFriend()));
-  // ::cxx::ClassSymbol::isAccessControlDisabled_
-  out.varU32(static_cast<std::uint32_t>(self->isAccessControlDisabled()));
+  // ::cxx::ClassSymbol::hasNonDependentFriendDeclaration_
+  out.varU32(
+      static_cast<std::uint32_t>(self->hasNonDependentFriendDeclaration()));
   // ::cxx::ClassSymbol::isPolymorphic_
   out.varU32(static_cast<std::uint32_t>(self->isPolymorphic()));
   // ::cxx::ClassSymbol::isAbstract_
@@ -2506,18 +2500,6 @@ void SemanticEncoder::writeSymbolFunctionSymbol(
   for (const auto& element5 : self->overriddenFunctions()) {
     out.varU32(static_cast<std::uint32_t>(symbolRef(element5)));
   }
-  // ::cxx::FunctionSymbol::befriendingClasses_
-  out.varU32(static_cast<std::uint32_t>(
-      std::ranges::size(self->befriendingClasses())));
-  for (const auto& element6 : self->befriendingClasses()) {
-    out.varU32(static_cast<std::uint32_t>(symbolRef(element6)));
-  }
-  // ::cxx::FunctionSymbol::templateFriendships_
-  out.varU32(static_cast<std::uint32_t>(
-      std::ranges::size(self->templateFriendships())));
-  for (const auto& element7 : self->templateFriendships()) {
-    writecxxTemplateFriendship(out, &element7);
-  }
   // ::cxx::FunctionSymbol::vtableSlotIndex_
   out.varI32(static_cast<std::int32_t>(self->vtableSlotIndex()));
   // ::cxx::FunctionSymbol::constructorPriority_
@@ -2551,8 +2533,8 @@ void SemanticEncoder::writeSymbolFunctionSymbol(
   // ::cxx::FunctionSymbol::enableIfConditions_
   out.varU32(static_cast<std::uint32_t>(
       std::ranges::size(self->enableIfConditions())));
-  for (const auto& element8 : self->enableIfConditions()) {
-    out.varU32(static_cast<std::uint32_t>(astRef(element8)));
+  for (const auto& element6 : self->enableIfConditions()) {
+    out.varU32(static_cast<std::uint32_t>(astRef(element6)));
   }
   // ::cxx::FunctionSymbol::builtinKind_
   out.varU32(static_cast<std::uint32_t>(self->builtinKind()));
@@ -6949,15 +6931,20 @@ void SemanticEncoder::writecxxInstantiationError(
   out.varU32(static_cast<std::uint32_t>(self->severity));
 }
 
-void SemanticEncoder::writecxxTemplateFriendship(
-    ByteWriter& out, [[maybe_unused]] const cxx::TemplateFriendship* self) {
-  // ::cxx::TemplateFriendship::arguments
-  out.varU32(static_cast<std::uint32_t>(std::ranges::size(self->arguments)));
-  for (const auto& element1 : self->arguments) {
+void SemanticEncoder::writecxxFriend(ByteWriter& out,
+                                     [[maybe_unused]] const cxx::Friend* self) {
+  // ::cxx::Friend::symbol
+  out.varU32(static_cast<std::uint32_t>(symbolRef(self->symbol)));
+  // ::cxx::Friend::templateArguments
+  out.varU32(
+      static_cast<std::uint32_t>(std::ranges::size(self->templateArguments)));
+  for (const auto& element1 : self->templateArguments) {
     writeTemplateArgument(out, element1);
   }
-  // ::cxx::TemplateFriendship::befriendingClass
-  out.varU32(static_cast<std::uint32_t>(symbolRef(self->befriendingClass)));
+  // ::cxx::Friend::memberName
+  out.varU32(static_cast<std::uint32_t>(nameRef(self->memberName)));
+  // ::cxx::Friend::kind
+  out.varU32(static_cast<std::uint32_t>(self->kind));
 }
 
 void SemanticEncoder::writecxxClassLayout(
@@ -10413,134 +10400,121 @@ void SemanticDecoder::readSymbolClassSymbol(
   for (auto&& element31 : value27) {
     self->addBaseClass(element31);
   }
-  // ::cxx::ClassSymbol::befriendingClasses_
-  std::vector<cxx::ClassSymbol*> value32;
+  // ::cxx::ClassSymbol::friends_
+  std::vector<cxx::Friend> value32;
   {
     const auto count33 = in.varCount(1);
     for (std::uint32_t i34 = 0; ok() && i34 < count33; ++i34) {
-      cxx::ClassSymbol* element35 =
-          symbol_cast<ClassSymbol>(symbolAt(SymbolRef{in.varU32()}));
+      cxx::Friend element35{};
+      readcxxFriend(in, &element35);
       value32.push_back(std::move(element35));
     }
   }
   for (auto&& element36 : value32) {
-    self->addBefriendingClass(element36);
+    self->addFriend(std::move(element36));
   }
-  // ::cxx::ClassSymbol::templateFriendships_
-  std::vector<cxx::TemplateFriendship> value37;
+  // ::cxx::ClassSymbol::instantiationSubstitutionArguments_
+  std::vector<cxx::TemplateArgument> value37;
   {
     const auto count38 = in.varCount(1);
     for (std::uint32_t i39 = 0; ok() && i39 < count38; ++i39) {
-      cxx::TemplateFriendship element40{};
-      readcxxTemplateFriendship(in, &element40);
+      cxx::TemplateArgument element40 = readTemplateArgument(in);
       value37.push_back(std::move(element40));
     }
   }
-  for (auto&& element41 : value37) {
-    self->addBefriendingClass(element41.befriendingClass, element41.arguments);
-  }
-  // ::cxx::ClassSymbol::instantiationSubstitutionArguments_
-  std::vector<cxx::TemplateArgument> value42;
-  {
-    const auto count43 = in.varCount(1);
-    for (std::uint32_t i44 = 0; ok() && i44 < count43; ++i44) {
-      cxx::TemplateArgument element45 = readTemplateArgument(in);
-      value42.push_back(std::move(element45));
-    }
-  }
   self->setInstantiationSubstitution(self->instantiationSubstitutionDepth(),
-                                     std::move(std::move(value42)));
+                                     std::move(std::move(value37)));
   // ::cxx::ClassSymbol::instantiationSubstitutionDepth_
-  int value46 = static_cast<int>(in.varI32());
+  int value41 = static_cast<int>(in.varI32());
   self->setInstantiationSubstitution(
-      std::move(value46), self->instantiationSubstitutionArguments());
+      std::move(value41), self->instantiationSubstitutionArguments());
   // ::cxx::ClassSymbol::constructorOverloadSet_
-  cxx::OverloadSetSymbol* value47 =
+  cxx::OverloadSetSymbol* value42 =
       symbol_cast<OverloadSetSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setConstructorOverloadSet(std::move(value47));
+  self->setConstructorOverloadSet(std::move(value42));
   // ::cxx::ClassSymbol::deductionGuides_
-  std::vector<cxx::DeductionGuideSymbol*> value48;
+  std::vector<cxx::DeductionGuideSymbol*> value43;
   {
-    const auto count49 = in.varCount(1);
-    for (std::uint32_t i50 = 0; ok() && i50 < count49; ++i50) {
-      cxx::DeductionGuideSymbol* element51 =
+    const auto count44 = in.varCount(1);
+    for (std::uint32_t i45 = 0; ok() && i45 < count44; ++i45) {
+      cxx::DeductionGuideSymbol* element46 =
           symbol_cast<DeductionGuideSymbol>(symbolAt(SymbolRef{in.varU32()}));
-      value48.push_back(std::move(element51));
+      value43.push_back(std::move(element46));
     }
   }
-  for (auto&& element52 : value48) {
-    self->addDeductionGuide(element52);
+  for (auto&& element47 : value43) {
+    self->addDeductionGuide(element47);
   }
   // ::cxx::ClassSymbol::layout_
-  std::unique_ptr<cxx::ClassLayout> value53;
+  std::unique_ptr<cxx::ClassLayout> value48;
   if (in.boolean()) {
-    value53 = std::make_unique<cxx::ClassLayout>();
-    readcxxClassLayout(in, value53.get());
+    value48 = std::make_unique<cxx::ClassLayout>();
+    readcxxClassLayout(in, value48.get());
   }
-  self->setLayout(std::move(std::move(value53)));
+  self->setLayout(std::move(std::move(value48)));
   // ::cxx::ClassSymbol::vtableLayout_
-  std::unique_ptr<cxx::VTableLayout> value54;
+  std::unique_ptr<cxx::VTableLayout> value49;
   if (in.boolean()) {
-    value54 = std::make_unique<cxx::VTableLayout>();
-    readcxxVTableLayout(in, value54.get());
+    value49 = std::make_unique<cxx::VTableLayout>();
+    readcxxVTableLayout(in, value49.get());
   }
-  self->setVTableLayout(std::move(std::move(value54)));
+  self->setVTableLayout(std::move(std::move(value49)));
   // ::cxx::ClassSymbol::selectedDestructor_
-  cxx::FunctionSymbol* value55 =
+  cxx::FunctionSymbol* value50 =
       symbol_cast<FunctionSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setSelectedDestructor(std::move(value55));
+  self->setSelectedDestructor(std::move(value50));
   // ::cxx::ClassSymbol::capturedThisField_
-  cxx::FieldSymbol* value56 =
+  cxx::FieldSymbol* value51 =
       symbol_cast<FieldSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setCapturedThisField(std::move(value56));
+  self->setCapturedThisField(std::move(value51));
   // ::cxx::ClassSymbol::sizeInBytes_
-  int value57 = static_cast<int>(in.varI32());
-  self->setSizeInBytes(std::move(value57));
+  int value52 = static_cast<int>(in.varI32());
+  self->setSizeInBytes(std::move(value52));
   // ::cxx::ClassSymbol::alignment_
-  int value58 = static_cast<int>(in.varI32());
-  self->setAlignment(std::move(value58));
+  int value53 = static_cast<int>(in.varI32());
+  self->setAlignment(std::move(value53));
   // ::cxx::ClassSymbol::explicitAlignment_
-  int value59 = static_cast<int>(in.varI32());
-  self->setExplicitAlignment(std::move(value59));
+  int value54 = static_cast<int>(in.varI32());
+  self->setExplicitAlignment(std::move(value54));
   // ::cxx::ClassSymbol::packAlignment_
-  int value60 = static_cast<int>(in.varI32());
-  self->setPackAlignment(std::move(value60));
+  int value55 = static_cast<int>(in.varI32());
+  self->setPackAlignment(std::move(value55));
   // ::cxx::ClassSymbol::isUnion_
-  unsigned int value61 = static_cast<unsigned int>(in.varU32());
-  self->setIsUnion(std::move(value61));
+  unsigned int value56 = static_cast<unsigned int>(in.varU32());
+  self->setIsUnion(std::move(value56));
   // ::cxx::ClassSymbol::isFinal_
-  unsigned int value62 = static_cast<unsigned int>(in.varU32());
-  self->setFinal(std::move(value62));
+  unsigned int value57 = static_cast<unsigned int>(in.varU32());
+  self->setFinal(std::move(value57));
   // ::cxx::ClassSymbol::isComplete_
-  unsigned int value63 = static_cast<unsigned int>(in.varU32());
-  self->setComplete(std::move(value63));
+  unsigned int value58 = static_cast<unsigned int>(in.varU32());
+  self->setComplete(std::move(value58));
   // ::cxx::ClassSymbol::isFriend_
-  unsigned int value64 = static_cast<unsigned int>(in.varU32());
-  self->setFriend(std::move(value64));
-  // ::cxx::ClassSymbol::isAccessControlDisabled_
-  unsigned int value65 = static_cast<unsigned int>(in.varU32());
-  self->setAccessControlDisabled(std::move(value65));
+  unsigned int value59 = static_cast<unsigned int>(in.varU32());
+  self->setFriend(std::move(value59));
+  // ::cxx::ClassSymbol::hasNonDependentFriendDeclaration_
+  unsigned int value60 = static_cast<unsigned int>(in.varU32());
+  self->setHasNonDependentFriendDeclaration(std::move(value60));
   // ::cxx::ClassSymbol::isPolymorphic_
-  unsigned int value66 = static_cast<unsigned int>(in.varU32());
-  self->setPolymorphic(std::move(value66));
+  unsigned int value61 = static_cast<unsigned int>(in.varU32());
+  self->setPolymorphic(std::move(value61));
   // ::cxx::ClassSymbol::isAbstract_
-  unsigned int value67 = static_cast<unsigned int>(in.varU32());
-  self->setAbstract(std::move(value67));
+  unsigned int value62 = static_cast<unsigned int>(in.varU32());
+  self->setAbstract(std::move(value62));
   // ::cxx::ClassSymbol::hasVirtualDestructor_
-  unsigned int value68 = static_cast<unsigned int>(in.varU32());
-  self->setHasVirtualDestructor(std::move(value68));
+  unsigned int value63 = static_cast<unsigned int>(in.varU32());
+  self->setHasVirtualDestructor(std::move(value63));
   // ::cxx::ClassSymbol::isClosureType_
-  unsigned int value69 = static_cast<unsigned int>(in.varU32());
-  self->setIsClosureType(std::move(value69));
+  unsigned int value64 = static_cast<unsigned int>(in.varU32());
+  self->setIsClosureType(std::move(value64));
   // ::cxx::ClassSymbol::hasLambdaCapture_
-  unsigned int value70 = static_cast<unsigned int>(in.varU32());
-  self->setHasLambdaCapture(std::move(value70));
+  unsigned int value65 = static_cast<unsigned int>(in.varU32());
+  self->setHasLambdaCapture(std::move(value65));
   // ::cxx::ClassSymbol::hasUserDeclaredConstructors_
-  unsigned int value71 = static_cast<unsigned int>(in.varU32());
-  self->setHasUserDeclaredConstructors(std::move(value71));
+  unsigned int value66 = static_cast<unsigned int>(in.varU32());
+  self->setHasUserDeclaredConstructors(std::move(value66));
   // ::cxx::ClassSymbol::isConstevalBlockClosure_
-  unsigned int value72 = static_cast<unsigned int>(in.varU32());
-  self->setConstevalBlockClosure(std::move(value72));
+  unsigned int value67 = static_cast<unsigned int>(in.varU32());
+  self->setConstevalBlockClosure(std::move(value67));
 }
 
 void SemanticDecoder::readSymbolEnumSymbol(
@@ -10822,174 +10796,148 @@ void SemanticDecoder::readSymbolFunctionSymbol(
   for (auto&& element42 : value38) {
     self->addOverriddenFunction(element42);
   }
-  // ::cxx::FunctionSymbol::befriendingClasses_
-  std::vector<cxx::ClassSymbol*> value43;
-  {
-    const auto count44 = in.varCount(1);
-    for (std::uint32_t i45 = 0; ok() && i45 < count44; ++i45) {
-      cxx::ClassSymbol* element46 =
-          symbol_cast<ClassSymbol>(symbolAt(SymbolRef{in.varU32()}));
-      value43.push_back(std::move(element46));
-    }
-  }
-  for (auto&& element47 : value43) {
-    self->addBefriendingClass(element47);
-  }
-  // ::cxx::FunctionSymbol::templateFriendships_
-  std::vector<cxx::TemplateFriendship> value48;
-  {
-    const auto count49 = in.varCount(1);
-    for (std::uint32_t i50 = 0; ok() && i50 < count49; ++i50) {
-      cxx::TemplateFriendship element51{};
-      readcxxTemplateFriendship(in, &element51);
-      value48.push_back(std::move(element51));
-    }
-  }
-  for (auto&& element52 : value48) {
-    self->addBefriendingClass(element52.befriendingClass, element52.arguments);
-  }
   // ::cxx::FunctionSymbol::vtableSlotIndex_
-  int value53 = static_cast<int>(in.varI32());
-  self->setVtableSlotIndex(std::move(value53));
+  int value43 = static_cast<int>(in.varI32());
+  self->setVtableSlotIndex(std::move(value43));
   // ::cxx::FunctionSymbol::constructorPriority_
-  std::optional<unsigned int> value54;
+  std::optional<unsigned int> value44;
   if (in.boolean()) {
-    unsigned int value55 = static_cast<unsigned int>(in.varU32());
-    value54 = std::move(value55);
+    unsigned int value45 = static_cast<unsigned int>(in.varU32());
+    value44 = std::move(value45);
   }
-  self->setConstructorPriority(std::move(value54));
+  self->setConstructorPriority(std::move(value44));
   // ::cxx::FunctionSymbol::destructorPriority_
-  std::optional<unsigned int> value56;
+  std::optional<unsigned int> value46;
   if (in.boolean()) {
-    unsigned int value57 = static_cast<unsigned int>(in.varU32());
-    value56 = std::move(value57);
+    unsigned int value47 = static_cast<unsigned int>(in.varU32());
+    value46 = std::move(value47);
   }
-  self->setDestructorPriority(std::move(value56));
+  self->setDestructorPriority(std::move(value46));
   // ::cxx::FunctionSymbol::kernelWorkgroupSize_
-  std::optional<cxx::KernelWorkgroupSize> value58;
+  std::optional<cxx::KernelWorkgroupSize> value48;
   if (in.boolean()) {
-    cxx::KernelWorkgroupSize value59{};
-    readcxxKernelWorkgroupSize(in, &value59);
-    value58 = std::move(value59);
+    cxx::KernelWorkgroupSize value49{};
+    readcxxKernelWorkgroupSize(in, &value49);
+    value48 = std::move(value49);
   }
-  self->setKernelWorkgroupSize(std::move(value58));
+  self->setKernelWorkgroupSize(std::move(value48));
   // ::cxx::FunctionSymbol::externalName_
-  const cxx::Identifier* value60 = identifierAt(StringRef{in.varU32()});
-  self->setExternalName(std::move(value60));
+  const cxx::Identifier* value50 = identifierAt(StringRef{in.varU32()});
+  self->setExternalName(std::move(value50));
   // ::cxx::FunctionSymbol::aliasName_
-  const cxx::Identifier* value61 = identifierAt(StringRef{in.varU32()});
-  self->setAliasName(std::move(value61));
+  const cxx::Identifier* value51 = identifierAt(StringRef{in.varU32()});
+  self->setAliasName(std::move(value51));
   // ::cxx::FunctionSymbol::importModule_
-  const cxx::Identifier* value62 = identifierAt(StringRef{in.varU32()});
-  self->setImportModule(std::move(value62));
+  const cxx::Identifier* value52 = identifierAt(StringRef{in.varU32()});
+  self->setImportModule(std::move(value52));
   // ::cxx::FunctionSymbol::importName_
-  const cxx::Identifier* value63 = identifierAt(StringRef{in.varU32()});
-  self->setImportName(std::move(value63));
+  const cxx::Identifier* value53 = identifierAt(StringRef{in.varU32()});
+  self->setImportName(std::move(value53));
   // ::cxx::FunctionSymbol::exportName_
-  const cxx::Identifier* value64 = identifierAt(StringRef{in.varU32()});
-  self->setExportName(std::move(value64));
+  const cxx::Identifier* value54 = identifierAt(StringRef{in.varU32()});
+  self->setExportName(std::move(value54));
   // ::cxx::FunctionSymbol::trailingRequiresClause_
-  cxx::RequiresClauseAST* value65 =
+  cxx::RequiresClauseAST* value55 =
       ast_cast<RequiresClauseAST>(astAt(AstRef{in.varU32()}));
-  self->setTrailingRequiresClause(std::move(value65));
+  self->setTrailingRequiresClause(std::move(value55));
   // ::cxx::FunctionSymbol::enableIfConditions_
-  std::remove_cvref_t<decltype(self->enableIfConditions())> value66;
+  std::remove_cvref_t<decltype(self->enableIfConditions())> value56;
   {
-    const auto count67 = in.varCount(1);
-    for (std::uint32_t i68 = 0; ok() && i68 < count67; ++i68) {
-      decltype(value66)::value_type element69 =
+    const auto count57 = in.varCount(1);
+    for (std::uint32_t i58 = 0; ok() && i58 < count57; ++i58) {
+      decltype(value56)::value_type element59 =
           ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
-      value66.push_back(std::move(element69));
+      value56.push_back(std::move(element59));
     }
   }
-  self->setEnableIfConditions(std::move(value66));
+  self->setEnableIfConditions(std::move(value56));
   // ::cxx::FunctionSymbol::builtinKind_
   static_assert(static_cast<std::uint32_t>(
                     ::cxx::BuiltinFunctionKind::T___SYNC_XOR_AND_FETCH) +
                     1 ==
                 519);
-  ::cxx::BuiltinFunctionKind value70 =
+  ::cxx::BuiltinFunctionKind value60 =
       static_cast<::cxx::BuiltinFunctionKind>(readEnum(in, 519));
-  self->setBuiltinKind(std::move(value70));
+  self->setBuiltinKind(std::move(value60));
   // ::cxx::FunctionSymbol::isDefined_
-  unsigned int value71 = static_cast<unsigned int>(in.varU32());
-  self->setDefined(std::move(value71));
+  unsigned int value61 = static_cast<unsigned int>(in.varU32());
+  self->setDefined(std::move(value61));
   // ::cxx::FunctionSymbol::isStatic_
-  unsigned int value72 = static_cast<unsigned int>(in.varU32());
-  self->setStatic(std::move(value72));
+  unsigned int value62 = static_cast<unsigned int>(in.varU32());
+  self->setStatic(std::move(value62));
   // ::cxx::FunctionSymbol::isExtern_
-  unsigned int value73 = static_cast<unsigned int>(in.varU32());
-  self->setExtern(std::move(value73));
+  unsigned int value63 = static_cast<unsigned int>(in.varU32());
+  self->setExtern(std::move(value63));
   // ::cxx::FunctionSymbol::isFriend_
-  unsigned int value74 = static_cast<unsigned int>(in.varU32());
-  self->setFriend(std::move(value74));
+  unsigned int value64 = static_cast<unsigned int>(in.varU32());
+  self->setFriend(std::move(value64));
   // ::cxx::FunctionSymbol::isConstexpr_
-  unsigned int value75 = static_cast<unsigned int>(in.varU32());
-  self->setConstexpr(std::move(value75));
+  unsigned int value65 = static_cast<unsigned int>(in.varU32());
+  self->setConstexpr(std::move(value65));
   // ::cxx::FunctionSymbol::isConsteval_
-  unsigned int value76 = static_cast<unsigned int>(in.varU32());
-  self->setConsteval(std::move(value76));
+  unsigned int value66 = static_cast<unsigned int>(in.varU32());
+  self->setConsteval(std::move(value66));
   // ::cxx::FunctionSymbol::isInline_
-  unsigned int value77 = static_cast<unsigned int>(in.varU32());
-  self->setInline(std::move(value77));
+  unsigned int value67 = static_cast<unsigned int>(in.varU32());
+  self->setInline(std::move(value67));
   // ::cxx::FunctionSymbol::isVirtual_
-  unsigned int value78 = static_cast<unsigned int>(in.varU32());
-  self->setVirtual(std::move(value78));
+  unsigned int value68 = static_cast<unsigned int>(in.varU32());
+  self->setVirtual(std::move(value68));
   // ::cxx::FunctionSymbol::isExplicit_
-  unsigned int value79 = static_cast<unsigned int>(in.varU32());
-  self->setExplicit(std::move(value79));
+  unsigned int value69 = static_cast<unsigned int>(in.varU32());
+  self->setExplicit(std::move(value69));
   // ::cxx::FunctionSymbol::isDeleted_
-  unsigned int value80 = static_cast<unsigned int>(in.varU32());
-  self->setDeleted(std::move(value80));
+  unsigned int value70 = static_cast<unsigned int>(in.varU32());
+  self->setDeleted(std::move(value70));
   // ::cxx::FunctionSymbol::isDefaulted_
-  unsigned int value81 = static_cast<unsigned int>(in.varU32());
-  self->setDefaulted(std::move(value81));
+  unsigned int value71 = static_cast<unsigned int>(in.varU32());
+  self->setDefaulted(std::move(value71));
   // ::cxx::FunctionSymbol::isPure_
-  unsigned int value82 = static_cast<unsigned int>(in.varU32());
-  self->setPure(std::move(value82));
+  unsigned int value72 = static_cast<unsigned int>(in.varU32());
+  self->setPure(std::move(value72));
   // ::cxx::FunctionSymbol::hasCLinkage_
-  unsigned int value83 = static_cast<unsigned int>(in.varU32());
-  self->setLanguageLinkage(std::move(value83) ? LanguageKind::kC
+  unsigned int value73 = static_cast<unsigned int>(in.varU32());
+  self->setLanguageLinkage(std::move(value73) ? LanguageKind::kC
                                               : LanguageKind::kCXX);
   // ::cxx::FunctionSymbol::isOverride_
-  unsigned int value84 = static_cast<unsigned int>(in.varU32());
-  self->setOverride(std::move(value84));
+  unsigned int value74 = static_cast<unsigned int>(in.varU32());
+  self->setOverride(std::move(value74));
   // ::cxx::FunctionSymbol::isFinal_
-  unsigned int value85 = static_cast<unsigned int>(in.varU32());
-  self->setFinal(std::move(value85));
+  unsigned int value75 = static_cast<unsigned int>(in.varU32());
+  self->setFinal(std::move(value75));
   // ::cxx::FunctionSymbol::hasNoPrototype_
-  unsigned int value86 = static_cast<unsigned int>(in.varU32());
-  self->setNoPrototype(std::move(value86));
+  unsigned int value76 = static_cast<unsigned int>(in.varU32());
+  self->setNoPrototype(std::move(value76));
   // ::cxx::FunctionSymbol::hasHiddenVisibility_
-  unsigned int value87 = static_cast<unsigned int>(in.varU32());
-  self->setHiddenVisibility(std::move(value87));
+  unsigned int value77 = static_cast<unsigned int>(in.varU32());
+  self->setHiddenVisibility(std::move(value77));
   // ::cxx::FunctionSymbol::hasExceptionSpecifier_
-  unsigned int value88 = static_cast<unsigned int>(in.varU32());
-  self->setExceptionSpecifier(std::move(value88));
+  unsigned int value78 = static_cast<unsigned int>(in.varU32());
+  self->setExceptionSpecifier(std::move(value78));
   // ::cxx::FunctionSymbol::isDefinitionRequired_
-  unsigned int value89 = static_cast<unsigned int>(in.varU32());
-  self->setDefinitionRequired(std::move(value89));
+  unsigned int value79 = static_cast<unsigned int>(in.varU32());
+  self->setDefinitionRequired(std::move(value79));
   // ::cxx::FunctionSymbol::hasExplicitObjectParameter_
-  unsigned int value90 = static_cast<unsigned int>(in.varU32());
-  self->setExplicitObjectParameter(std::move(value90));
+  unsigned int value80 = static_cast<unsigned int>(in.varU32());
+  self->setExplicitObjectParameter(std::move(value80));
   // ::cxx::FunctionSymbol::isNoReturn_
-  unsigned int value91 = static_cast<unsigned int>(in.varU32());
-  self->setNoReturn(std::move(value91));
+  unsigned int value81 = static_cast<unsigned int>(in.varU32());
+  self->setNoReturn(std::move(value81));
   // ::cxx::FunctionSymbol::hasFriendDefaultArgument_
-  unsigned int value92 = static_cast<unsigned int>(in.varU32());
-  self->setFriendDefaultArgument(std::move(value92));
+  unsigned int value82 = static_cast<unsigned int>(in.varU32());
+  self->setFriendDefaultArgument(std::move(value82));
   // ::cxx::FunctionSymbol::hasFriendDefaultTemplateArgument_
-  unsigned int value93 = static_cast<unsigned int>(in.varU32());
-  self->setFriendDefaultTemplateArgument(std::move(value93));
+  unsigned int value83 = static_cast<unsigned int>(in.varU32());
+  self->setFriendDefaultTemplateArgument(std::move(value83));
   // ::cxx::FunctionSymbol::hasDeferredImplicitExceptionSpecification_
-  unsigned int value94 = static_cast<unsigned int>(in.varU32());
-  self->setDeferredImplicitExceptionSpecification(std::move(value94));
+  unsigned int value84 = static_cast<unsigned int>(in.varU32());
+  self->setDeferredImplicitExceptionSpecification(std::move(value84));
   // ::cxx::FunctionSymbol::hasDeferredDeletion_
-  unsigned int value95 = static_cast<unsigned int>(in.varU32());
-  self->setDeferredDeletion(std::move(value95));
+  unsigned int value85 = static_cast<unsigned int>(in.varU32());
+  self->setDeferredDeletion(std::move(value85));
   // ::cxx::FunctionSymbol::isImplicitlyDeclared_
-  unsigned int value96 = static_cast<unsigned int>(in.varU32());
-  self->setImplicitlyDeclared(std::move(value96));
+  unsigned int value86 = static_cast<unsigned int>(in.varU32());
+  self->setImplicitlyDeclared(std::move(value86));
 }
 
 void SemanticDecoder::readSymbolTypeAliasSymbol(
@@ -17504,23 +17452,31 @@ void SemanticDecoder::readcxxInstantiationError(
   self->severity = std::move(value3);
 }
 
-void SemanticDecoder::readcxxTemplateFriendship(
-    [[maybe_unused]] ByteReader& in,
-    [[maybe_unused]] cxx::TemplateFriendship* self) {
-  // ::cxx::TemplateFriendship::arguments
-  decltype(self->arguments) value1;
+void SemanticDecoder::readcxxFriend([[maybe_unused]] ByteReader& in,
+                                    [[maybe_unused]] cxx::Friend* self) {
+  // ::cxx::Friend::symbol
+  cxx::Symbol* value1 = symbolAt(SymbolRef{in.varU32()});
+  self->symbol = std::move(value1);
+  // ::cxx::Friend::templateArguments
+  decltype(self->templateArguments) value2;
   {
-    const auto count2 = in.varCount(1);
-    for (std::uint32_t i3 = 0; ok() && i3 < count2; ++i3) {
-      decltype(value1)::value_type element4 = readTemplateArgument(in);
-      value1.push_back(std::move(element4));
+    const auto count3 = in.varCount(1);
+    for (std::uint32_t i4 = 0; ok() && i4 < count3; ++i4) {
+      decltype(value2)::value_type element5 = readTemplateArgument(in);
+      value2.push_back(std::move(element5));
     }
   }
-  self->arguments = std::move(value1);
-  // ::cxx::TemplateFriendship::befriendingClass
-  cxx::ClassSymbol* value5 =
-      symbol_cast<ClassSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->befriendingClass = std::move(value5);
+  self->templateArguments = std::move(value2);
+  // ::cxx::Friend::memberName
+  const cxx::Name* value6 = nameAt(NameRef{in.varU32()});
+  self->memberName = std::move(value6);
+  // ::cxx::Friend::kind
+  static_assert(
+      static_cast<std::uint32_t>(::cxx::FriendKind::kDependentMemberFunction) +
+          1 ==
+      4);
+  ::cxx::FriendKind value7 = static_cast<::cxx::FriendKind>(readEnum(in, 4));
+  self->kind = std::move(value7);
 }
 
 void SemanticDecoder::readcxxClassLayout(

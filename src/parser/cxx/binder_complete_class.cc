@@ -117,9 +117,7 @@ class ImplicitDefinitionScope {
 
 [[nodiscard]] static auto isFriendDeclaredIn(FunctionSymbol* function,
                                              ClassSymbol* classSymbol) -> bool {
-  auto canonical = function->canonical();
-  if (!canonical->isFriend()) return false;
-  return std::ranges::contains(canonical->befriendingClasses(), classSymbol);
+  return function->canonical()->isFriend() && classSymbol->hasFriend(function);
 }
 
 [[nodiscard]] static auto virtualBasesInInheritanceGraphOrder(
@@ -1178,9 +1176,20 @@ void Binder::checkDefaultedFunction(FunctionSymbol* fn) {
   auto type = type_cast<FunctionType>(fn->type());
   if (!type) return;
 
-  std::span<ClassSymbol* const> classes = fn->canonical()->befriendingClasses();
+  std::vector<ClassSymbol*> classes;
   auto memberClass = symbol_cast<ClassSymbol>(fn->parent());
-  if (memberClass) classes = std::span{&memberClass, 1};
+  if (memberClass && !fn->isFriend()) {
+    classes.push_back(memberClass);
+  } else {
+    for (auto decl : fn->canonical()->declarations()) {
+      if (!decl->isFriend()) continue;
+      auto befriending = symbol_cast<ClassSymbol>(decl->parent());
+      if (!befriending) continue;
+      befriending = befriending->resolvedDefinition();
+      if (!std::ranges::contains(classes, befriending))
+        classes.push_back(befriending);
+    }
+  }
 
   if (classes.empty() || fn->isStatic()) {
     error(fn->location(),
@@ -1499,7 +1508,7 @@ auto Binder::CompleteClass::declareImplicitEqualityOperator(
 
   if (equality->isFriend()) {
     equality->setHidden(true);
-    equality->addBefriendingClass(classSymbol);
+    classSymbol->canonical()->addFriend(Friend{equality});
     auto enclosingNamespace = classSymbol->enclosingNamespace();
     if (enclosingNamespace) {
       binder

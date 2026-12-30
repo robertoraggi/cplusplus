@@ -841,12 +841,14 @@ auto Substitution::CollectRawTemplateArgument::operator()(
         }
       }
       return NonTypeArgumentValue{.type = expression->type,
-                                  .initializer = expression};
+                                  .initializer = expression,
+                                  .evaluationScope = ast->evaluationScope};
     }
 
     if (subst.valueDependsOnParameterType(expression)) {
       return NonTypeArgumentValue{.type = expression->type,
-                                  .initializer = expression};
+                                  .initializer = expression,
+                                  .evaluationScope = ast->evaluationScope};
     }
 
     subst.maybeReportInvalidConstantExpression(loc);
@@ -862,6 +864,7 @@ auto Substitution::CollectRawTemplateArgument::operator()(
 
   return NonTypeArgumentValue{.type = argumentType,
                               .initializer = expression,
+                              .evaluationScope = ast->evaluationScope,
                               .isConstexpr = true,
                               .value = value};
 }
@@ -1440,7 +1443,9 @@ void Substitution::bindReferenceArgument(NonTypeArgumentValue& argument,
 
   auto expression = argument.initializer;
   auto converted = expression;
-  if (!TypeChecker{unit_}.implicit_conversion(converted, targetType)) return;
+  TypeChecker checker{unit_};
+  if (argument.evaluationScope) checker.setScope(argument.evaluationScope);
+  if (!checker.implicit_conversion(converted, targetType)) return;
   if (!isConvertedConstantSequence(converted, unit_->typeTraits())) return;
 
   auto address = ASTInterpreter{unit_}.evaluateAddress(converted);
@@ -1482,6 +1487,8 @@ void Substitution::convertNonTypeArgument(NonTypeArgumentValue& argument,
         expression->type);
 
   StandardConversion conversions{unit_};
+  if (argument.evaluationScope)
+    conversions.setAccessingScope(argument.evaluationScope);
   auto converted =
       conversions.convertedConstantExpression(expression, targetType);
   if (!converted) {

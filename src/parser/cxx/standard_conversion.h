@@ -402,7 +402,11 @@ class StandardConversion {
 
   void applyResolvedFunction(ExpressionAST* expr, FunctionSymbol* function);
 
-  void setResolvedFunction(ExpressionAST* expr, FunctionSymbol* function);
+  void setResolvedFunction(ExpressionAST* expr, FunctionSymbol* function,
+                           bool takesAddress = false);
+
+  void checkResolvedFunctionAccess(ExpressionAST* expr,
+                                   FunctionSymbol* function, bool takesAddress);
 
   [[nodiscard]] auto pointeeClassAdjustment(const Type* sourceType,
                                             const Type* targetType)
