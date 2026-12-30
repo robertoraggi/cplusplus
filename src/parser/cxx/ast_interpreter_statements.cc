@@ -106,7 +106,7 @@ struct ASTInterpreter::ExceptionDeclarationVisitor {
 
 auto ASTInterpreter::statement(StatementAST* ast) -> StatementResult {
   if (!ast) return {};
-  if (!tick()) return {};
+  if (!ast_cast<CompoundStatementAST>(ast) && !tick()) return {};
   return visit(StatementVisitor{*this}, ast);
 }
 
@@ -345,11 +345,8 @@ auto ASTInterpreter::StatementVisitor::runLoopIteration(
   if (result.flow == ControlFlow::kBreak) return result;
   if (result.flow == ControlFlow::kReturn) return result;
 
-  if (expression && !interp.discardedValue(expression)) {
-    interp.aborted_ = true;
-    return {};
-  }
-
+  FullExpressionScope fullExpression{interp};
+  if (expression && !interp.discardedValue(expression)) interp.aborted_ = true;
   return {};
 }
 

@@ -1511,8 +1511,7 @@ auto ASTInterpreter::nominatesSubobject(ExpressionAST* ast) const -> bool {
 
 auto ASTInterpreter::discardedValue(ExpressionAST* ast)
     -> std::optional<ConstValue> {
-  if (is_prvalue(ast) && traits.is_class_or_union(ast->type) &&
-      !traits.has_trivial_destructor(ast->type)) {
+  if (is_prvalue(ast) && traits.is_class_or_union(ast->type)) {
     if (!materialize(ast)) return std::nullopt;
     return ConstValue{ConstInt{std::intmax_t{0}}};
   }
@@ -2354,8 +2353,8 @@ auto ASTInterpreter::evaluateSubscriptOperatorCall(
     address = std::move(designated.address);
   } else if (function->hasExplicitObjectParameter()) {
     arguments.push_back(ast->baseExpression);
-  } else {
-    if (!expression(ast->baseExpression)) return {};
+  } else if (!discardedValue(ast->baseExpression)) {
+    return {};
   }
   for (auto argument : ListView{ast->expressionList})
     arguments.push_back(argument);
@@ -3115,7 +3114,8 @@ auto ASTInterpreter::newInitializer(NewInitializerAST* ast)
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
     CharLiteralExpressionAST* ast) -> ExpressionResult {
-  if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
+  if (ast->literalOperatorCall)
+    return interp.expression(ast->literalOperatorCall, destination);
   return ConstValue(ast->literal->charValue());
 }
 
@@ -3137,7 +3137,8 @@ auto ASTInterpreter::ExpressionVisitor::imaginaryConstant(
 
 auto ASTInterpreter::ExpressionVisitor::operator()(IntLiteralExpressionAST* ast)
     -> ExpressionResult {
-  if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
+  if (ast->literalOperatorCall)
+    return interp.expression(ast->literalOperatorCall, destination);
 
   auto valueOfType = [&](const Type* type) -> ExpressionResult {
     const auto value =
@@ -3164,7 +3165,8 @@ auto ASTInterpreter::ExpressionVisitor::operator()(IntLiteralExpressionAST* ast)
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
     FloatLiteralExpressionAST* ast) -> ExpressionResult {
-  if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
+  if (ast->literalOperatorCall)
+    return interp.expression(ast->literalOperatorCall, destination);
 
   auto valueOfType = [&](const Type* type) -> ExpressionResult {
     auto format = memoryLayout()->floatingPointFormat(type);
@@ -3194,7 +3196,8 @@ auto ASTInterpreter::ExpressionVisitor::operator()(
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
     UserDefinedStringLiteralExpressionAST* ast) -> ExpressionResult {
-  if (ast->literalOperatorCall) return evaluate(ast->literalOperatorCall);
+  if (ast->literalOperatorCall)
+    return interp.expression(ast->literalOperatorCall, destination);
   return ConstValue(ast->literal);
 }
 
@@ -3223,7 +3226,7 @@ auto ASTInterpreter::ExpressionVisitor::operator()(
     GenericSelectionExpressionAST* ast) -> ExpressionResult {
   auto selected = getGenericSelectionExpression(ast);
   if (!selected) return std::nullopt;
-  return interp.expression(selected);
+  return interp.expression(selected, destination);
 }
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
@@ -5106,7 +5109,8 @@ auto ASTInterpreter::ExpressionVisitor::applyVectorUnaryOp(
 auto ASTInterpreter::ExpressionVisitor::operator()(
     ThreeWayComparisonExpressionAST* ast) -> ExpressionResult {
   if (!ast->comparison) return std::nullopt;
-  if (ast->comparison->symbol) return evaluate(ast->comparison);
+  if (ast->comparison->symbol)
+    return interp.expression(ast->comparison, destination);
 
   auto left = evaluate(ast->comparison->leftExpression);
   if (!left) return std::nullopt;
@@ -5817,9 +5821,13 @@ auto ASTInterpreter::ExpressionVisitor::arrayValue(BracedInitListAST* ast,
           interp.traits, type, singleInitializerClause(ast)))
     return interp.stringLiteralArray(type, stringInit->literal->literal);
 
-  auto zero = interp.zeroInitialize(type);
-  if (!zero) return std::nullopt;
-  auto list = std::get<std::shared_ptr<InitializerList>>(*zero);
+  auto list = std::make_shared<InitializerList>();
+  if (auto zero = interp.zeroInitialize(type)) {
+    list = std::get<std::shared_ptr<InitializerList>>(*zero);
+  } else {
+    list->setSize(type->size());
+    list->setFiller({IndeterminateValue{}, elementType});
+  }
   if (destination) {
     auto slot = interp.addressSlot(*destination, 0, type);
     if (!slot) return std::nullopt;

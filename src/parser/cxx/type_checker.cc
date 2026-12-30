@@ -7855,11 +7855,16 @@ void TypeChecker::Visitor::CheckConditionalExpression::convertClassOperands() {
       const Type* referenceType = traits.add_lvalue_reference(targetType);
       if (target->valueCategory == ValueCategory::kXValue)
         referenceType = traits.add_rvalue_reference(targetType);
-      if (is_glvalue(source)) {
-        auto conversion =
-            resolution.computeImplicitConversionSequence(source, referenceType);
-        if (conversion && conversion.binding.isDirect) return conversion;
+      auto conversion =
+          resolution.computeImplicitConversionSequence(source, referenceType);
+      auto bindsToGlvalue =
+          is_glvalue(source) || target->valueCategory == ValueCategory::kXValue;
+      if (auto function = conversion.udc.function) {
+        auto type = type_cast<FunctionType>(function->type());
+        bindsToGlvalue = type && traits.is_reference(type->returnType());
       }
+      if (conversion && conversion.binding.isDirect && bindsToGlvalue)
+        return conversion;
       if (!hasClassOperand) return ImplicitConversionSequence{};
     }
     if (sameUnqualifiedType) {

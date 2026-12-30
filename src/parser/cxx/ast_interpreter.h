@@ -186,11 +186,11 @@ class ASTInterpreter {
 
   static constexpr int kMaxDepth = 512;
 
-  static constexpr std::uint64_t kMaxSteps = 1'000'000;
+  static constexpr std::uint64_t kMaxFullExpressions = 1'048'576;
 
   [[nodiscard]] auto tick() -> bool {
     if (aborted_) return false;
-    if (++steps_ > kMaxSteps) {
+    if (++fullExpressions_ > kMaxFullExpressions) {
       aborted_ = true;
       return false;
     }
@@ -1157,7 +1157,7 @@ class ASTInterpreter {
   std::vector<FieldSymbol*> fieldsUnderEvaluation_;
   int depth_ = 0;
 
-  std::uint64_t steps_ = 0;
+  std::uint64_t fullExpressions_ = 0;
   bool aborted_ = false;
   bool folding_ = false;
   bool nominatesUnionMembers_ = false;

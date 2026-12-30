@@ -644,7 +644,9 @@ void InitDeclaratorChecker::recordConstantInitializer(
   auto target = temporary
                     ? materializedTemporaryInitializer(ctx.traits, initializer)
                     : constantExpressionTarget(initializer);
-  if (!target && !ctx.traits.is_reference(var->type())) target = &initializer;
+  const auto initializesObject =
+      array || (!target && !ctx.traits.is_reference(var->type()));
+  if (!target && initializesObject) target = &initializer;
   if (!target || !*target) return;
   auto folded = ast_cast<ConstExpressionAST>(*target);
   const auto constantObject = ctx.isCxx() &&
@@ -656,7 +658,7 @@ void InitDeclaratorChecker::recordConstantInitializer(
   if (!temporary && ctx.traits.is_reference(var->type()))
     (void)StandardConversion{ctx.unit}.temporaryMaterialization(expression);
   auto value = temporary ? *temporary->constValue() : *var->constValue();
-  if (!array && is_glvalue(expression) &&
+  if (!initializesObject && is_glvalue(expression) &&
       !ctx.traits.is_reference(var->type())) {
     auto interpreter = ASTInterpreter{ctx.unit, ctx.checker.scope()};
     auto address = interpreter.evaluateAddress(expression);
@@ -670,10 +672,10 @@ void InitDeclaratorChecker::recordConstantInitializer(
   auto constant = ConstExpressionAST::create(ctx.unit->arena());
   constant->expression = origin;
   constant->constValue = ctx.unit->arena()->make<ConstValue>(std::move(value));
-  constant->type =
-      array ? typeDeducer.initializedArrayType(var) : expression->type;
-  constant->valueCategory =
-      array ? ValueCategory::kPrValue : expression->valueCategory;
+  constant->type = initializesObject ? typeDeducer.initializedArrayType(var)
+                                     : expression->type;
+  constant->valueCategory = initializesObject ? ValueCategory::kPrValue
+                                              : expression->valueCategory;
   if (ctx.traits.has_manifestly_constant_evaluated_initializer(var)) {
     constant->evaluationScope = ctx.checker.scope();
     constant->evaluationKind =

@@ -196,6 +196,9 @@ class StandardConversion {
   [[nodiscard]] auto isNullPointerConstant(ExpressionAST* expr) const -> bool;
 
   void foldConstantRead(ExpressionAST*& expression);
+  void foldStaticMemberRead(ExpressionAST*& expression,
+                            ImplicitCastExpressionAST* read,
+                            MemberExpressionAST* member);
   void foldConstantReference(ExpressionAST*& expression);
   [[nodiscard]] auto readsConstantVariable(ImplicitCastExpressionAST* read,
                                            Symbol* variable) -> bool;

@@ -436,39 +436,48 @@ void StandardConversion::foldConstantRead(ExpressionAST*& expression) {
     return;
   }
 
-  Symbol* variable = nullptr;
-  MemberExpressionAST* member = nullptr;
-  if (auto id = ast_cast<IdExpressionAST>(operand)) {
-    variable = id->symbol;
-  } else {
-    member = ast_cast<MemberExpressionAST>(operand);
-    if (member && symbol_cast<FieldSymbol>(member->symbol) &&
-        symbol_cast<FieldSymbol>(member->symbol)->isStatic())
-      variable = member->symbol;
+  if (auto member = ast_cast<MemberExpressionAST>(operand)) {
+    foldStaticMemberRead(expression, cast, member);
+    return;
   }
 
-  if (!readsConstantVariable(cast, variable)) return;
+  auto id = ast_cast<IdExpressionAST>(operand);
+  if (!id || !readsConstantVariable(cast, id->symbol)) return;
 
-  auto interp = ASTInterpreter{unit_};
-  if (auto value = interp.evaluate(cast)) {
-    auto constExpression = ConstExpressionAST::create(arena_);
-    constExpression->expression = cast;
-    constExpression->constValue =
-        unit_->arena()->make<ConstValue>(std::move(*value));
-    constExpression->type = cast->type;
-    constExpression->valueCategory = cast->valueCategory;
-    expression = constExpression;
+  auto value = ASTInterpreter{unit_}.evaluate(cast);
+  if (!value) return;
 
-    if (!member) return;
+  auto constExpression = ConstExpressionAST::create(arena_);
+  constExpression->expression = cast;
+  constExpression->constValue =
+      unit_->arena()->make<ConstValue>(std::move(*value));
+  constExpression->type = cast->type;
+  constExpression->valueCategory = cast->valueCategory;
+  expression = constExpression;
+}
 
-    auto comma = BinaryExpressionAST::create(arena_);
-    comma->leftExpression = member->baseExpression;
-    comma->rightExpression = constExpression;
-    comma->op = TokenKind::T_COMMA;
-    comma->type = constExpression->type;
-    comma->valueCategory = constExpression->valueCategory;
-    expression = comma;
-  }
+void StandardConversion::foldStaticMemberRead(ExpressionAST*& expression,
+                                              ImplicitCastExpressionAST* read,
+                                              MemberExpressionAST* member) {
+  auto field = symbol_cast<FieldSymbol>(member->symbol);
+  if (!field || !field->isStatic()) return;
+
+  auto id = IdExpressionAST::create(arena_);
+  id->unqualifiedId = member->unqualifiedId;
+  id->symbol = field;
+  id->type = member->type;
+  id->valueCategory = member->valueCategory;
+
+  auto value = readOfPotentialResult(read, id);
+  if (!ast_cast<ConstExpressionAST>(value)) return;
+
+  auto comma = BinaryExpressionAST::create(arena_);
+  comma->leftExpression = member->baseExpression;
+  comma->rightExpression = value;
+  comma->op = TokenKind::T_COMMA;
+  comma->type = value->type;
+  comma->valueCategory = value->valueCategory;
+  expression = comma;
 }
 
 auto StandardConversion::readOfPotentialResult(ImplicitCastExpressionAST* read,
