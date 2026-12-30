@@ -1784,9 +1784,7 @@ auto ASTInterpreter::evaluateConstructor(
 
   if (ctor->isDefaulted() && defaultedClass &&
       ast_cast<DefaultFunctionBodyAST>(body)) {
-    auto defaultConstructor = defaultedClass->defaultConstructor();
-    if (defaultConstructor &&
-        ctor->canonical() == defaultConstructor->canonical()) {
+    if (defaultedClass->isDefaultConstructor(ctor)) {
       auto obj = constructionObject(classType, destination, std::move(object));
       if (!obj) return std::nullopt;
       ++depth_;
@@ -1802,11 +1800,8 @@ auto ASTInterpreter::evaluateConstructor(
     auto classSymbol = defaultedClass;
     if (!classSymbol) return std::nullopt;
 
-    auto copy = classSymbol->copyConstructor();
-    auto move = classSymbol->moveConstructor();
-    auto canonical = ctor->canonical();
-    auto copiesObject = copy && canonical == copy->canonical();
-    if (move && canonical == move->canonical()) copiesObject = true;
+    const auto copiesObject = classSymbol->isCopyConstructor(ctor) ||
+                              classSymbol->isMoveConstructor(ctor);
     if (!copiesObject || args.size() != 1) return std::nullopt;
     auto source = std::get_if<std::shared_ptr<ConstObject>>(&args.front());
     if (!source || !*source) return std::nullopt;

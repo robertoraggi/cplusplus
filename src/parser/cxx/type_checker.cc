@@ -330,7 +330,7 @@ struct IsPotentiallyThrowing {
     auto cls = classType->definition();
     if (!cls || !cls->isComplete()) return true;
 
-    auto defaultConstructor = cls->defaultConstructor();
+    auto defaultConstructor = unit->typeTraits().select_constructor(cls, {});
     if (!defaultConstructor) return cls->hasUserDeclaredConstructors();
 
     return functionIsPotentiallyThrowing(defaultConstructor);

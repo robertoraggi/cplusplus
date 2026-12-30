@@ -1400,7 +1400,7 @@ struct DesignatedAccess {
     case WellKnownName::T_IS_UNSIGNED_TYPE:
       return traits.is_unsigned(type);
     case WellKnownName::T_IS_BOUNDED_ARRAY_TYPE:
-      return traits.is_bounded_array(type);
+      return traits.is_bounded_array(type) && !traits.is_zero_size_array(type);
     case WellKnownName::T_IS_UNBOUNDED_ARRAY_TYPE:
       return traits.is_unbounded_array(type);
     case WellKnownName::T_IS_SCOPED_ENUM_TYPE:
@@ -1420,7 +1420,7 @@ struct DesignatedAccess {
     case WellKnownName::T_IS_FLOATING_POINT_TYPE:
       return traits.is_floating_point(type);
     case WellKnownName::T_IS_ARRAY_TYPE:
-      return traits.is_array(type);
+      return traits.is_array(type) && !traits.is_zero_size_array(type);
     case WellKnownName::T_IS_POINTER_TYPE:
       return traits.is_pointer(type);
     case WellKnownName::T_IS_LVALUE_REFERENCE_TYPE:

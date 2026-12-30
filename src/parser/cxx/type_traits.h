@@ -125,6 +125,7 @@ class TypeTraits {
   [[nodiscard]] auto is_unsigned(const Type* type) const -> bool;
   [[nodiscard]] auto is_bounded_array(const Type* type) const -> bool;
   [[nodiscard]] auto is_unbounded_array(const Type* type) const -> bool;
+  [[nodiscard]] auto is_zero_size_array(const Type* type) const -> bool;
   [[nodiscard]] auto is_scoped_enum(const Type* type) const -> bool;
 
   struct IntegralRepresentation {

@@ -1152,11 +1152,41 @@ namespace {
 }
 }  // namespace
 
+auto Binder::hasTypeOfImplicitDeclaration(FunctionSymbol* fn) const -> bool {
+  auto classSymbol = symbol_cast<ClassSymbol>(fn->parent());
+  auto type = type_cast<FunctionType>(fn->type());
+  if (!classSymbol || !type || fn->isDestructor()) return true;
+  if (type->isVariadic()) return false;
+  if (classSymbol->isDefaultConstructor(fn)) return true;
+
+  auto lvalue = traits.add_lvalue_reference(classSymbol->type());
+  auto source = type->parameterTypes().back();
+  if (!traits.is_same(source, lvalue) &&
+      !traits.is_same(source, traits.add_const_ref(classSymbol->type())) &&
+      !traits.is_same(source, traits.add_rvalue_reference(classSymbol->type())))
+    return false;
+  if (fn->isConstructor()) return true;
+
+  if (!traits.is_same(type->returnType(), lvalue)) return false;
+  if (fn->hasExplicitObjectParameter())
+    return traits.is_same(type->parameterTypes().front(), lvalue);
+  return type->cvQualifiers() == CvQualifiers::kNone &&
+         type->refQualifier() != RefQualifier::kRvalue;
+}
+
 void Binder::checkDefaultedFunction(FunctionSymbol* fn) {
   auto operatorId = name_cast<OperatorId>(fn->name());
   if (!operatorId || !isComparisonOperator(operatorId->op())) {
     if (inTemplate() && !traits.is_function_template(fn)) return;
-    if (traits.is_special_member_function(fn)) return;
+    if (traits.is_special_member_function(fn)) {
+      if (hasTypeOfImplicitDeclaration(fn)) return;
+      error(fn->location(),
+            std::format("the type '{}' of an explicitly-defaulted special "
+                        "member function differs from the type of the implicit "
+                        "declaration",
+                        to_diag_string(fn->type())));
+      return;
+    }
     if (traits.is_postfix_increment_or_decrement_operator_function(fn)) return;
     error(fn->location(),
           "an explicitly-defaulted function shall be a special member "
@@ -4461,7 +4491,8 @@ void Binder::BuildRecordLayout::finalize() {
 
   calculatedSize = std::max(calculatedSize, static_cast<int>(runningSizeof));
 
-  if (calculatedSize == 0 && !binder.isC()) calculatedSize = 1;
+  if (calculatedSize == 0 && layout->isAbiEmpty() && !binder.isC())
+    calculatedSize = 1;
 
   calculatedSize = align_to(calculatedSize, calculatedAlignment);
 

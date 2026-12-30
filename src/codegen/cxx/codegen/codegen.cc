@@ -701,6 +701,7 @@ auto Codegen::classConstantSlots(const ConstValue& value,
 
   const auto members = directMembersOf(classSymbol->resolvedDefinition(),
                                        (*objectPtr)->members());
+  auto interp = ASTInterpreter{unit_};
 
   if (classSymbol->isUnion()) {
     if (members.empty()) return std::nullopt;
@@ -708,6 +709,17 @@ auto Codegen::classConstantSlots(const ConstValue& value,
         symbol_cast<FieldSymbol>(const_cast<Symbol*>(members.front().symbol));
     if (!activeMember) return std::nullopt;
     std::vector<ConstantSlot> slots;
+    if (activeMember->isBitField() &&
+        getSize(activeMember->type()) > classSymbol->sizeInBytes()) {
+      auto info = classSymbol->layout()->getFieldInfo(activeMember);
+      auto bits = interp.toInt(members.front().value);
+      if (!info || !bits) return std::nullopt;
+      BitFieldStorageSlot storage{
+          std::vector<std::uint8_t>(info->allocUnitSizeBytes)};
+      packBitField(storage.bytes, static_cast<std::uintmax_t>(*bits), *info);
+      slots.push_back(std::move(storage));
+      return slots;
+    }
     slots.push_back(ClassConstantSlot{members.front().value,
                                       activeMember->type(),
                                       activeMember->isNoUniqueAddress()});
@@ -718,7 +730,6 @@ auto Codegen::classConstantSlots(const ConstValue& value,
   if (!layout) return std::nullopt;
 
   std::map<std::uint32_t, ConstantSlot> slotMap;
-  auto interp = ASTInterpreter{unit_};
   const auto virtualBases =
       storedVirtualBases(classSymbol->resolvedDefinition());
 
@@ -834,6 +845,15 @@ auto Codegen::emitConstantSlotValue(SourceLocation loc,
                             subobject.isBaseClassSubobject);
 }
 
+auto Codegen::constantSlotStorage(const ConstantSlotValue& slot)
+    -> SubobjectStorage {
+  if (auto storage = std::get_if<BitFieldStorageSlot>(&slot))
+    return {.type = bitFieldStorageType(storage->bytes.size()),
+            .size = storage->bytes.size()};
+  const auto& subobject = std::get<ClassConstantSlot>(slot);
+  return {.type = convertType(subobject.type), .size = getSize(subobject.type)};
+}
+
 auto Codegen::constantSlotInitializer(const ConstantSlotValue& slot,
                                       ir::TypeRef layoutType)
     -> std::optional<ir::Initializer> {
@@ -849,16 +869,14 @@ struct Codegen::ConstantStorageTypeVisitor {
   ir::TypeRef storage;
 
   [[nodiscard]] auto defineStorage(const ClassType* type,
-                                   std::span<const ir::TypeRef> members,
-                                   std::span<const std::uint32_t> padding)
+                                   const ClassMemberTypes& members)
       -> ir::TypeRef {
     auto result =
         gen.declareClassType(gen.uniqueClassTypeName(std::format(
                                  "{}.constant", gen.className(storage))),
                              type->isUnion());
-    const auto& original = gen.classTypes_.at(storage);
-    gen.defineClassType(result, members, original.isPacked, original.alignment,
-                        padding);
+    gen.defineClassType(result, members.members, members.packed,
+                        gen.classTypes_.at(storage).alignment, members.padding);
     return result;
   }
 
@@ -891,13 +909,14 @@ struct Codegen::ConstantStorageTypeVisitor {
     if (!payloadSize || payloadSize > storageSize) return storage;
     ClassMemberTypes members{
         .members = {gen.constantStorageType(payload.value, payload.type,
-                                            embeddedPayloadLayout(payload))}};
+                                            embeddedPayloadLayout(payload))},
+        .packed = gen.classTypes_.at(storage).isPacked};
     if (payloadSize < storageSize) {
       members.padding.push_back(1);
       members.members.push_back(gen.arrayType(gen.emitter_.integerType(8),
                                               storageSize - payloadSize));
     }
-    return defineStorage(type, members.members, members.padding);
+    return defineStorage(type, members);
   }
 
   [[nodiscard]] auto unionStorage(const ClassType* type,
@@ -905,17 +924,17 @@ struct Codegen::ConstantStorageTypeVisitor {
       -> ir::TypeRef {
     if (slots.empty() || !slots[0]) return storage;
     auto payload = std::get_if<ClassConstantSlot>(&*slots[0]);
-    if (!payload) return storage;
-    if (gen.isBaseSubobjectType(type->symbol(), storage))
+    if (payload && gen.isBaseSubobjectType(type->symbol(), storage))
       return baseSubobjectUnionStorage(type, *payload);
-    auto payloadType = gen.constantStorageType(payload->value, payload->type);
+    auto member = gen.constantSlotStorage(*slots[0]);
+    if (payload)
+      member.type = gen.constantStorageType(payload->value, payload->type);
     auto original = gen.classMembers(storage);
-    if (!original.empty() && original.front() == payloadType) return storage;
-    auto size = gen.control()->memoryLayout()->sizeOf(payload->type);
-    if (!size) return storage;
-    ClassMemberTypes members{.members = {payloadType}};
-    gen.completeUnionStorage(members, type->definition(), *size);
-    return defineStorage(type, members.members, members.padding);
+    if (!original.empty() && original.front() == member.type) return storage;
+    if (!member.size) return storage;
+    ClassMemberTypes members{.members = {member.type}};
+    gen.completeUnionStorage(members, type->definition(), member.size);
+    return defineStorage(type, members);
   }
 
   [[nodiscard]] auto operator()(const ClassType* type) -> ir::TypeRef {
@@ -932,7 +951,10 @@ struct Codegen::ConstantStorageTypeVisitor {
           gen.constantStorageType(payload->value, payload->type, members[i]);
     }
     if (std::ranges::equal(original, members)) return storage;
-    return defineStorage(type, members, gen.classTypes_.at(storage).padding);
+    const auto& info = gen.classTypes_.at(storage);
+    return defineStorage(type, {.members = std::move(members),
+                                .padding = info.padding,
+                                .packed = info.isPacked});
   }
 
   [[nodiscard]] auto operator()(const BoundedArrayType* type) -> ir::TypeRef {
@@ -1031,14 +1053,13 @@ auto Codegen::constValueToInitializer(const ConstValue& value, const Type* type,
     if (classType->isUnion()) {
       if (slots->empty() || !(*slots)[0] || members.empty())
         return std::nullopt;
-      const auto& active = std::get<ClassConstantSlot>(*(*slots)[0]);
+      const auto& active = *(*slots)[0];
       const bool plainStorage =
           storage == convertType(type) ||
           isBaseSubobjectType(classType->symbol(), storage);
-      if (plainStorage && convertType(active.type) != members[0])
+      if (plainStorage && constantSlotStorage(active).type != members[0])
         return std::nullopt;
-      auto initializer =
-          constValueToInitializer(active.value, active.type, members[0]);
+      auto initializer = constantSlotInitializer(active, members[0]);
       if (!initializer) return std::nullopt;
       elements[0] = *initializer;
       return ir::Initializer::aggregate(elements);
@@ -1438,6 +1459,8 @@ auto Codegen::emitConstInitValue(SourceLocation loc, const Type* type,
 
     if (classType && classType->isUnion()) {
       if (slots && !slots->empty() && (*slots)[0]) {
+        if (std::holds_alternative<BitFieldStorageSlot>(*(*slots)[0]))
+          return loadConstantObject(loc, irType, type, value);
         const auto& slot = std::get<ClassConstantSlot>(*(*slots)[0]);
         const auto& elemValue = slot.value;
         bool isZero = false;
