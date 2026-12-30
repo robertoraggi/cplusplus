@@ -4159,7 +4159,8 @@ auto Parser::parse_new_expression(ExpressionAST*& yyast, const ExprContext& ctx)
 
   Decl decl{specs};
 
-  (void)parse_declarator(ast->declarator, decl, DeclaratorKind::kNewDeclarator);
+  if (!parse_declarator(ast->declarator, decl, DeclaratorKind::kNewDeclarator))
+    checkDeclaratorType(unit_, nullptr, decl.specs);
 
   parse_optional_new_initializer(ast->newInitalizer, decl, ctx,
                                  ast->declarator);
@@ -6917,27 +6918,28 @@ auto Parser::parse_type_specifier_seq(List<SpecifierAST*>*& yyast,
 
 void Parser::parse_optional_type_qualifier_seq(List<SpecifierAST*>*& yyast,
                                                DeclSpecs& specs) {
-  if (!isC()) {
-    return;
-  }
-
   auto it = &yyast;
 
-  while (true) {
-    if (SpecifierAST* cv = nullptr; parse_cv_qualifier(cv, specs)) {
-      *it = make_list_node(pool_, cv);
-      it = &(*it)->next;
-    } else if (SourceLocation staticLoc;
-               match(TokenKind::T_STATIC, staticLoc)) {
-      auto spec = StaticSpecifierAST::create(pool_);
-      *it = make_list_node<SpecifierAST>(pool_, spec);
-      it = &(*it)->next;
-    } else {
-      break;
-    }
+  for (SpecifierAST* qualifier = nullptr;
+       parse_array_type_qualifier(qualifier, specs); qualifier = nullptr) {
+    *it = make_list_node(pool_, qualifier);
+    it = &(*it)->next;
   }
+}
 
-  specs.finish();
+auto Parser::parse_array_type_qualifier(SpecifierAST*& yyast, DeclSpecs& specs)
+    -> bool {
+  if (!isC()) return parse_nullability_qualifier(yyast, specs);
+
+  if (parse_cv_qualifier(yyast, specs)) return true;
+
+  SourceLocation staticLoc;
+  if (!match(TokenKind::T_STATIC, staticLoc)) return false;
+
+  auto ast = StaticSpecifierAST::create(pool_);
+  yyast = ast;
+  ast->staticLoc = staticLoc;
+  return true;
 }
 
 auto Parser::parse_defining_type_specifier(SpecifierAST*& yyast,
@@ -8287,14 +8289,18 @@ auto Parser::parse_declarator_initializer(RequiresClauseAST*& requiresClause,
 
 void Parser::parse_optional_declarator_or_abstract_declarator(
     DeclaratorAST*& yyast, Decl& decl) {
-  (void)parse_declarator(yyast, decl,
-                         DeclaratorKind::kDeclaratorOrAbstractDeclarator);
+  if (parse_declarator(yyast, decl,
+                       DeclaratorKind::kDeclaratorOrAbstractDeclarator))
+    return;
+  checkDeclaratorType(unit_, nullptr, decl.specs, true);
 }
 
 auto Parser::parse_declarator(DeclaratorAST*& yyast, Decl& decl,
                               DeclaratorKind declaratorKind) -> bool {
   if (!parse_ptr_declarator(yyast, decl, declaratorKind)) return false;
-  checkDeclaratorType(unit_, yyast, decl.specs.type());
+  const auto adjustsArrays =
+      declaratorKind == DeclaratorKind::kDeclaratorOrAbstractDeclarator;
+  checkDeclaratorType(unit_, yyast, decl.specs, adjustsArrays);
   return true;
 }
 
@@ -8377,10 +8383,14 @@ auto Parser::parse_ptr_declarator(DeclaratorAST*& yyast, Decl& decl,
 
 void Parser::parse_optional_abstract_declarator(DeclaratorAST*& yyast,
                                                 Decl& decl) {
-  LookaheadParser lookahead{this};
-  if (!parse_declarator(yyast, decl, DeclaratorKind::kAbstractDeclarator))
-    return;
-  lookahead.commit();
+  {
+    LookaheadParser lookahead{this};
+    if (parse_declarator(yyast, decl, DeclaratorKind::kAbstractDeclarator)) {
+      lookahead.commit();
+      return;
+    }
+  }
+  checkDeclaratorType(unit_, nullptr, decl.specs);
 }
 
 auto Parser::parse_ptr_operator_seq(List<PtrOperatorAST*>*& yyast) -> bool {
@@ -8616,10 +8626,7 @@ auto Parser::parse_ptr_operator(PtrOperatorAST*& yyast) -> bool {
 
     ast->starLoc = starLoc;
 
-    parse_optional_attribute_specifier_seq(ast->attributeList);
-
-    DeclSpecs cvQualifiers{unit_};
-    (void)parse_cv_qualifier_seq(ast->cvQualifierList, cvQualifiers);
+    parse_ptr_operator_qualifiers(ast->attributeList, ast->cvQualifierList);
 
     return true;
   } else if (SourceLocation refLoc; parse_ref_qualifier(refLoc)) {
@@ -8654,12 +8661,35 @@ auto Parser::parse_ptr_operator(PtrOperatorAST*& yyast) -> bool {
   ast->nestedNameSpecifier = nestedNameSpecifier;
   ast->starLoc = starLoc;
 
-  parse_optional_attribute_specifier_seq(ast->attributeList);
-
-  DeclSpecs cvQualifiers{unit_};
-  (void)parse_cv_qualifier_seq(ast->cvQualifierList, cvQualifiers);
+  parse_ptr_operator_qualifiers(ast->attributeList, ast->cvQualifierList);
 
   return true;
+}
+
+void Parser::parse_ptr_operator_qualifiers(
+    List<AttributeSpecifierAST*>*& attributeList,
+    List<SpecifierAST*>*& cvQualifierList) {
+  parse_optional_attribute_specifier_seq(attributeList);
+
+  auto attributes = &attributeList;
+  while (*attributes) attributes = &(*attributes)->next;
+
+  auto qualifiers = &cvQualifierList;
+  DeclSpecs specs{unit_};
+
+  while (true) {
+    if (SpecifierAST* qualifier = nullptr;
+        parse_cv_qualifier(qualifier, specs)) {
+      *qualifiers = make_list_node(pool_, qualifier);
+      qualifiers = &(*qualifiers)->next;
+    } else if (AttributeSpecifierAST* attribute = nullptr;
+               parse_gcc_attribute(attribute)) {
+      *attributes = make_list_node(pool_, attribute);
+      attributes = &(*attributes)->next;
+    } else {
+      return;
+    }
+  }
 }
 
 auto Parser::parse_cv_qualifier(SpecifierAST*& yyast, DeclSpecs& declSpecs)
@@ -8695,7 +8725,40 @@ auto Parser::parse_cv_qualifier(SpecifierAST*& yyast, DeclSpecs& declSpecs)
     return true;
   }
 
-  return false;
+  return parse_nullability_qualifier(yyast, declSpecs);
+}
+
+auto Parser::parse_nullability_qualifier(SpecifierAST*& yyast, DeclSpecs& specs)
+    -> bool {
+  switch (LA().kind()) {
+    case TokenKind::T__NONNULL:
+    case TokenKind::T__NULLABLE:
+    case TokenKind::T__NULLABLE_RESULT:
+    case TokenKind::T__NULL_UNSPECIFIED:
+      break;
+    default:
+      return false;
+  }
+
+  auto ast = NullabilityQualifierAST::create(pool_);
+  yyast = ast;
+  ast->nullability = LA().kind();
+  ast->nullabilityLoc = consumeToken();
+
+  if (auto previous = specs.nullabilityQualifier) {
+    const auto& spelling = Token::spell(ast->nullability);
+    if (previous->nullability == ast->nullability) {
+      parse_warn(ast->nullabilityLoc,
+                 std::format("duplicate nullability qualifier '{}'", spelling));
+    } else {
+      parse_error(ast->nullabilityLoc,
+                  std::format("nullability qualifier '{}' conflicts with '{}'",
+                              spelling, Token::spell(previous->nullability)));
+    }
+  }
+
+  specs.nullabilityQualifier = ast;
+  return true;
 }
 
 auto Parser::parse_ref_qualifier(SourceLocation& refLoc) -> bool {

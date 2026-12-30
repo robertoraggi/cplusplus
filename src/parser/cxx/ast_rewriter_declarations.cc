@@ -690,7 +690,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   copy->declarator = rewrite.declarator(ast->declarator);
   if (ast->symbol && isDependent(translationUnit(), ast->symbol->type()))
     checkDeclaratorType(translationUnit(), copy->declarator,
-                        declSpecifierListCtx.type());
+                        declSpecifierListCtx);
 
   if (rewrite.shouldStopSubstitution()) return nullptr;
 
@@ -1062,7 +1062,7 @@ auto ASTRewriter::DeclarationVisitor::operator()(ParameterDeclarationAST* ast)
   copy->declarator = rewrite.declarator(ast->declarator);
   if (isDependent(translationUnit(), ast->type))
     checkDeclaratorType(translationUnit(), copy->declarator,
-                        typeSpecifierListCtx.type());
+                        typeSpecifierListCtx, true);
 
   auto declaratorDecl = Decl{typeSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,

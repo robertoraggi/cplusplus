@@ -124,6 +124,8 @@ struct ASTInterpreter::SpecifierVisitor {
   [[nodiscard]] auto operator()(VolatileQualifierAST* ast) -> SpecifierResult;
 
   [[nodiscard]] auto operator()(RestrictQualifierAST* ast) -> SpecifierResult;
+  [[nodiscard]] auto operator()(NullabilityQualifierAST* ast)
+      -> SpecifierResult;
 
   [[nodiscard]] auto operator()(AtomicQualifierAST* ast) -> SpecifierResult;
 
@@ -455,6 +457,11 @@ auto ASTInterpreter::SpecifierVisitor::operator()(VolatileQualifierAST* ast)
 }
 
 auto ASTInterpreter::SpecifierVisitor::operator()(RestrictQualifierAST* ast)
+    -> SpecifierResult {
+  return {};
+}
+
+auto ASTInterpreter::SpecifierVisitor::operator()(NullabilityQualifierAST* ast)
     -> SpecifierResult {
   return {};
 }

@@ -219,6 +219,7 @@ import type {
   VolatileQualifierAST,
   AtomicQualifierAST,
   RestrictQualifierAST,
+  NullabilityQualifierAST,
   OpaqueEnumSpecifierAST,
   EnumSpecifierAST,
   ClassSpecifierAST,
@@ -496,6 +497,7 @@ interface ASTNodes {
   VolatileQualifier: VolatileQualifierAST;
   AtomicQualifier: AtomicQualifierAST;
   RestrictQualifier: RestrictQualifierAST;
+  NullabilityQualifier: NullabilityQualifierAST;
   OpaqueEnumSpecifier: OpaqueEnumSpecifierAST;
   EnumSpecifier: EnumSpecifierAST;
   ClassSpecifier: ClassSpecifierAST;
@@ -759,6 +761,7 @@ for (const [category, kinds] of Object.entries({
     "VolatileQualifier",
     "AtomicQualifier",
     "RestrictQualifier",
+    "NullabilityQualifier",
     "OpaqueEnumSpecifier",
     "EnumSpecifier",
     "ClassSpecifier",
@@ -1856,6 +1859,12 @@ export class NodePath<T extends AST = AST> {
 
   isRestrictQualifier(this: NodePath): this is NodePath<RestrictQualifierAST> {
     return this.node.kind === "RestrictQualifier";
+  }
+
+  isNullabilityQualifier(
+    this: NodePath,
+  ): this is NodePath<NullabilityQualifierAST> {
+    return this.node.kind === "NullabilityQualifier";
   }
 
   isOpaqueEnumSpecifier(

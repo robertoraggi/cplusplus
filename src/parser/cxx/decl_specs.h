@@ -90,6 +90,7 @@ class [[nodiscard]] DeclSpecs {
   bool isVolatile = false;
   bool isRestrict = false;
   AtomicQualifierAST* atomicQualifier = nullptr;
+  NullabilityQualifierAST* nullabilityQualifier = nullptr;
 
   bool isStatic = false;
   ThreadLocalKind threadLocalKind = ThreadLocalKind::None;

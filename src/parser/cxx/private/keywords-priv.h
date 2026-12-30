@@ -1088,6 +1088,20 @@ static inline auto classify8(const char* s, int& value) -> cxx::TokenKind {
           }
         }
       }
+    } else if (s[1] == 'N') {
+      if (s[2] == 'o') {
+        if (s[3] == 'n') {
+          if (s[4] == 'n') {
+            if (s[5] == 'u') {
+              if (s[6] == 'l') {
+                if (s[7] == 'l') {
+                  return cxx::TokenKind::T__NONNULL;
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
   return cxx::TokenKind::T_IDENTIFIER;
@@ -1217,6 +1231,20 @@ static inline auto classify9(const char* s, int& value) -> cxx::TokenKind {
                 if (s[7] == 'r') {
                   if (s[8] == 'n') {
                     return cxx::TokenKind::T__NORETURN;
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if (s[2] == 'u') {
+        if (s[3] == 'l') {
+          if (s[4] == 'l') {
+            if (s[5] == 'a') {
+              if (s[6] == 'b') {
+                if (s[7] == 'l') {
+                  if (s[8] == 'e') {
+                    return cxx::TokenKind::T__NULLABLE;
                   }
                 }
               }
@@ -1755,6 +1783,36 @@ static inline auto classify16(const char* s, int& value) -> cxx::TokenKind {
           }
         }
       }
+    } else if (s[1] == 'N') {
+      if (s[2] == 'u') {
+        if (s[3] == 'l') {
+          if (s[4] == 'l') {
+            if (s[5] == 'a') {
+              if (s[6] == 'b') {
+                if (s[7] == 'l') {
+                  if (s[8] == 'e') {
+                    if (s[9] == '_') {
+                      if (s[10] == 'r') {
+                        if (s[11] == 'e') {
+                          if (s[12] == 's') {
+                            if (s[13] == 'u') {
+                              if (s[14] == 'l') {
+                                if (s[15] == 't') {
+                                  return cxx::TokenKind::T__NULLABLE_RESULT;
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   } else if (s[0] == 'r') {
     if (s[1] == 'e') {
@@ -1841,6 +1899,38 @@ static inline auto classify17(const char* s, int& value) -> cxx::TokenKind {
                                 if (s[15] == 's') {
                                   if (s[16] == 't') {
                                     return cxx::TokenKind::T___BUILTIN_VA_LIST;
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (s[1] == 'N') {
+      if (s[2] == 'u') {
+        if (s[3] == 'l') {
+          if (s[4] == 'l') {
+            if (s[5] == '_') {
+              if (s[6] == 'u') {
+                if (s[7] == 'n') {
+                  if (s[8] == 's') {
+                    if (s[9] == 'p') {
+                      if (s[10] == 'e') {
+                        if (s[11] == 'c') {
+                          if (s[12] == 'i') {
+                            if (s[13] == 'f') {
+                              if (s[14] == 'i') {
+                                if (s[15] == 'e') {
+                                  if (s[16] == 'd') {
+                                    return cxx::TokenKind::T__NULL_UNSPECIFIED;
                                   }
                                 }
                               }

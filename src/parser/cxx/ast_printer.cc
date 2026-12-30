@@ -2672,6 +2672,17 @@ void ASTPrinter::visit(RestrictQualifierAST* ast) {
   out_ = std::format_to(out_, "{}\n", "restrict-qualifier");
 }
 
+void ASTPrinter::visit(NullabilityQualifierAST* ast) {
+  out_ = std::format_to(out_, "{}\n", "nullability-qualifier");
+  if (ast->nullability != TokenKind::T_EOF_SYMBOL) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "nullability: {}\n",
+                          Token::spell(ast->nullability));
+    --indent_;
+  }
+}
+
 void ASTPrinter::visit(OpaqueEnumSpecifierAST* ast) {
   out_ = std::format_to(out_, "{}\n", "opaque-enum-specifier");
   accept(ast->declaration, "declaration");

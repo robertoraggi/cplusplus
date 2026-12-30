@@ -1098,7 +1098,8 @@ const ConstQualifierASTSlotBase = PlaceholderTypeSpecifierASTSlotBase + 2;
 const VolatileQualifierASTSlotBase = ConstQualifierASTSlotBase + 1;
 const AtomicQualifierASTSlotBase = VolatileQualifierASTSlotBase + 1;
 const RestrictQualifierASTSlotBase = AtomicQualifierASTSlotBase + 1;
-const OpaqueEnumSpecifierASTSlotBase = RestrictQualifierASTSlotBase + 1;
+const NullabilityQualifierASTSlotBase = RestrictQualifierASTSlotBase + 1;
+const OpaqueEnumSpecifierASTSlotBase = NullabilityQualifierASTSlotBase + 2;
 const EnumSpecifierASTSlotBase = OpaqueEnumSpecifierASTSlotBase + 1;
 const ClassSpecifierASTSlotBase = EnumSpecifierASTSlotBase + 12;
 const TypenameSpecifierASTSlotBase = ClassSpecifierASTSlotBase + 14;
@@ -7406,6 +7407,20 @@ export class RestrictQualifierAST extends SpecifierAST {
   }
 }
 /** @category AST Nodes */
+export class NullabilityQualifierAST extends SpecifierAST {
+  get nullabilityToken(): Token | undefined {
+    return Token.from(
+      cxx.readAST(this.handle, NullabilityQualifierASTSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get nullability(): TokenKind {
+    return tokenKindNames[
+      cxx.readAST(this.handle, NullabilityQualifierASTSlotBase + 1)
+    ]!;
+  }
+}
+/** @category AST Nodes */
 export class OpaqueEnumSpecifierAST extends SpecifierAST {
   get declaration(): OpaqueEnumDeclarationAST | undefined {
     return astOf(
@@ -12168,6 +12183,7 @@ export type ASTKind =
   | "VolatileQualifier"
   | "AtomicQualifier"
   | "RestrictQualifier"
+  | "NullabilityQualifier"
   | "OpaqueEnumSpecifier"
   | "EnumSpecifier"
   | "ClassSpecifier"
@@ -12420,66 +12436,67 @@ const astKindNames: Record<number, ASTKind> = {
   188: "VolatileQualifier",
   189: "AtomicQualifier",
   190: "RestrictQualifier",
-  191: "OpaqueEnumSpecifier",
-  192: "EnumSpecifier",
-  193: "ClassSpecifier",
-  194: "TypenameSpecifier",
-  195: "SplicerTypeSpecifier",
-  196: "PointerOperator",
-  197: "ReferenceOperator",
-  198: "PtrToMemberOperator",
-  199: "BitfieldDeclarator",
-  200: "ParameterPack",
-  201: "IdDeclarator",
-  202: "NestedDeclarator",
-  203: "FunctionDeclaratorChunk",
-  204: "ArrayDeclaratorChunk",
-  205: "NameId",
-  206: "DestructorId",
-  207: "DecltypeId",
-  208: "PackIndexId",
-  209: "OperatorFunctionId",
-  210: "LiteralOperatorId",
-  211: "ConversionFunctionId",
-  212: "SimpleTemplateId",
-  213: "LiteralOperatorTemplateId",
-  214: "OperatorFunctionTemplateId",
-  215: "GlobalNestedNameSpecifier",
-  216: "SimpleNestedNameSpecifier",
-  217: "DecltypeNestedNameSpecifier",
-  218: "PackIndexNestedNameSpecifier",
-  219: "TemplateNestedNameSpecifier",
-  220: "DefaultFunctionBody",
-  221: "CompoundStatementFunctionBody",
-  222: "TryStatementFunctionBody",
-  223: "DeleteFunctionBody",
-  224: "TypeTemplateArgument",
-  225: "ExpressionTemplateArgument",
-  226: "ThrowExceptionSpecifier",
-  227: "NoexceptSpecifier",
-  228: "SimpleRequirement",
-  229: "CompoundRequirement",
-  230: "TypeRequirement",
-  231: "NestedRequirement",
-  232: "NewParenInitializer",
-  233: "NewBracedInitializer",
-  234: "ParenMemInitializer",
-  235: "BracedMemInitializer",
-  236: "ThisLambdaCapture",
-  237: "DerefThisLambdaCapture",
-  238: "SimpleLambdaCapture",
-  239: "RefLambdaCapture",
-  240: "RefInitLambdaCapture",
-  241: "InitLambdaCapture",
-  242: "EllipsisExceptionDeclaration",
-  243: "TypeExceptionDeclaration",
-  244: "CxxAttribute",
-  245: "GccAttribute",
-  246: "AlignasAttribute",
-  247: "AlignasTypeAttribute",
-  248: "AsmAttribute",
-  249: "ScopedAttributeToken",
-  250: "SimpleAttributeToken",
+  191: "NullabilityQualifier",
+  192: "OpaqueEnumSpecifier",
+  193: "EnumSpecifier",
+  194: "ClassSpecifier",
+  195: "TypenameSpecifier",
+  196: "SplicerTypeSpecifier",
+  197: "PointerOperator",
+  198: "ReferenceOperator",
+  199: "PtrToMemberOperator",
+  200: "BitfieldDeclarator",
+  201: "ParameterPack",
+  202: "IdDeclarator",
+  203: "NestedDeclarator",
+  204: "FunctionDeclaratorChunk",
+  205: "ArrayDeclaratorChunk",
+  206: "NameId",
+  207: "DestructorId",
+  208: "DecltypeId",
+  209: "PackIndexId",
+  210: "OperatorFunctionId",
+  211: "LiteralOperatorId",
+  212: "ConversionFunctionId",
+  213: "SimpleTemplateId",
+  214: "LiteralOperatorTemplateId",
+  215: "OperatorFunctionTemplateId",
+  216: "GlobalNestedNameSpecifier",
+  217: "SimpleNestedNameSpecifier",
+  218: "DecltypeNestedNameSpecifier",
+  219: "PackIndexNestedNameSpecifier",
+  220: "TemplateNestedNameSpecifier",
+  221: "DefaultFunctionBody",
+  222: "CompoundStatementFunctionBody",
+  223: "TryStatementFunctionBody",
+  224: "DeleteFunctionBody",
+  225: "TypeTemplateArgument",
+  226: "ExpressionTemplateArgument",
+  227: "ThrowExceptionSpecifier",
+  228: "NoexceptSpecifier",
+  229: "SimpleRequirement",
+  230: "CompoundRequirement",
+  231: "TypeRequirement",
+  232: "NestedRequirement",
+  233: "NewParenInitializer",
+  234: "NewBracedInitializer",
+  235: "ParenMemInitializer",
+  236: "BracedMemInitializer",
+  237: "ThisLambdaCapture",
+  238: "DerefThisLambdaCapture",
+  239: "SimpleLambdaCapture",
+  240: "RefLambdaCapture",
+  241: "RefInitLambdaCapture",
+  242: "InitLambdaCapture",
+  243: "EllipsisExceptionDeclaration",
+  244: "TypeExceptionDeclaration",
+  245: "CxxAttribute",
+  246: "GccAttribute",
+  247: "AlignasAttribute",
+  248: "AlignasTypeAttribute",
+  249: "AsmAttribute",
+  250: "ScopedAttributeToken",
+  251: "SimpleAttributeToken",
 };
 /** @category Enumerations */
 export type SymbolKind =
@@ -15002,6 +15019,7 @@ const astConstructors: Record<
   VolatileQualifier: VolatileQualifierAST,
   AtomicQualifier: AtomicQualifierAST,
   RestrictQualifier: RestrictQualifierAST,
+  NullabilityQualifier: NullabilityQualifierAST,
   OpaqueEnumSpecifier: OpaqueEnumSpecifierAST,
   EnumSpecifier: EnumSpecifierAST,
   ClassSpecifier: ClassSpecifierAST,
@@ -15740,6 +15758,7 @@ const childSlots: Partial<
   VolatileQualifier: [],
   AtomicQualifier: [],
   RestrictQualifier: [],
+  NullabilityQualifier: [],
   OpaqueEnumSpecifier: [
     [OpaqueEnumSpecifierASTSlotBase + 0, false, "declaration"],
   ],

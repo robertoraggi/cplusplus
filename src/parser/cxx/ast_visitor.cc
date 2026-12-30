@@ -951,6 +951,8 @@ void ASTVisitor::visit(AtomicQualifierAST* ast) {}
 
 void ASTVisitor::visit(RestrictQualifierAST* ast) {}
 
+void ASTVisitor::visit(NullabilityQualifierAST* ast) {}
+
 void ASTVisitor::visit(OpaqueEnumSpecifierAST* ast) {
   accept(ast->declaration);
 }

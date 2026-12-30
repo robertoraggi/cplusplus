@@ -667,6 +667,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
                                   cxx::AtomicQualifierAST* self);
   void writeAstRestrictQualifierAST(ByteWriter& out,
                                     cxx::RestrictQualifierAST* self);
+  void writeAstNullabilityQualifierAST(ByteWriter& out,
+                                       cxx::NullabilityQualifierAST* self);
   void writeAstOpaqueEnumSpecifierAST(ByteWriter& out,
                                       cxx::OpaqueEnumSpecifierAST* self);
   void writeAstEnumSpecifierAST(ByteWriter& out, cxx::EnumSpecifierAST* self);
@@ -1388,6 +1390,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
   void readAstAtomicQualifierAST(ByteReader& in, cxx::AtomicQualifierAST* self);
   void readAstRestrictQualifierAST(ByteReader& in,
                                    cxx::RestrictQualifierAST* self);
+  void readAstNullabilityQualifierAST(ByteReader& in,
+                                      cxx::NullabilityQualifierAST* self);
   void readAstOpaqueEnumSpecifierAST(ByteReader& in,
                                      cxx::OpaqueEnumSpecifierAST* self);
   void readAstEnumSpecifierAST(ByteReader& in, cxx::EnumSpecifierAST* self);

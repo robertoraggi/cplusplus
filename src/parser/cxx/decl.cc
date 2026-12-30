@@ -194,6 +194,8 @@ class GetFunctionPrototype {
 struct GetDeclaratorType {
   TranslationUnit* unit = nullptr;
   bool diagnoses = false;
+  bool adjustsArrays = false;
+  ArrayDeclaratorChunkAST* adjustedArray = nullptr;
   const Type* type_ = nullptr;
   bool formedReference_ = false;
 
@@ -405,8 +407,10 @@ struct GetDeclaratorType {
     auto functionType = control()->getFunctionType(
         returnType, std::move(parameterTypes), isVariadic, cvQualifiers,
         refQualifier, exceptionSpecification);
-    if (diagnoses)
+    if (diagnoses) {
       checkFunctionType(unit, functionType, ast->firstSourceLocation());
+      rejectNullabilityQualifiers(ast->cvQualifierList, functionType);
+    }
     type_ = functionType;
 
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
@@ -439,8 +443,56 @@ struct GetDeclaratorType {
 
     formedReference_ = false;
     type_ = arrayTypeOf(ast);
+    if (diagnoses && ast != adjustedArray)
+      rejectNullabilityQualifiers(ast->typeQualifierList, type_);
     type_ = applyTypeAttributes(unit, ast->attributeList, type_, location,
                                 diagnoses);
+  }
+
+  void rejectNullabilityQualifiers(List<SpecifierAST*>* qualifiers,
+                                   const Type* type) {
+    for (auto qualifier : ListView{qualifiers}) {
+      if (auto nullability = ast_cast<NullabilityQualifierAST>(qualifier))
+        rejectNullabilityQualifier(nullability, type);
+    }
+  }
+
+  void rejectNullabilityQualifier(NullabilityQualifierAST* qualifier,
+                                  const Type* type) {
+    unit->error(
+        qualifier->nullabilityLoc,
+        std::format("nullability qualifier '{}' cannot apply to non-pointer "
+                    "type '{}'",
+                    Token::spell(qualifier->nullability),
+                    to_diag_string(type)));
+  }
+
+  void checkSpecifiersNullability(const DeclSpecs& specs,
+                                  DeclaratorAST* declarator) {
+    auto qualifier = specs.nullabilityQualifier;
+    if (!qualifier) return;
+    if (unit->typeTraits().can_have_nullability(specs.type())) return;
+    if (adjustsSpecifiersArray(specs.type(), declarator)) return;
+    rejectNullabilityQualifier(qualifier, specs.type());
+  }
+
+  [[nodiscard]] auto adjustsSpecifiersArray(const Type* type,
+                                            DeclaratorAST* declarator) const
+      -> bool {
+    if (!adjustsArrays || outermostDerivation(declarator)) return false;
+    return unit->typeTraits().is_array(type);
+  }
+
+  [[nodiscard]] static auto outermostDerivation(DeclaratorAST* ast) -> AST* {
+    if (!ast) return nullptr;
+    if (auto nested = ast_cast<NestedDeclaratorAST>(ast->coreDeclarator)) {
+      if (auto derivation = outermostDerivation(nested->declarator))
+        return derivation;
+    }
+    if (ast->declaratorChunkList) return ast->declaratorChunkList->value;
+    PtrOperatorAST* last = nullptr;
+    for (auto ptrOp : ListView{ast->ptrOpList}) last = ptrOp;
+    return last;
   }
 
   [[nodiscard]] auto arrayTypeOf(ArrayDeclaratorChunkAST* ast) -> const Type* {
@@ -576,10 +628,17 @@ auto getParameterTypes(TranslationUnit* unit,
 }
 
 void checkDeclaratorType(TranslationUnit* unit, DeclaratorAST* declarator,
-                         const Type* type) {
+                         const DeclSpecs& specs, bool adjustsArrays) {
+  const auto type = specs.type();
   if (isDependent(unit, getDeclaratorType(unit, declarator, type))) return;
-  std::ignore =
-      GetDeclaratorType{.unit = unit, .diagnoses = true}(declarator, type);
+  GetDeclaratorType check{
+      .unit = unit, .diagnoses = true, .adjustsArrays = adjustsArrays};
+  if (adjustsArrays) {
+    check.adjustedArray = ast_cast<ArrayDeclaratorChunkAST>(
+        GetDeclaratorType::outermostDerivation(declarator));
+  }
+  std::ignore = check(declarator, type);
+  check.checkSpecifiersNullability(specs, declarator);
 }
 
 namespace {

@@ -131,6 +131,7 @@ struct ASTRewriter::SpecifierVisitor : VisitorBase {
   [[nodiscard]] auto operator()(AtomicQualifierAST* ast) -> SpecifierAST*;
 
   [[nodiscard]] auto operator()(RestrictQualifierAST* ast) -> SpecifierAST*;
+  [[nodiscard]] auto operator()(NullabilityQualifierAST* ast) -> SpecifierAST*;
 
   [[nodiscard]] auto operator()(OpaqueEnumSpecifierAST* ast) -> SpecifierAST*;
 
@@ -483,7 +484,7 @@ auto ASTRewriter::typeId(TypeIdAST* ast) -> TypeIdAST* {
 
   if (isDependent(translationUnit(), ast->type))
     checkDeclaratorType(translationUnit(), copy->declarator,
-                        typeSpecifierListCtx.type());
+                        typeSpecifierListCtx);
 
   auto declaratorDecl = Decl{typeSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,
@@ -1073,6 +1074,16 @@ auto ASTRewriter::SpecifierVisitor::operator()(RestrictQualifierAST* ast)
   auto copy = RestrictQualifierAST::create(arena());
 
   copy->restrictLoc = ast->restrictLoc;
+
+  return copy;
+}
+
+auto ASTRewriter::SpecifierVisitor::operator()(NullabilityQualifierAST* ast)
+    -> SpecifierAST* {
+  auto copy = NullabilityQualifierAST::create(arena());
+
+  copy->nullabilityLoc = ast->nullabilityLoc;
+  copy->nullability = ast->nullability;
 
   return copy;
 }

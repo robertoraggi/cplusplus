@@ -83,7 +83,7 @@ class Decl {
                                      const Type* type) -> const Type*;
 
 void checkDeclaratorType(TranslationUnit* unit, DeclaratorAST* declarator,
-                         const Type* type);
+                         const DeclSpecs& specs, bool adjustsArrays = false);
 
 /**
  * Applies the attributes that appertain to a type, per [dcl.type.general]/2,

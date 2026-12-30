@@ -2926,6 +2926,16 @@ auto RestrictQualifierAST::lastSourceLocation() -> SourceLocation {
   return {};
 }
 
+auto NullabilityQualifierAST::firstSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::firstSourceLocation(nullabilityLoc)) return loc;
+  return {};
+}
+
+auto NullabilityQualifierAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(nullabilityLoc)) return loc;
+  return {};
+}
+
 auto OpaqueEnumSpecifierAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(declaration)) return loc;
   return {};
@@ -4037,6 +4047,7 @@ std::string_view kASTKindNames[] = {
     "volatile-qualifier",
     "atomic-qualifier",
     "restrict-qualifier",
+    "nullability-qualifier",
     "opaque-enum-specifier",
     "enum-specifier",
     "class-specifier",
@@ -12973,6 +12984,37 @@ auto RestrictQualifierAST::create(Arena* arena, SourceLocation restrictLoc)
     -> RestrictQualifierAST* {
   auto node = new (arena) RestrictQualifierAST();
   node->restrictLoc = restrictLoc;
+  return node;
+}
+
+auto NullabilityQualifierAST::clone(Arena* arena) -> NullabilityQualifierAST* {
+  auto node = create(arena);
+
+  node->nullabilityLoc = nullabilityLoc;
+  node->nullability = cloneAttribute(arena, nullability);
+
+  return node;
+}
+
+auto NullabilityQualifierAST::create(Arena* arena) -> NullabilityQualifierAST* {
+  auto node = new (arena) NullabilityQualifierAST();
+  return node;
+}
+
+auto NullabilityQualifierAST::create(Arena* arena,
+                                     SourceLocation nullabilityLoc,
+                                     TokenKind nullability)
+    -> NullabilityQualifierAST* {
+  auto node = new (arena) NullabilityQualifierAST();
+  node->nullabilityLoc = nullabilityLoc;
+  node->nullability = nullability;
+  return node;
+}
+
+auto NullabilityQualifierAST::create(Arena* arena, TokenKind nullability)
+    -> NullabilityQualifierAST* {
+  auto node = new (arena) NullabilityQualifierAST();
+  node->nullability = nullability;
   return node;
 }
 

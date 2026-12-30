@@ -212,6 +212,10 @@ export const CXX_KEYWORDS: string[] = [
   "_Float16",
   "_Generic",
   "_Noreturn",
+  "_Nonnull",
+  "_Null_unspecified",
+  "_Nullable",
+  "_Nullable_result",
 ];
 
 export const BUILTIN_TYPE_TRAITS: string[] = [
@@ -692,6 +696,10 @@ export const C_KEYWORDS: string[] = [
   "__uint128_t",
   "_Complex",
   "_Float16",
+  "_Nonnull",
+  "_Null_unspecified",
+  "_Nullable",
+  "_Nullable_result",
 ];
 
 export const C_TOKEN_ALIASES = {

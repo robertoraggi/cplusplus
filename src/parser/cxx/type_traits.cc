@@ -1866,6 +1866,13 @@ auto TypeTraits::is_member_pointer(const Type* type) const -> bool {
   return is_member_object_pointer(type) || is_member_function_pointer(type);
 }
 
+auto TypeTraits::can_have_nullability(const Type* type) const -> bool {
+  if (is_pointer(type) || is_member_pointer(type)) return true;
+  if (unqualified_cast<AutoType>(type)) return true;
+  if (unqualified_cast<DecltypeAutoType>(type)) return true;
+  return isDependent(unit_, type);
+}
+
 auto TypeTraits::is_const(const Type* type) const -> bool {
   return type && visit(IsConst{}, type);
 }
