@@ -433,6 +433,8 @@ class Binder {
   void completeDeferredImplicitExceptionSpecification(FunctionSymbol* fn);
   void completeDeferredDeletion(FunctionSymbol* fn);
   void completePendingDefaultedComparison(FunctionSymbol* fn);
+  [[nodiscard]] auto hasTypeOfImplicitDeclaration(FunctionSymbol* fn) const
+      -> bool;
   void checkDefaultedFunction(FunctionSymbol* fn);
   void determineImplicitExceptionSpecification(FunctionSymbol* fn);
   using UndecidedProperty = bool (FunctionSymbol::*)() const;

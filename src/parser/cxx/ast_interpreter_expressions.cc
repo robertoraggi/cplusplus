@@ -5390,7 +5390,8 @@ auto ASTInterpreter::ExpressionVisitor::operator()(TypeTraitExpressionAST* ast)
         return unit()->typeTraits().is_floating(firstType);
 
       case BuiltinTypeTraitKind::T___IS_ARRAY:
-        return unit()->typeTraits().is_array(firstType);
+        return unit()->typeTraits().is_array(firstType) &&
+               !unit()->typeTraits().is_zero_size_array(firstType);
 
       case BuiltinTypeTraitKind::T___IS_ENUM:
         return unit()->typeTraits().is_enum(firstType);
@@ -5445,7 +5446,8 @@ auto ASTInterpreter::ExpressionVisitor::operator()(TypeTraitExpressionAST* ast)
         return unit()->typeTraits().is_member_pointer(firstType);
 
       case BuiltinTypeTraitKind::T___IS_BOUNDED_ARRAY:
-        return unit()->typeTraits().is_bounded_array(firstType);
+        return unit()->typeTraits().is_bounded_array(firstType) &&
+               !unit()->typeTraits().is_zero_size_array(firstType);
 
       case BuiltinTypeTraitKind::T___IS_UNBOUNDED_ARRAY:
         return unit()->typeTraits().is_unbounded_array(firstType);

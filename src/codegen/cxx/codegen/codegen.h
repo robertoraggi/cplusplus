@@ -429,6 +429,12 @@ class Codegen {
   [[nodiscard]] auto baseSubobjectStorage(ClassSymbol* baseSymbol)
       -> SubobjectStorage;
 
+  [[nodiscard]] auto memberStorage(ClassSymbol* classSymbol, FieldSymbol* field)
+      -> SubobjectStorage;
+
+  [[nodiscard]] auto unionMemberStorage(ClassSymbol* unionSymbol,
+                                        FieldSymbol* field) -> SubobjectStorage;
+
   [[nodiscard]] auto fieldStorage(FieldSymbol* field) -> SubobjectStorage;
 
   [[nodiscard]] auto isBaseSubobjectType(ClassSymbol* classSymbol,
@@ -1271,6 +1277,9 @@ class Codegen {
                                            const ConstantSlotValue& slot,
                                            ir::TypeRef layoutType = {})
       -> ir::ValueRef;
+
+  [[nodiscard]] auto constantSlotStorage(const ConstantSlotValue& slot)
+      -> SubobjectStorage;
 
   [[nodiscard]] auto constantSlotInitializer(const ConstantSlotValue& slot,
                                              ir::TypeRef layoutType = {})

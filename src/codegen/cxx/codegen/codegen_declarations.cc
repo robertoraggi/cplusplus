@@ -982,9 +982,9 @@ auto Codegen::FunctionBodyVisitor::operator()(DefaultFunctionBodyAST* ast)
   }
 
   const bool isCopyAssign =
-      functionSymbol == classSymbol->copyAssignmentOperator();
+      classSymbol->isCopyAssignmentOperator(functionSymbol);
   const bool isMoveAssign =
-      functionSymbol == classSymbol->moveAssignmentOperator();
+      classSymbol->isMoveAssignmentOperator(functionSymbol);
 
   if (!functionSymbol->isConstructor() && !isCopyAssign && !isMoveAssign)
     return {};
@@ -1014,8 +1014,8 @@ auto Codegen::FunctionBodyVisitor::operator()(DefaultFunctionBodyAST* ast)
 
   auto constructionScope = CleanupScopeGuard{gen, loc};
 
-  bool isCopyCtor = (functionSymbol == classSymbol->copyConstructor());
-  bool isMoveCtor = (functionSymbol == classSymbol->moveConstructor());
+  const bool isCopyCtor = classSymbol->isCopyConstructor(functionSymbol);
+  const bool isMoveCtor = classSymbol->isMoveConstructor(functionSymbol);
 
   if (isCopyCtor || isMoveCtor) {
     if (classSymbol->isUnion()) {

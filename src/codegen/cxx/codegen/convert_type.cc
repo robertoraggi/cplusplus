@@ -350,27 +350,22 @@ auto Codegen::ConvertType::operator()(const ClassType* type) -> ir::TypeRef {
 
   if (classSymbol->isUnion()) {
     ClassMemberTypes storage;
-    ir::TypeRef largestMemberType;
-    std::size_t largestMemberSize = 0;
+    SubobjectStorage largestMember;
 
     for (auto field : views::members(classSymbol) | views::non_static_fields) {
-      auto fieldSizeOpt = memoryLayout()->sizeOf(field->type());
-      if (!fieldSizeOpt) continue;
-      auto fieldSize = *fieldSizeOpt;
-      if (fieldSize > largestMemberSize) {
-        largestMemberSize = fieldSize;
-        largestMemberType = gen.convertType(field->type());
-      }
+      if (gen.getSize(field->type()) <= largestMember.size) continue;
+      auto member = gen.unionMemberStorage(classSymbol, field);
+      if (member.size > largestMember.size) largestMember = member;
     }
 
-    if (largestMemberType) {
-      storage.members.push_back(largestMemberType);
-      gen.completeUnionStorage(storage, classSymbol, largestMemberSize);
+    if (largestMember.type) {
+      storage.members.push_back(largestMember.type);
+      gen.completeUnionStorage(storage, classSymbol, largestMember.size);
     } else {
       storage.members.push_back(gen.emitter_.integerType(8));
     }
 
-    gen.defineClassType(classType, storage.members, /*isPacked=*/false,
+    gen.defineClassType(classType, storage.members, storage.packed,
                         classSymbol->alignment(), storage.padding);
 
     return classType;
@@ -394,15 +389,19 @@ void Codegen::completeUnionStorage(ClassMemberTypes& storage,
     members.push_back(arrayType(emitter_.integerType(8),
                                 symbol->sizeInBytes() - payloadSize));
   }
+  const auto payloadAlignment =
+      storageAlignment(members.front(), pointerSize());
+  storage.packed = symbol->sizeInBytes() % payloadAlignment != 0;
+
+  const auto alignment = static_cast<std::uint64_t>(symbol->alignment());
   const Type* alignmentType = nullptr;
-  for (auto field : views::members(symbol) | views::non_static_fields)
+  for (auto field : views::members(symbol) | views::non_static_fields) {
+    if (getAlignment(field->type()) > alignment) continue;
     if (!alignmentType ||
         getAlignment(field->type()) > getAlignment(alignmentType))
       alignmentType = field->type();
-  if (!alignmentType) return;
-  if (storageAlignment(members.front(), pointerSize()) >=
-      getAlignment(alignmentType))
-    return;
+  }
+  if (!alignmentType || payloadAlignment >= getAlignment(alignmentType)) return;
   members.push_back(arrayType(convertType(alignmentType), 0));
 }
 
@@ -604,13 +603,7 @@ auto Codegen::buildClassMemberTypes(ClassSymbol* classSymbol,
     if (!info) continue;
     if (memberMap.contains(info->index)) continue;
 
-    if (info->bitWidth > 0 && info->allocUnitSizeBytes > 0) {
-      place(info->index, info->offset,
-            {.type = bitFieldStorageType(info->allocUnitSizeBytes),
-             .size = info->allocUnitSizeBytes});
-    } else {
-      place(info->index, info->offset, fieldStorage(field));
-    }
+    place(info->index, info->offset, memberStorage(classSymbol, field));
   }
 
   auto paddingType = [&](std::uint64_t sizeInBytes) {
@@ -663,6 +656,24 @@ auto Codegen::baseSubobjectStorage(ClassSymbol* baseSymbol)
     return {.type = this->arrayType(emitter_.integerType(8), 0)};
   return {.type = convertBaseSubobjectType(baseSymbol),
           .size = traits.non_virtual_size(baseSymbol->type())};
+}
+
+auto Codegen::memberStorage(ClassSymbol* classSymbol, FieldSymbol* field)
+    -> SubobjectStorage {
+  auto layout = classSymbol->layout();
+  auto info = layout ? layout->getFieldInfo(field) : std::nullopt;
+  if (!info || !info->bitWidth || !info->allocUnitSizeBytes)
+    return fieldStorage(field);
+  return {.type = bitFieldStorageType(info->allocUnitSizeBytes),
+          .size = info->allocUnitSizeBytes};
+}
+
+auto Codegen::unionMemberStorage(ClassSymbol* unionSymbol, FieldSymbol* field)
+    -> SubobjectStorage {
+  const auto size = getSize(field->type());
+  if (size > unionSymbol->sizeInBytes())
+    return memberStorage(unionSymbol, field);
+  return {.type = convertType(field->type()), .size = size};
 }
 
 auto Codegen::fieldStorage(FieldSymbol* field) -> SubobjectStorage {

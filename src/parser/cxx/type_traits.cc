@@ -1404,9 +1404,9 @@ enum class TrivialAssignmentKind { kCopy, kMove };
 
 auto assignmentKind(ClassSymbol* cls, FunctionSymbol* assignment)
     -> std::optional<TrivialAssignmentKind> {
-  if (assignment == cls->copyAssignmentOperator())
+  if (cls->isCopyAssignmentOperator(assignment))
     return TrivialAssignmentKind::kCopy;
-  if (assignment == cls->moveAssignmentOperator())
+  if (cls->isMoveAssignmentOperator(assignment))
     return TrivialAssignmentKind::kMove;
   return std::nullopt;
 }
@@ -1429,13 +1429,10 @@ auto memberFor(TranslationUnit* unit, ClassSymbol* cls, Kind kind)
 }
 
 [[nodiscard]] auto has_trivial_assignment(TypeTraits& traits, ClassSymbol* cls,
-                                          TrivialAssignmentKind kind) -> bool;
+                                          FunctionSymbol* assignment) -> bool;
 
-[[nodiscard]] auto derive_trivial_assignment(TypeTraits& traits,
-                                             ClassSymbol* cls,
-                                             TrivialAssignmentKind kind)
-    -> bool {
-  auto assignment = memberFor(traits.unit(), cls, kind);
+[[nodiscard]] auto is_trivial_assignment(TypeTraits& traits, ClassSymbol* cls,
+                                         FunctionSymbol* assignment) -> bool {
   if (!assignment ||
       traits.unit()->typeTraits().is_deleted_function(assignment))
     return false;
@@ -1443,20 +1440,55 @@ auto memberFor(TranslationUnit* unit, ClassSymbol* cls, Kind kind)
   if (cls->hasVirtualFunctions()) return false;
   if (cls->hasVirtualBaseClasses()) return false;
   if (cls->isUnion()) return true;
-  return allSubobjectClasses(traits, cls, [&](ClassSymbol* subobject) {
-    return has_trivial_assignment(traits, subobject, kind);
-  });
+
+  auto functionType = type_cast<FunctionType>(assignment->type());
+  auto parameterType = functionType->parameterTypes().front();
+  const auto isMove = traits.is_rvalue_reference(parameterType);
+  const auto kind =
+      isMove ? TrivialAssignmentKind::kMove : TrivialAssignmentKind::kCopy;
+  const auto sourceCv = cv_qualifiers(traits.remove_reference(parameterType));
+
+  auto assignsTrivially = [&](const Type* type, CvQualifiers cv) {
+    type = traits.remove_all_extents(type);
+    auto classType = unqualified_cast<ClassType>(type);
+    if (!classType) return true;
+    auto subobject = classType->definition();
+    if (subobject && std::ranges::all_of(declaredAssignmentOperators(subobject),
+                                         &FunctionSymbol::isImplicitlyDeclared))
+      return has_trivial_assignment(traits, subobject,
+                                    memberFor(traits.unit(), subobject, kind));
+    auto source = traits.add_cv(type, cv);
+    source = isMove ? traits.add_rvalue_reference(source)
+                    : traits.add_lvalue_reference(source);
+    auto selected = traits.select_assignment_operator(
+        traits.add_lvalue_reference(type), source);
+    return has_trivial_assignment(traits, subobject, selected);
+  };
+
+  for (auto base : cls->baseClasses()) {
+    auto baseClass = resolved_base_class(base);
+    if (!baseClass) return false;
+    if (!assignsTrivially(baseClass->type(), sourceCv)) return false;
+  }
+  for (auto field : cls->members() | views::non_static_fields) {
+    auto fieldCv = sourceCv;
+    if (field->isMutable()) fieldCv &= ~CvQualifiers::kConst;
+    if (!assignsTrivially(field->type(), fieldCv)) return false;
+  }
+  return true;
 }
 
 auto has_trivial_assignment(TypeTraits& traits, ClassSymbol* cls,
-                            TrivialAssignmentKind kind) -> bool {
+                            FunctionSymbol* assignment) -> bool {
   if (!cls || !cls->isComplete()) return false;
-  const auto property = kind == TrivialAssignmentKind::kCopy
+  auto kind = assignmentKind(cls, assignment);
+  if (!kind) return false;
+  auto derive = [&] { return is_trivial_assignment(traits, cls, assignment); };
+  if (assignment != memberFor(traits.unit(), cls, *kind)) return derive();
+  const auto property = *kind == TrivialAssignmentKind::kCopy
                             ? ClassProperty::kTrivialCopyAssignment
                             : ClassProperty::kTrivialMoveAssignment;
-  return derivedClassProperty(cls, property, [&] {
-    return derive_trivial_assignment(traits, cls, kind);
-  });
+  return derivedClassProperty(cls, property, derive);
 }
 
 [[nodiscard]] auto is_abi_pod(TypeTraits& traits, const Type* type,
@@ -1954,6 +1986,11 @@ auto TypeTraits::is_bounded_array(const Type* type) const -> bool {
 
 auto TypeTraits::is_unbounded_array(const Type* type) const -> bool {
   return type && visit(IsUnboundedArray{}, type);
+}
+
+auto TypeTraits::is_zero_size_array(const Type* type) const -> bool {
+  auto array = unqualified_cast<BoundedArrayType>(type);
+  return array && array->size() == 0;
 }
 
 auto TypeTraits::is_scoped_enum(const Type* type) const -> bool {
@@ -3777,6 +3814,7 @@ auto TypeTraits::can_initialize(const Type* to, const Type* from,
   const auto toIsVoid = is_void(to);
   if (fromIsVoid || toIsVoid) return fromIsVoid && toIsVoid;
 
+  TranslationUnit::PotentiallyEvaluatedScope unevaluated{unit_, false};
   StandardConversion conversions{unit_};
   auto initializationKind = InitializationKind::kCopyInitialization;
   if (directInitialization)
@@ -3837,6 +3875,7 @@ auto TypeTraits::is_trivial_initialization(const Type* to, const Type* from,
   auto initializationKind = InitializationKind::kCopyInitialization;
   if (directInitialization)
     initializationKind = InitializationKind::kDirectInitialization;
+  TranslationUnit::PotentiallyEvaluatedScope unevaluated{unit_, false};
   auto sequence = StandardConversion{unit_}.computeConversionSequence(
       declval(from), to, initializationKind);
   if (!sequence) return false;
@@ -3861,6 +3900,7 @@ auto TypeTraits::reference_binds_to_temporary(const Type* to, const Type* from,
   if (!to || !from) return false;
   if (!is_reference(to)) return false;
 
+  TranslationUnit::PotentiallyEvaluatedScope unevaluated{unit_, false};
   auto source = declval(from);
   if (!is_reference(from) && !is_function(from))
     source->valueCategory = ValueCategory::kPrValue;
@@ -4043,7 +4083,7 @@ namespace {
 
 auto TypeTraits::standard_layout(const Type* type, StandardLayoutRule rule)
     -> bool {
-  auto unqual = remove_cv(type);
+  auto unqual = remove_cv(remove_atomic(type));
   if (is_scalar_or_vector(unqual)) return true;
   if (auto classType = type_cast<ClassType>(unqual)) {
     auto cls = classType->definition();
@@ -4818,6 +4858,7 @@ auto TypeTraits::select_assignment_operator(const Type* to, const Type* from)
     -> FunctionSymbol* {
   if (!to || !from) return nullptr;
 
+  TranslationUnit::PotentiallyEvaluatedScope unevaluated{unit_, false};
   auto lhs = declval(to);
   auto rhs = declval(from);
 
@@ -4828,7 +4869,6 @@ auto TypeTraits::select_assignment_operator(const Type* to, const Type* from)
   if (resolution.wasLastLookupAmbiguous()) return nullptr;
   if (selected && unit_->typeTraits().is_deleted_function(selected))
     return nullptr;
-  if (!is_accessible_from_unrelated_context(selected)) return nullptr;
   return selected;
 }
 
@@ -5128,7 +5168,8 @@ auto TypeTraits::is_assignable(const Type* to, const Type* from) -> bool {
     auto cls = classType->definition();
     require_complete_class(cls);
     if (!cls || !cls->isComplete()) return false;
-    return select_assignment_operator(to, from) != nullptr;
+    auto selected = select_assignment_operator(to, from);
+    return selected && is_accessible_from_unrelated_context(selected);
   }
 
   if (!is_lvalue_reference(to)) return false;
@@ -5181,9 +5222,7 @@ auto TypeTraits::is_trivial_special_member(FunctionSymbol* function) -> bool {
     return is_trivially_destructible_class(*this, cls);
   if (auto kind = constructorKind(cls, function))
     return has_trivial_constructor(*this, cls, *kind, false, function);
-  if (auto kind = assignmentKind(cls, function))
-    return has_trivial_assignment(*this, cls, *kind);
-  return false;
+  return has_trivial_assignment(*this, cls, function);
 }
 
 auto TypeTraits::is_trivially_assignable(const Type* to, const Type* from)
@@ -5196,11 +5235,8 @@ auto TypeTraits::is_trivially_assignable(const Type* to, const Type* from)
     auto cls = classType->definition();
     require_complete_class(cls);
     if (!cls || !cls->isComplete()) return false;
-    auto selected = select_assignment_operator(to, from);
-    if (!selected) return false;
-    auto kind = assignmentKind(cls, selected);
-    if (!kind) return false;
-    return has_trivial_assignment(*this, cls, *kind);
+    return has_trivial_assignment(*this, cls,
+                                  select_assignment_operator(to, from));
   }
   return false;
 }

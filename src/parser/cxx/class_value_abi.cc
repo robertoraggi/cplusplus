@@ -130,8 +130,8 @@ struct ClassValueAbiRules {
   [[nodiscard]] auto classifySingleScalar(const Type* type,
                                           ClassValueAbiContext context)
       -> ClassValueAbi;
-  [[nodiscard]] auto ignoresAArch64EmptyRecord(
-      const Type* type, ClassValueAbiContext context) const -> bool;
+  [[nodiscard]] auto ignoresAArch64Record(const Type* type,
+                                          ClassValueAbiContext context) -> bool;
   [[nodiscard]] auto classifyAArch64(const Type* type,
                                      ClassValueAbiContext context)
       -> ClassValueAbi;
@@ -390,17 +390,18 @@ auto ClassValueAbiRules::classifySingleScalar(const Type* type,
   return indirect(context, type, /*byValue=*/true);
 }
 
-auto ClassValueAbiRules::ignoresAArch64EmptyRecord(
-    const Type* type, ClassValueAbiContext context) const -> bool {
-  if (context == ClassValueAbiContext::Return) return true;
-  if (memoryLayout->isDarwin()) return true;
-  return sizeOf(type) == 0;
+auto ClassValueAbiRules::ignoresAArch64Record(const Type* type,
+                                              ClassValueAbiContext context)
+    -> bool {
+  if (memoryLayout->sizeOf(type) == 0) return true;
+  if (!isEmptyRecord(type)) return false;
+  return context == ClassValueAbiContext::Return || memoryLayout->isDarwin();
 }
 
 auto ClassValueAbiRules::classifyAArch64(const Type* type,
                                          ClassValueAbiContext context)
     -> ClassValueAbi {
-  if (isEmptyRecord(type) && ignoresAArch64EmptyRecord(type, context))
+  if (ignoresAArch64Record(type, context))
     return {.kind = ClassValueAbi::Kind::Empty};
 
   const Type* base = nullptr;
@@ -528,6 +529,9 @@ auto ClassValueAbiRules::classifyX86_64(const Type* type,
     return coerceTo(
         {control->getLongDoubleType(), control->getLongDoubleType()});
   }
+
+  if (memoryLayout->sizeOf(type) == 0)
+    return {.kind = ClassValueAbi::Kind::Empty};
 
   constexpr std::uint64_t kEightByte = 8;
   constexpr std::size_t kMaxEightBytes = 2;
