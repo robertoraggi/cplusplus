@@ -944,6 +944,7 @@ struct IsDependent {
   auto operator()(ConstQualifierAST* ast) -> bool { return false; }
   auto operator()(VolatileQualifierAST* ast) -> bool { return false; }
   auto operator()(RestrictQualifierAST* ast) -> bool { return false; }
+  auto operator()(NullabilityQualifierAST* ast) -> bool { return false; }
   auto operator()(AtomicQualifierAST* ast) -> bool { return false; }
   auto operator()(OpaqueEnumSpecifierAST* ast) -> bool { return false; }
   auto operator()(EnumSpecifierAST* ast) -> bool { return false; }

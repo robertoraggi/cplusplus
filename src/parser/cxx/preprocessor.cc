@@ -160,6 +160,9 @@ constexpr FeatureTest featureTests[] = {
     {"cxx_user_literals", FeatureCondition::kCxx},
     {"cxx_variable_templates", FeatureCondition::kCxx},
     {"cxx_variadic_templates", FeatureCondition::kCxx},
+    {"nullability", FeatureCondition::kAlways},
+    {"nullability_nullable_result", FeatureCondition::kAlways},
+    {"nullability_on_arrays", FeatureCondition::kAlways},
 };
 
 inline auto getHeaderName(const cxx::Include& include) -> std::string {

@@ -68,6 +68,7 @@ struct Codegen::SpecifierVisitor {
   auto operator()(ConstQualifierAST* ast) -> SpecifierResult;
   auto operator()(VolatileQualifierAST* ast) -> SpecifierResult;
   auto operator()(RestrictQualifierAST* ast) -> SpecifierResult;
+  auto operator()(NullabilityQualifierAST* ast) -> SpecifierResult;
   auto operator()(AtomicQualifierAST* ast) -> SpecifierResult;
   auto operator()(OpaqueEnumSpecifierAST* ast) -> SpecifierResult;
 
@@ -383,6 +384,11 @@ auto Codegen::SpecifierVisitor::operator()(VolatileQualifierAST* ast)
 }
 
 auto Codegen::SpecifierVisitor::operator()(RestrictQualifierAST* ast)
+    -> SpecifierResult {
+  return {};
+}
+
+auto Codegen::SpecifierVisitor::operator()(NullabilityQualifierAST* ast)
     -> SpecifierResult {
   return {};
 }

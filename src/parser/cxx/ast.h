@@ -6624,6 +6624,33 @@ class RestrictQualifierAST final : public SpecifierAST {
   RestrictQualifierAST() : SpecifierAST(Kind) {}
 };
 
+class NullabilityQualifierAST final : public SpecifierAST {
+ public:
+  static constexpr ASTKind Kind = ASTKind::NullabilityQualifier;
+
+  SourceLocation nullabilityLoc;
+  TokenKind nullability = TokenKind::T_EOF_SYMBOL;
+
+  void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+
+  [[nodiscard]] auto clone(Arena* arena) -> NullabilityQualifierAST* override;
+
+  [[nodiscard]] auto firstSourceLocation() -> SourceLocation override;
+  [[nodiscard]] auto lastSourceLocation() -> SourceLocation override;
+
+  [[nodiscard]] static auto create(Arena* arena) -> NullabilityQualifierAST*;
+
+  [[nodiscard]] static auto create(Arena* arena, SourceLocation nullabilityLoc,
+                                   TokenKind nullability)
+      -> NullabilityQualifierAST*;
+
+  [[nodiscard]] static auto create(Arena* arena, TokenKind nullability)
+      -> NullabilityQualifierAST*;
+
+ protected:
+  NullabilityQualifierAST() : SpecifierAST(Kind) {}
+};
+
 class OpaqueEnumSpecifierAST final : public SpecifierAST {
  public:
   static constexpr ASTKind Kind = ASTKind::OpaqueEnumSpecifier;
@@ -9310,6 +9337,9 @@ auto visit(Visitor&& visitor, SpecifierAST* ast) {
     case RestrictQualifierAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<RestrictQualifierAST*>(ast));
+    case NullabilityQualifierAST::Kind:
+      return std::invoke(std::forward<Visitor>(visitor),
+                         static_cast<NullabilityQualifierAST*>(ast));
     case OpaqueEnumSpecifierAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<OpaqueEnumSpecifierAST*>(ast));
@@ -9372,6 +9402,7 @@ template <>
     case VolatileQualifierAST::Kind:
     case AtomicQualifierAST::Kind:
     case RestrictQualifierAST::Kind:
+    case NullabilityQualifierAST::Kind:
     case OpaqueEnumSpecifierAST::Kind:
     case EnumSpecifierAST::Kind:
     case ClassSpecifierAST::Kind:

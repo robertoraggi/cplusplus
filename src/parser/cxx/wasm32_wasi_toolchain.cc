@@ -144,8 +144,6 @@ void Wasm32WasiToolchain::addPredefinedMacros() {
   defineMacro("__strong", "");
   defineMacro("__unsafe_unretained", "");
   defineMacro("__weak", "");
-  defineMacro("_Nonnull", "");
-  defineMacro("_Nullable", "");
   defineMacro("_Thread_local", "thread_local");
 
   addCommonMacros();

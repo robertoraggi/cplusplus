@@ -1701,7 +1701,7 @@ auto ASTRewriter::ExpressionVisitor::operator()(NewExpressionAST* ast)
   copy->declarator = rewrite.declarator(ast->declarator);
   if (isDependent(translationUnit(), ast->objectType))
     checkDeclaratorType(translationUnit(), copy->declarator,
-                        typeSpecifierListCtx.type());
+                        typeSpecifierListCtx);
 
   auto declaratorDecl = Decl{typeSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,
@@ -2027,7 +2027,7 @@ auto ASTRewriter::ExpressionVisitor::operator()(ConditionExpressionAST* ast)
   copy->declarator = rewrite.declarator(ast->declarator);
   if (ast->symbol && isDependent(translationUnit(), ast->symbol->type()))
     checkDeclaratorType(translationUnit(), copy->declarator,
-                        declSpecifierListCtx.type());
+                        declSpecifierListCtx);
 
   auto declaratorDecl = Decl{declSpecifierListCtx, copy->declarator};
   auto declaratorType = getDeclaratorType(translationUnit(), copy->declarator,

@@ -117,6 +117,7 @@ class TypeTraits {
   [[nodiscard]] auto is_compound(const Type* type) const -> bool;
   [[nodiscard]] auto is_reference(const Type* type) const -> bool;
   [[nodiscard]] auto is_member_pointer(const Type* type) const -> bool;
+  [[nodiscard]] auto can_have_nullability(const Type* type) const -> bool;
 
   [[nodiscard]] auto is_const(const Type* type) const -> bool;
   [[nodiscard]] auto is_volatile(const Type* type) const -> bool;

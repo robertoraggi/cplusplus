@@ -1247,6 +1247,10 @@ void SemanticEncoder::writeAst(ByteWriter& out, cxx::AST* ast) {
       writeAstRestrictQualifierAST(
           out, static_cast<cxx::RestrictQualifierAST*>(ast));
       break;
+    case cxx::ASTKind::NullabilityQualifier:
+      writeAstNullabilityQualifierAST(
+          out, static_cast<cxx::NullabilityQualifierAST*>(ast));
+      break;
     case cxx::ASTKind::OpaqueEnumSpecifier:
       writeAstOpaqueEnumSpecifierAST(
           out, static_cast<cxx::OpaqueEnumSpecifierAST*>(ast));
@@ -5867,6 +5871,15 @@ void SemanticEncoder::writeAstRestrictQualifierAST(
   out.varU32(static_cast<std::uint32_t>(locationRef(self->restrictLoc)));
 }
 
+void SemanticEncoder::writeAstNullabilityQualifierAST(
+    ByteWriter& out, [[maybe_unused]] cxx::NullabilityQualifierAST* self) {
+  writeAstSpecifierAST(out, self);
+  // ::cxx::NullabilityQualifierAST::nullabilityLoc
+  out.varU32(static_cast<std::uint32_t>(locationRef(self->nullabilityLoc)));
+  // ::cxx::NullabilityQualifierAST::nullability
+  out.varU32(static_cast<std::uint32_t>(self->nullability));
+}
+
 void SemanticEncoder::writeAstOpaqueEnumSpecifierAST(
     ByteWriter& out, [[maybe_unused]] cxx::OpaqueEnumSpecifierAST* self) {
   writeAstSpecifierAST(out, self);
@@ -7353,7 +7366,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
     nodes_.reserve(nodeRecords_.size());
     for (const auto& record : nodeRecords_) {
       ByteReader in{record.bytes};
-      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 251));
+      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 252));
       if (!ok()) return false;
       auto node = allocateAst(kind);
       if (!node) {
@@ -7383,7 +7396,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
                            countDetail(nodeRecords_.size())};
     for (std::size_t i = 0; ok() && i < nodeRecords_.size(); ++i) {
       ByteReader in{nodeRecords_[i].bytes};
-      const auto kind = readEnum(in, 251);
+      const auto kind = readEnum(in, 252);
       decodeAstFields(in, nodes_[i]);
       if (ok() && !in.atEnd()) {
         fail(std::format("AST record {} of kind {} has {} trailing bytes", i,
@@ -7945,6 +7958,8 @@ auto SemanticDecoder::allocateAst(cxx::ASTKind kind) -> cxx::AST* {
       return cxx::AtomicQualifierAST::create(arena());
     case cxx::ASTKind::RestrictQualifier:
       return cxx::RestrictQualifierAST::create(arena());
+    case cxx::ASTKind::NullabilityQualifier:
+      return cxx::NullabilityQualifierAST::create(arena());
     case cxx::ASTKind::OpaqueEnumSpecifier:
       return cxx::OpaqueEnumSpecifierAST::create(arena());
     case cxx::ASTKind::EnumSpecifier:
@@ -9139,6 +9154,10 @@ void SemanticDecoder::decodeAstFields(ByteReader& in, cxx::AST* ast) {
       readAstRestrictQualifierAST(in,
                                   static_cast<cxx::RestrictQualifierAST*>(ast));
       break;
+    case cxx::ASTKind::NullabilityQualifier:
+      readAstNullabilityQualifierAST(
+          in, static_cast<cxx::NullabilityQualifierAST*>(ast));
+      break;
     case cxx::ASTKind::OpaqueEnumSpecifier:
       readAstOpaqueEnumSpecifierAST(
           in, static_cast<cxx::OpaqueEnumSpecifierAST*>(ast));
@@ -9591,7 +9610,7 @@ auto SemanticDecoder::readNameIdentifier(ByteReader& in) -> const cxx::Name* {
 }
 
 auto SemanticDecoder::readNameOperatorId(ByteReader& in) -> const cxx::Name* {
-  ::cxx::TokenKind argument1 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind argument1 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   return control()->getOperatorId(std::move(argument1));
 }
 
@@ -12467,7 +12486,7 @@ void SemanticDecoder::readAstAccessDeclarationAST(
   cxx::SourceLocation value2 = locationAt(LocationRef{in.varU32()});
   self->colonLoc = std::move(value2);
   // ::cxx::AccessDeclarationAST::accessSpecifier
-  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->accessSpecifier = std::move(value3);
 }
 
@@ -12555,7 +12574,7 @@ void SemanticDecoder::readAstAsmQualifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->qualifierLoc = std::move(value1);
   // ::cxx::AsmQualifierAST::qualifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->qualifier = std::move(value2);
 }
 
@@ -12917,7 +12936,7 @@ void SemanticDecoder::readAstBaseSpecifierAST(
   bool value10 = in.boolean();
   self->isVariadic = std::move(value10);
   // ::cxx::BaseSpecifierAST::accessSpecifier
-  ::cxx::TokenKind value11 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value11 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->accessSpecifier = std::move(value11);
   // ::cxx::BaseSpecifierAST::symbol
   cxx::BaseClassSymbol* value12 =
@@ -12981,7 +13000,7 @@ void SemanticDecoder::readAstLambdaSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::LambdaSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -13677,7 +13696,7 @@ void SemanticDecoder::readAstNullptrLiteralExpressionAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->literalLoc = std::move(value1);
   // ::cxx::NullptrLiteralExpressionAST::literal
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->literal = std::move(value2);
 }
 
@@ -13692,7 +13711,7 @@ void SemanticDecoder::readAstStringLiteralExpressionAST(
   const cxx::StringLiteral* value2 = readStringLiteral(in);
   self->literal = std::move(value2);
   // ::cxx::StringLiteralExpressionAST::encoding
-  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->encoding = std::move(value3);
 }
 
@@ -13711,7 +13730,7 @@ void SemanticDecoder::readAstUserDefinedStringLiteralExpressionAST(
       ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
   self->literalOperatorCall = std::move(value3);
   // ::cxx::UserDefinedStringLiteralExpressionAST::encoding
-  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->encoding = std::move(value4);
 }
 
@@ -13942,7 +13961,7 @@ void SemanticDecoder::readAstLambdaExpressionAST(
       ast_cast<CompoundStatementAST>(astAt(AstRef{in.varU32()}));
   self->statement = std::move(value19);
   // ::cxx::LambdaExpressionAST::captureDefault
-  ::cxx::TokenKind value20 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value20 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->captureDefault = std::move(value20);
   // ::cxx::LambdaExpressionAST::symbol
   cxx::LambdaSymbol* value21 =
@@ -13982,10 +14001,10 @@ void SemanticDecoder::readAstFoldExpressionAST(
   cxx::SourceLocation value7 = locationAt(LocationRef{in.varU32()});
   self->rparenLoc = std::move(value7);
   // ::cxx::FoldExpressionAST::op
-  ::cxx::TokenKind value8 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value8 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value8);
   // ::cxx::FoldExpressionAST::foldOp
-  ::cxx::TokenKind value9 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value9 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->foldOp = std::move(value9);
 }
 
@@ -14010,7 +14029,7 @@ void SemanticDecoder::readAstRightFoldExpressionAST(
   cxx::SourceLocation value5 = locationAt(LocationRef{in.varU32()});
   self->rparenLoc = std::move(value5);
   // ::cxx::RightFoldExpressionAST::op
-  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value6);
 }
 
@@ -14035,7 +14054,7 @@ void SemanticDecoder::readAstLeftFoldExpressionAST(
   cxx::SourceLocation value5 = locationAt(LocationRef{in.varU32()});
   self->rparenLoc = std::move(value5);
   // ::cxx::LeftFoldExpressionAST::op
-  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value6);
 }
 
@@ -14219,7 +14238,7 @@ void SemanticDecoder::readAstSpliceMemberExpressionAST(
   cxx::Symbol* value6 = symbolAt(SymbolRef{in.varU32()});
   self->symbol = std::move(value6);
   // ::cxx::SpliceMemberExpressionAST::accessOp
-  ::cxx::TokenKind value7 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value7 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->accessOp = std::move(value7);
   // ::cxx::SpliceMemberExpressionAST::isTemplateIntroduced
   bool value8 = in.boolean();
@@ -14252,7 +14271,7 @@ void SemanticDecoder::readAstMemberExpressionAST(
   cxx::Symbol* value6 = symbolAt(SymbolRef{in.varU32()});
   self->symbol = std::move(value6);
   // ::cxx::MemberExpressionAST::accessOp
-  ::cxx::TokenKind value7 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value7 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->accessOp = std::move(value7);
   // ::cxx::MemberExpressionAST::isTemplateIntroduced
   bool value8 = in.boolean();
@@ -14271,7 +14290,7 @@ void SemanticDecoder::readAstPostIncrExpressionAST(
   cxx::SourceLocation value2 = locationAt(LocationRef{in.varU32()});
   self->opLoc = std::move(value2);
   // ::cxx::PostIncrExpressionAST::op
-  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value3);
   // ::cxx::PostIncrExpressionAST::symbol
   cxx::FunctionSymbol* value4 =
@@ -14309,7 +14328,7 @@ void SemanticDecoder::readAstCppCastExpressionAST(
   cxx::SourceLocation value7 = locationAt(LocationRef{in.varU32()});
   self->rparenLoc = std::move(value7);
   // ::cxx::CppCastExpressionAST::castOp
-  ::cxx::TokenKind value8 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value8 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->castOp = std::move(value8);
 }
 
@@ -14530,7 +14549,7 @@ void SemanticDecoder::readAstUnaryExpressionAST(
       ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
   self->expression = std::move(value2);
   // ::cxx::UnaryExpressionAST::op
-  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value3 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value3);
   // ::cxx::UnaryExpressionAST::symbol
   cxx::FunctionSymbol* value4 =
@@ -14855,7 +14874,7 @@ void SemanticDecoder::readAstBinaryExpressionAST(
       ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
   self->rightExpression = std::move(value3);
   // ::cxx::BinaryExpressionAST::op
-  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value4);
   // ::cxx::BinaryExpressionAST::symbol
   cxx::FunctionSymbol* value5 =
@@ -14932,7 +14951,7 @@ void SemanticDecoder::readAstAssignmentExpressionAST(
       ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
   self->rightExpression = std::move(value3);
   // ::cxx::AssignmentExpressionAST::op
-  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value4);
   // ::cxx::AssignmentExpressionAST::symbol
   cxx::FunctionSymbol* value5 =
@@ -14979,7 +14998,7 @@ void SemanticDecoder::readAstCompoundAssignmentExpressionAST(
       ast_cast<ExpressionAST>(astAt(AstRef{in.varU32()}));
   self->adjustExpression = std::move(value5);
   // ::cxx::CompoundAssignmentExpressionAST::op
-  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value6);
   // ::cxx::CompoundAssignmentExpressionAST::symbol
   cxx::FunctionSymbol* value7 =
@@ -15517,7 +15536,7 @@ void SemanticDecoder::readAstSizeTypeSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::SizeTypeSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -15529,7 +15548,7 @@ void SemanticDecoder::readAstSignTypeSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::SignTypeSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -15541,7 +15560,7 @@ void SemanticDecoder::readAstBuiltinTypeSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::BuiltinTypeSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -15610,7 +15629,7 @@ void SemanticDecoder::readAstIntegralTypeSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::IntegralTypeSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -15622,7 +15641,7 @@ void SemanticDecoder::readAstFloatingPointTypeSpecifierAST(
   cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
   self->specifierLoc = std::move(value1);
   // ::cxx::FloatingPointTypeSpecifierAST::specifier
-  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->specifier = std::move(value2);
 }
 
@@ -15762,7 +15781,7 @@ void SemanticDecoder::readAstElaboratedTypeSpecifierAST(
       ast_cast<UnqualifiedIdAST>(astAt(AstRef{in.varU32()}));
   self->unqualifiedId = std::move(value5);
   // ::cxx::ElaboratedTypeSpecifierAST::classKey
-  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value6 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->classKey = std::move(value6);
   // ::cxx::ElaboratedTypeSpecifierAST::isTemplateIntroduced
   bool value7 = in.boolean();
@@ -15866,6 +15885,18 @@ void SemanticDecoder::readAstRestrictQualifierAST(
   self->restrictLoc = std::move(value1);
 }
 
+void SemanticDecoder::readAstNullabilityQualifierAST(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::NullabilityQualifierAST* self) {
+  readAstSpecifierAST(in, self);
+  // ::cxx::NullabilityQualifierAST::nullabilityLoc
+  cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
+  self->nullabilityLoc = std::move(value1);
+  // ::cxx::NullabilityQualifierAST::nullability
+  ::cxx::TokenKind value2 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
+  self->nullability = std::move(value2);
+}
+
 void SemanticDecoder::readAstOpaqueEnumSpecifierAST(
     [[maybe_unused]] ByteReader& in,
     [[maybe_unused]] cxx::OpaqueEnumSpecifierAST* self) {
@@ -15964,7 +15995,7 @@ void SemanticDecoder::readAstClassSpecifierAST(
       readAstList<cxx::AttributeSpecifierAST>(in);
   self->trailingAttributeList = std::move(value11);
   // ::cxx::ClassSpecifierAST::classKey
-  ::cxx::TokenKind value12 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value12 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->classKey = std::move(value12);
   // ::cxx::ClassSpecifierAST::symbol
   cxx::ClassSymbol* value13 =
@@ -16044,7 +16075,7 @@ void SemanticDecoder::readAstReferenceOperatorAST(
   cxx::SourceLocation value3 = locationAt(LocationRef{in.varU32()});
   self->restrictLoc = std::move(value3);
   // ::cxx::ReferenceOperatorAST::refOp
-  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value4 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->refOp = std::move(value4);
   // ::cxx::ReferenceOperatorAST::isRestrict
   bool value5 = in.boolean();
@@ -16181,7 +16212,7 @@ void SemanticDecoder::readAstFunctionDeclaratorChunkAST(
       ast_cast<TrailingReturnTypeAST>(astAt(AstRef{in.varU32()}));
   self->trailingReturnType = std::move(value8);
   // ::cxx::FunctionDeclaratorChunkAST::refOp
-  ::cxx::TokenKind value9 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value9 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->refOp = std::move(value9);
   // ::cxx::FunctionDeclaratorChunkAST::isFinal
   bool value10 = in.boolean();
@@ -16282,7 +16313,7 @@ void SemanticDecoder::readAstOperatorFunctionIdAST(
   cxx::SourceLocation value4 = locationAt(LocationRef{in.varU32()});
   self->closeLoc = std::move(value4);
   // ::cxx::OperatorFunctionIdAST::op
-  ::cxx::TokenKind value5 = static_cast<::cxx::TokenKind>(readEnum(in, 237));
+  ::cxx::TokenKind value5 = static_cast<::cxx::TokenKind>(readEnum(in, 241));
   self->op = std::move(value5);
 }
 

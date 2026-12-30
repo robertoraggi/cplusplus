@@ -83,6 +83,7 @@ struct DeclSpecs::Visitor {
   void operator()(ConstQualifierAST* ast);
   void operator()(VolatileQualifierAST* ast);
   void operator()(RestrictQualifierAST* ast);
+  void operator()(NullabilityQualifierAST* ast);
   void operator()(AtomicQualifierAST* ast);
   void operator()(OpaqueEnumSpecifierAST* ast);
 
@@ -528,6 +529,10 @@ void DeclSpecs::Visitor::operator()(VolatileQualifierAST* ast) {
 
 void DeclSpecs::Visitor::operator()(RestrictQualifierAST* ast) {
   specs.isRestrict = true;
+}
+
+void DeclSpecs::Visitor::operator()(NullabilityQualifierAST* ast) {
+  specs.nullabilityQualifier = ast;
 }
 
 void DeclSpecs::Visitor::operator()(AtomicQualifierAST* ast) {

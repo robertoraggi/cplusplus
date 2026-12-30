@@ -638,6 +638,8 @@ class Parser final {
       TypeNameContext context = TypeNameContext::kGeneral) -> bool;
   void parse_optional_type_qualifier_seq(List<SpecifierAST*>*& yyast,
                                          DeclSpecs& specs);
+  [[nodiscard]] auto parse_array_type_qualifier(SpecifierAST*& yyast,
+                                                DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_defining_type_specifier(
       SpecifierAST*& yyast, DeclSpecs& specs,
       TypeNameContext context = TypeNameContext::kGeneral) -> bool;
@@ -743,6 +745,9 @@ class Parser final {
       FunctionDeclaratorChunkAST*& yyast, const Decl& decl,
       DeclaratorKind declaratorKind, bool declaresFunction) -> bool;
   void diagnosePlaceholderParameters(ParameterDeclarationClauseAST* clause);
+  void parse_ptr_operator_qualifiers(
+      List<AttributeSpecifierAST*>*& attributeList,
+      List<SpecifierAST*>*& cvQualifierList);
   [[nodiscard]] auto parse_cv_qualifier_seq(List<SpecifierAST*>*& yyast,
                                             DeclSpecs& declSpecs) -> bool;
   [[nodiscard]] auto parse_trailing_return_type(TrailingReturnTypeAST*& yyast)
@@ -750,6 +755,8 @@ class Parser final {
   [[nodiscard]] auto parse_ptr_operator(PtrOperatorAST*& yyast) -> bool;
   [[nodiscard]] auto parse_cv_qualifier(SpecifierAST*& yyast,
                                         DeclSpecs& declSpecs) -> bool;
+  [[nodiscard]] auto parse_nullability_qualifier(SpecifierAST*& yyast,
+                                                 DeclSpecs& specs) -> bool;
   [[nodiscard]] auto parse_ref_qualifier(SourceLocation& refLoc) -> bool;
   [[nodiscard]] auto parse_type_id(
       TypeIdAST*& yyast, TypeNameContext context = TypeNameContext::kGeneral)

@@ -532,7 +532,11 @@ constexpr int AtomicQualifierASTSlotBase = VolatileQualifierASTSlotBase + 1;
 
 constexpr int RestrictQualifierASTSlotBase = AtomicQualifierASTSlotBase + 1;
 
-constexpr int OpaqueEnumSpecifierASTSlotBase = RestrictQualifierASTSlotBase + 1;
+constexpr int NullabilityQualifierASTSlotBase =
+    RestrictQualifierASTSlotBase + 1;
+
+constexpr int OpaqueEnumSpecifierASTSlotBase =
+    NullabilityQualifierASTSlotBase + 2;
 
 constexpr int EnumSpecifierASTSlotBase = OpaqueEnumSpecifierASTSlotBase + 1;
 
@@ -5561,6 +5565,16 @@ auto readAST(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::RestrictQualifierAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
       return static_cast<double>(self->restrictLoc.index());
+    }
+    case NullabilityQualifierASTSlotBase + 0: {
+      auto self = static_cast<const ::cxx::NullabilityQualifierAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(self->nullabilityLoc.index());
+    }
+    case NullabilityQualifierASTSlotBase + 1: {
+      auto self = static_cast<const ::cxx::NullabilityQualifierAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(self->nullability);
     }
     case OpaqueEnumSpecifierASTSlotBase + 0: {
       auto self = static_cast<const ::cxx::OpaqueEnumSpecifierAST*>(

@@ -117,7 +117,11 @@ class Token;
   V(_FLOAT16, "_Float16")                               \
   V(_GENERIC, "_Generic")                               \
   V(_IMAGINARY, "_Imaginary")                           \
+  V(_NONNULL, "_Nonnull")                               \
   V(_NORETURN, "_Noreturn")                             \
+  V(_NULL_UNSPECIFIED, "_Null_unspecified")             \
+  V(_NULLABLE, "_Nullable")                             \
+  V(_NULLABLE_RESULT, "_Nullable_result")               \
   V(__SVBFLOAT16_T, "__SVBfloat16_t")                   \
   V(__SVBOOL_T, "__SVBool_t")                           \
   V(__SVCOUNT_T, "__SVCount_t")                         \

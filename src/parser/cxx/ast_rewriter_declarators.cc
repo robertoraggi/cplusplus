@@ -469,7 +469,7 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
       this->pendingExceptionSpecifierMark();
   copy->declarator = declarator(ast->declarator);
   if (ast->symbol && isDependent(unit_, ast->symbol->type()))
-    checkDeclaratorType(unit_, copy->declarator, declSpecs.type());
+    checkDeclaratorType(unit_, copy->declarator, declSpecs);
 
   if (shouldStopSubstitution()) return nullptr;
 
