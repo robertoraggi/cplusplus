@@ -487,11 +487,11 @@ auto FirstArgumentConversion::contextFor(const TypeTraits& traits,
 
 auto ImplicitConversionSequence::isBetterThan(
     const ImplicitConversionSequence& other, TypeTraits& traits) const -> bool {
-  if (isStaticMemberObjectParameter || other.isStaticMemberObjectParameter)
-    return false;
-
   if (formOrder(form) != formOrder(other.form))
     return formOrder(form) < formOrder(other.form);
+
+  if (isStaticMemberObjectParameter || other.isStaticMemberObjectParameter)
+    return false;
 
   if (auto better = listInitializationBetter(traits, *this, other))
     return *better;

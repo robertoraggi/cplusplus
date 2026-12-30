@@ -22,6 +22,7 @@
 #include <cxx/ast_interpreter.h>
 #include <cxx/ast_rewriter.h>
 #include <cxx/binder.h>
+#include <cxx/builtin_operator_candidates.h>
 #include <cxx/control.h>
 #include <cxx/literals.h>
 #include <cxx/name_lookup.h>
@@ -37,7 +38,7 @@
 
 #include <algorithm>
 #include <format>
-#include <memory_resource>
+#include <iterator>
 #include <span>
 
 namespace cxx {
@@ -313,6 +314,29 @@ auto OverloadResolution::implicitObjectParameterClass(FunctionSymbol* function,
   return traits.remove_cvref(objectType);
 }
 
+auto OverloadResolution::objectArgumentMismatch(
+    const FunctionType* functionType, const Type* objectType,
+    bool objectIsLvalue) -> std::optional<std::string> {
+  const auto objectCv = cv_qualifiers(objectType);
+  const auto functionCv = functionType->cvQualifiers();
+  if (!is_at_least_as_cv_qualified(functionCv, objectCv)) {
+    const auto lacksConst = has_const(objectCv) && !has_const(functionCv);
+    return std::format(
+        "'this' argument has type '{}', but function is not marked {}",
+        to_diag_string(objectType), lacksConst ? "const" : "volatile");
+  }
+
+  const auto functionRef = functionType->refQualifier();
+  if (functionRef == RefQualifier::kRvalue && objectIsLvalue)
+    return "expects an rvalue for the implicit object argument";
+
+  if (functionRef == RefQualifier::kLvalue && !objectIsLvalue &&
+      functionCv != CvQualifiers::kConst)
+    return "expects an lvalue for the implicit object argument";
+
+  return std::nullopt;
+}
+
 auto OverloadResolution::implicitObjectArgumentConversion(
     FunctionSymbol* function, ExpressionAST* object, ScopeSymbol* lookupScope)
     -> std::expected<ImplicitConversionSequence, std::string> {
@@ -320,7 +344,6 @@ auto OverloadResolution::implicitObjectArgumentConversion(
     return std::unexpected("no typed object argument");
 
   auto objectType = traits.remove_reference(object->type);
-  const auto objectCv = cv_qualifiers(objectType);
 
   ImplicitConversionSequence conversion;
   conversion.form = ConversionSequenceForm::kStandard;
@@ -349,26 +372,10 @@ auto OverloadResolution::implicitObjectArgumentConversion(
 
   const auto functionCv = functionType->cvQualifiers();
   const auto functionRef = functionType->refQualifier();
-  if (!is_at_least_as_cv_qualified(functionCv, objectCv)) {
-    return std::unexpected(
-        std::format("'this' argument has type '{}', but function is not "
-                    "marked {}",
-                    to_diag_string(objectType),
-                    has_const(objectCv) ? "const" : "volatile"));
-  }
-
-  const bool objectIsLvalue = object->valueCategory == ValueCategory::kLValue;
-
-  if (functionRef == RefQualifier::kRvalue && objectIsLvalue) {
-    return std::unexpected(
-        "expects an rvalue for the implicit object argument");
-  }
-
-  if (functionRef == RefQualifier::kLvalue && !objectIsLvalue &&
-      !(has_const(functionCv) && !has_volatile(functionCv))) {
-    return std::unexpected(
-        "expects an lvalue for the implicit object argument");
-  }
+  const auto objectIsLvalue = is_lvalue(object);
+  if (auto mismatch =
+          objectArgumentMismatch(functionType, objectType, objectIsLvalue))
+    return std::unexpected(std::move(*mismatch));
 
   auto implicitObjectClass =
       implicitObjectParameterClass(function, objectType, lookupScope);
@@ -958,173 +965,6 @@ auto OverloadResolution::collectCandidates(Symbol* symbol) const
   return {functions.begin(), functions.end()};
 }
 
-auto OverloadResolution::enumerationTypesOf(const Type* type)
-    -> std::vector<const Type*> {
-  if (traits.is_enum(type)) return {type};
-
-  std::vector<const Type*> types;
-  auto classType = type_cast<ClassType>(type);
-  if (!classType) return types;
-
-  auto classSymbol = classType->definition();
-  traits.require_complete_class(classSymbol);
-  for (auto function : classSymbol->visibleConversionFunctions()) {
-    if (function->isExplicit()) continue;
-    auto functionType = type_cast<FunctionType>(function->type());
-    if (!functionType) continue;
-    auto result = traits.remove_cvref(functionType->returnType());
-    if (!traits.is_enum(result)) continue;
-    if (std::ranges::find(types, result) == types.end())
-      types.push_back(result);
-  }
-  return types;
-}
-
-auto OverloadResolution::commonEnumerationType(const Type* left,
-                                               const Type* right)
-    -> const Type* {
-  auto rightTypes = enumerationTypesOf(right);
-  for (auto candidate : enumerationTypesOf(left)) {
-    for (auto other : rightTypes) {
-      if (traits.is_same(candidate, other)) return candidate;
-    }
-  }
-  return nullptr;
-}
-
-auto OverloadResolution::builtinBinaryOperatorParameterTypes(
-    TokenKind op, const Type* leftType, const Type* rightType)
-    -> std::vector<const Type*> {
-  if (!leftType || !rightType) return {};
-
-  const auto isComparison = [op] {
-    switch (op) {
-      case TokenKind::T_EQUAL_EQUAL:
-      case TokenKind::T_EXCLAIM_EQUAL:
-      case TokenKind::T_LESS:
-      case TokenKind::T_LESS_EQUAL:
-      case TokenKind::T_GREATER:
-      case TokenKind::T_GREATER_EQUAL:
-      case TokenKind::T_LESS_EQUAL_GREATER:
-        return true;
-      default:
-        return false;
-    }
-  }();
-
-  const auto isArithmetic = [op] {
-    switch (op) {
-      case TokenKind::T_PLUS:
-      case TokenKind::T_MINUS:
-      case TokenKind::T_STAR:
-      case TokenKind::T_SLASH:
-      case TokenKind::T_PERCENT:
-      case TokenKind::T_AMP:
-      case TokenKind::T_BAR:
-      case TokenKind::T_CARET:
-        return true;
-      default:
-        return false;
-    }
-  }();
-
-  if (!isComparison && !isArithmetic) return {};
-
-  auto left = traits.remove_cvref(leftType);
-  auto right = traits.remove_cvref(rightType);
-
-  if (isComparison) {
-    auto leftTypes = builtinPointerOperandTypes(left, false);
-    auto rightTypes = builtinPointerOperandTypes(right, false);
-    auto types = leftTypes;
-    for (auto pointer : rightTypes) {
-      if (!std::ranges::contains(types, pointer)) types.push_back(pointer);
-    }
-    for (auto lhs : leftTypes) {
-      for (auto rhs : rightTypes) {
-        auto composite = stdconv_.compositePointerType(lhs, rhs);
-        if (composite && !std::ranges::contains(types, composite))
-          types.push_back(composite);
-      }
-    }
-    if (op == TokenKind::T_LESS_EQUAL_GREATER) {
-      std::erase_if(types, [&](const Type* pointer) {
-        return !traits.is_object_pointer(pointer);
-      });
-    }
-    if (auto enumeration = commonEnumerationType(left, right))
-      types.push_back(enumeration);
-    if (!types.empty()) return types;
-  }
-
-  if (!traits.is_arithmetic_or_unscoped_enum(left) ||
-      !traits.is_arithmetic_or_unscoped_enum(right))
-    return {};
-
-  if (auto common = stdconv_.commonArithmeticType(left, right)) return {common};
-  return {};
-}
-
-auto OverloadResolution::builtinUnaryOperatorParameterTypes(
-    TokenKind op, const Type* operandType) -> std::vector<const Type*> {
-  switch (op) {
-    case TokenKind::T_EXCLAIM:
-      return {control_->getBoolType()};
-    case TokenKind::T_STAR:
-    case TokenKind::T_PLUS:
-    case TokenKind::T_MINUS:
-    case TokenKind::T_TILDE:
-    case TokenKind::T_PLUS_PLUS:
-    case TokenKind::T_MINUS_MINUS:
-      break;
-    default:
-      return {};
-  }
-
-  std::vector<const Type*> types;
-  auto classType = type_cast<ClassType>(traits.remove_cvref(operandType));
-  if (!classType) return types;
-  auto classSymbol = classType->definition();
-  traits.require_complete_class(classSymbol);
-  const auto modifies =
-      op == TokenKind::T_PLUS_PLUS || op == TokenKind::T_MINUS_MINUS;
-
-  for (auto function : classSymbol->visibleConversionFunctions()) {
-    if (function->isExplicit()) continue;
-    auto functionType = type_cast<FunctionType>(function->type());
-    if (!functionType) continue;
-    auto result = functionType->returnType();
-    auto type = traits.remove_cvref(result);
-    if (!traits.is_pointer(type)) continue;
-    if (op == TokenKind::T_MINUS || op == TokenKind::T_TILDE) continue;
-    auto pointee = traits.remove_pointer(type);
-    if (op == TokenKind::T_STAR && traits.is_void(pointee)) continue;
-    if (modifies) {
-      if (!traits.is_object(pointee)) continue;
-      if (!traits.is_lvalue_reference(result)) continue;
-      if (traits.is_const(traits.remove_reference(result))) continue;
-      type = result;
-    }
-    if (std::ranges::find(types, type) == types.end()) types.push_back(type);
-  }
-
-  if (op == TokenKind::T_STAR) return types;
-
-  for (auto type : traits.arithmetic_types()) {
-    if (traits.is_same(type, control_->getBoolType())) continue;
-    if (modifies) {
-      types.push_back(traits.add_lvalue_reference(type));
-      types.push_back(traits.add_lvalue_reference(traits.add_volatile(type)));
-      continue;
-    }
-    if (op == TokenKind::T_TILDE && !traits.is_integral(type)) continue;
-    if (traits.is_integral(type) && traits.promoted_integer_type(type) != type)
-      continue;
-    types.push_back(type);
-  }
-  return types;
-}
-
 namespace {
 
 [[nodiscard]] auto hasMatchingNonMemberCandidate(
@@ -1156,10 +996,12 @@ namespace {
 }  // namespace
 
 auto OverloadResolution::resolveBinaryOperator(
-    TokenKind op, const std::vector<BinaryOperatorCandidate>& candidates,
-    const Type* leftType, const Type* rightType, bool* ambiguous,
-    ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-    BuiltinOperatorConversions* builtinConversions) -> FunctionSymbol* {
+    const std::vector<BinaryOperatorCandidate>& candidates,
+    const std::vector<BuiltinOperatorParameters>& builtinCandidates,
+    InitializationKind builtinInitializationKind, const Type* leftType,
+    const Type* rightType, bool* ambiguous, ExpressionAST* leftExpr,
+    ExpressionAST* rightExpr, BuiltinOperatorConversions* builtinConversions)
+    -> FunctionSymbol* {
   if (builtinConversions) *builtinConversions = {};
   if (ambiguous) *ambiguous = false;
 
@@ -1316,125 +1158,73 @@ auto OverloadResolution::resolveBinaryOperator(
                       operatorCandidate.rewritten, operatorCandidate.reversed});
   }
 
-  if (!rightExpr && leftExpr) {
-    for (auto parameterType :
-         builtinUnaryOperatorParameterTypes(op, leftType)) {
-      const Type* builtinParams[] = {parameterType};
-      if (hasMatchingNonMemberCandidate(traits, candidates, builtinParams))
-        continue;
-      auto initializationKind = InitializationKind::kCopyInitialization;
-      if (op == TokenKind::T_EXCLAIM)
-        initializationKind = InitializationKind::kDirectInitialization;
-      auto conversion = stdconv_.computeConversionSequence(
-          leftExpr, parameterType, initializationKind);
-      if (conversion) viable.push_back({nullptr, conversion, std::nullopt});
-    }
-  }
+  struct OperandConversions {
+    StandardConversion& conversions;
+    ExpressionAST* operand;
+    InitializationKind initializationKind;
+    std::vector<std::pair<const Type*, ImplicitConversionSequence>> known;
 
-  if (rightExpr) {
-    auto parameters =
-        builtinBinaryOperatorParameterTypes(op, leftType, rightType);
-    for (auto parameterType : parameters) {
-      const Type* builtinParams[] = {parameterType, parameterType};
-      if (!hasMatchingNonMemberCandidate(traits, candidates, builtinParams)) {
-        auto left = stdconv_.computeConversionSequence(leftExpr, parameterType);
-        auto right =
-            stdconv_.computeConversionSequence(rightExpr, parameterType);
-        if (left && right)
-          viable.push_back({nullptr, left, right, nullptr, false, false});
-      }
+    [[nodiscard]] auto to(const Type* type) -> ImplicitConversionSequence {
+      for (const auto& [target, conversion] : known)
+        if (target == type) return conversion;
+      auto conversion = conversions.computeConversionSequence(
+          operand, type, initializationKind);
+      known.emplace_back(type, conversion);
+      return conversion;
     }
+  };
 
-    const auto admitsArithmeticOperand = [&](const Type* operand) {
-      return traits.is_class_or_union(operand) ||
-             traits.is_arithmetic_or_unscoped_enum(operand);
-    };
-    if (std::ranges::any_of(parameters,
-                            [&](const Type* parameter) {
-                              return traits.is_pointer(parameter);
-                            }) &&
-        admitsArithmeticOperand(leftType) &&
-        admitsArithmeticOperand(rightType)) {
-      struct ArithmeticConversion {
-        const Type* type;
-        ImplicitConversionSequence conversion;
-      };
-      std::pmr::vector<ArithmeticConversion> left{control_->scratchMemory()};
-      std::pmr::vector<ArithmeticConversion> right{control_->scratchMemory()};
-      const auto isThreeWay = op == TokenKind::T_LESS_EQUAL_GREATER;
-      for (auto type : traits.arithmetic_types()) {
-        if (!isThreeWay && traits.is_integral(type) &&
-            traits.promoted_integer_type(type) != type)
-          continue;
-        if (auto conversion =
-                stdconv_.computeConversionSequence(leftExpr, type))
-          left.push_back({type, std::move(conversion)});
-        if (auto conversion =
-                stdconv_.computeConversionSequence(rightExpr, type))
-          right.push_back({type, std::move(conversion)});
-      }
-      for (const auto& lhs : left) {
-        for (const auto& rhs : right) {
-          if (isThreeWay && lhs.type != rhs.type &&
-              (!traits.is_floating_point(lhs.type) ||
-               !traits.is_floating_point(rhs.type)))
-            continue;
-          const Type* builtinParams[] = {lhs.type, rhs.type};
-          if (!hasMatchingNonMemberCandidate(traits, candidates, builtinParams))
-            viable.push_back({nullptr, lhs.conversion, rhs.conversion});
-        }
-      }
+  OperandConversions leftConversions{stdconv_, leftExpr,
+                                     builtinInitializationKind};
+  OperandConversions rightConversions{stdconv_, rightExpr,
+                                      builtinInitializationKind};
+
+  for (const auto& builtin : builtinCandidates) {
+    const Type* parameterTypes[] = {builtin.left, builtin.right};
+    if (hasMatchingNonMemberCandidate(
+            traits, candidates, std::span{parameterTypes, rightExpr ? 2u : 1u}))
+      continue;
+    auto left = leftConversions.to(builtin.left);
+    if (!left) continue;
+    std::optional<ImplicitConversionSequence> right;
+    if (rightExpr) {
+      right = rightConversions.to(builtin.right);
+      if (!*right) continue;
     }
+    viable.push_back({nullptr, std::move(left), std::move(right)});
   }
 
   if (viable.empty()) return nullptr;
 
-  auto best = &viable[0];
-  bool foundEquivalent = false;
-
-  for (size_t i = 1; i < viable.size(); ++i) {
-    if (candidateBetterThan(viable[i], *best)) {
-      best = &viable[i];
-      foundEquivalent = false;
-      continue;
+  const auto compare = [&](const ViableCandidate& lhs,
+                           const ViableCandidate& rhs) -> int {
+    if (candidateBetterThan(lhs, rhs)) return 1;
+    if (candidateBetterThan(rhs, lhs)) return -1;
+    if (!lhs.symbol || !rhs.symbol) {
+      const auto lhsIsTemplate = lhs.symbol && lhs.symbol->isSpecialization();
+      const auto rhsIsTemplate = rhs.symbol && rhs.symbol->isSpecialization();
+      return int(rhsIsTemplate) - int(lhsIsTemplate);
     }
+    return compareCandidateOrdering(
+        unit_, lhs.symbol, lhs.symbol->isSpecialization(), rhs.symbol,
+        rhs.symbol->isSpecialization(), /*preferNonTemplate=*/true,
+        PartialOrderingContext::call(rightExpr ? 2 : 1, lhs.reversed,
+                                     rhs.reversed));
+  };
 
-    if (candidateBetterThan(*best, viable[i])) {
-      continue;
-    }
-
-    if (!viable[i].symbol || !best->symbol) {
-      const bool candidateIsTemplate =
-          viable[i].symbol && viable[i].symbol->isSpecialization();
-      const bool bestIsTemplate =
-          best->symbol && best->symbol->isSpecialization();
-      if (!candidateIsTemplate && bestIsTemplate) {
-        best = &viable[i];
-        foundEquivalent = false;
-        continue;
-      }
-      if (candidateIsTemplate && !bestIsTemplate) continue;
-      foundEquivalent = true;
-      continue;
-    }
-
-    auto order = compareCandidateOrdering(
-        unit_, viable[i].symbol, viable[i].symbol->isSpecialization(),
-        best->symbol, best->symbol->isSpecialization(),
-        /*preferNonTemplate=*/true,
-        PartialOrderingContext::call(rightExpr ? 2 : 1, viable[i].reversed,
-                                     best->reversed));
-    if (order > 0) {
-      best = &viable[i];
-      foundEquivalent = false;
-      continue;
-    }
-    if (order < 0) continue;
-
-    foundEquivalent = true;
+  auto best = viable.begin();
+  auto isTied = false;
+  for (auto candidate = std::next(best); candidate != viable.end();
+       ++candidate) {
+    const auto order = compare(*candidate, *best);
+    if (order > 0) best = candidate;
+    if (order >= 0) isTied = order == 0;
   }
+  isTied = isTied || std::any_of(viable.begin(), best, [&](const auto& other) {
+             return compare(*best, other) <= 0;
+           });
 
-  if (foundEquivalent) {
+  if (isTied) {
     if (ambiguous) *ambiguous = true;
     return nullptr;
   }
@@ -1524,40 +1314,6 @@ auto OverloadResolution::isExcludedCandidate(FunctionSymbol* function) const
   return function->canonical() == excludedCandidate_->canonical();
 }
 
-auto OverloadResolution::builtinPointerOperandTypes(const Type* type,
-                                                    bool objectPointersOnly)
-    -> std::vector<const Type*> {
-  std::vector<const Type*> targets{traits.remove_cvref(type)};
-  if (auto cls = type_cast<ClassType>(targets.front())) {
-    traits.require_complete_class(cls);
-    for (auto function : cls->definition()->visibleConversionFunctions()) {
-      if (function->isExplicit()) continue;
-      auto functionType = type_cast<FunctionType>(function->type());
-      if (functionType)
-        targets.push_back(traits.remove_cvref(functionType->returnType()));
-    }
-  }
-  std::vector<const Type*> pointers;
-  for (auto target : targets) {
-    if (traits.is_array(target))
-      target = traits.add_pointer(traits.get_element_type(target));
-    if (!traits.is_pointer(target)) continue;
-    auto element = traits.get_element_type(target);
-    if (!traits.is_object(element)) {
-      if (!objectPointersOnly && !std::ranges::contains(pointers, target))
-        pointers.push_back(target);
-      continue;
-    }
-    for (auto cv : {CvQualifiers::kNone, CvQualifiers::kConst,
-                    CvQualifiers::kVolatile, CvQualifiers::kConstVolatile}) {
-      auto pointer = traits.add_pointer(traits.add_cv(element, cv));
-      if (!std::ranges::contains(pointers, pointer))
-        pointers.push_back(pointer);
-    }
-  }
-  return pointers;
-}
-
 auto OverloadResolution::subscriptCandidates(
     ExpressionAST* object, std::span<ExpressionAST* const> arguments)
     -> std::vector<Candidate> {
@@ -1598,22 +1354,17 @@ auto OverloadResolution::subscriptCandidates(
   auto index = arguments.front();
   const Type* operandTypes[] = {object->type, index->type};
   if (!hasClassOrEnumerationOperand(traits, operandTypes)) return candidates;
-  auto differenceType = traits.make_signed(control_->getSizeType());
-  for (auto reversed : {false, true}) {
-    auto pointerOperand = reversed ? index : object;
-    for (auto pointerType :
-         builtinPointerOperandTypes(pointerOperand->type, true)) {
-      auto objectType = reversed ? differenceType : pointerType;
-      auto indexType = reversed ? pointerType : differenceType;
-      auto left = stdconv_.computeConversionSequence(object, objectType);
-      auto right = stdconv_.computeConversionSequence(index, indexType);
-      if (!left || !right) continue;
-      Candidate candidate;
-      candidate.viable = true;
-      candidate.objectConversion = std::move(left);
-      candidate.conversions.push_back(std::move(right));
-      candidates.push_back(std::move(candidate));
-    }
+  for (const auto& parameters : BuiltinOperatorCandidates{unit_}.binary(
+           TokenKind::T_LBRACKET, object->type, index->type)) {
+    auto left = stdconv_.computeConversionSequence(object, parameters.left);
+    if (!left) continue;
+    auto right = stdconv_.computeConversionSequence(index, parameters.right);
+    if (!right) continue;
+    Candidate candidate;
+    candidate.viable = true;
+    candidate.objectConversion = std::move(left);
+    candidate.conversions.push_back(std::move(right));
+    candidates.push_back(std::move(candidate));
   }
   return candidates;
 }
@@ -1728,11 +1479,39 @@ auto OverloadResolution::lookupOperator(
     }
   }
 
+  std::vector<BuiltinOperatorParameters> builtinCandidates;
+  if (leftExpr && rightExpr)
+    builtinCandidates =
+        BuiltinOperatorCandidates{unit_}.binary(op, type, rightType);
+  else if (leftExpr)
+    builtinCandidates = BuiltinOperatorCandidates{unit_}.unary(op, type);
+
+  const auto convertsToBool = op == TokenKind::T_EXCLAIM ||
+                              op == TokenKind::T_AMP_AMP ||
+                              op == TokenKind::T_BAR_BAR;
+  const auto initializationKind =
+      convertsToBool ? InitializationKind::kDirectInitialization
+                     : InitializationKind::kCopyInitialization;
+
   bool ambiguous = false;
-  auto selected =
-      resolveBinaryOperator(op, candidates, type, rightType, &ambiguous,
-                            leftExpr, rightExpr, builtinConversions);
+  auto selected = resolveBinaryOperator(
+      candidates, builtinCandidates, initializationKind, type, rightType,
+      &ambiguous, leftExpr, rightExpr, builtinConversions);
   lastLookupAmbiguous_ = ambiguous;
   return selected;
+}
+
+auto OverloadResolution::resolveConditionalOperands(ExpressionAST* leftExpr,
+                                                    ExpressionAST* rightExpr)
+    -> std::optional<BuiltinOperatorConversions> {
+  BuiltinOperatorConversions conversions;
+  (void)resolveBinaryOperator(
+      {},
+      BuiltinOperatorCandidates{unit_}.conditional(leftExpr->type,
+                                                   rightExpr->type),
+      InitializationKind::kCopyInitialization, leftExpr->type, rightExpr->type,
+      &lastLookupAmbiguous_, leftExpr, rightExpr, &conversions);
+  if (!conversions.left || !conversions.right) return std::nullopt;
+  return conversions;
 }
 }  // namespace cxx

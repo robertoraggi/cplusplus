@@ -289,7 +289,16 @@ struct GetDeclaratorType {
     if (!symbol) return;
 
     auto classType = symbol->type();
-    if (!classType) return;
+    const auto designatesClass =
+        classType && (isDependent(unit, classType) ||
+                      unit->typeTraits().is_class_or_union(classType));
+    if (!designatesClass) {
+      if (diagnoses)
+        unit->error(ast->nestedNameSpecifier->firstSourceLocation(),
+                    "a pointer to member shall designate a class");
+      type_ = nullptr;
+      return;
+    }
 
     if (unit->typeTraits().is_reference(type_)) {
       if (diagnoses) {

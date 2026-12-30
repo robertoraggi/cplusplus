@@ -783,6 +783,7 @@ void ASTRewriter::requireFieldInitializer(TranslationUnit* unit,
   if (!pattern->initializer) return;
 
   OutsideImmediateContextScope outsideImmediateContext{unit};
+  TranslationUnit::TemplatedContextScope templatedContext{unit, false};
 
   auto rewriter = ASTRewriter{unit, parentScope, std::move(templateArguments)};
   rewriter.depth_ = depth;
@@ -833,6 +834,7 @@ void ASTRewriter::requireVariableInitializer(TranslationUnit* unit,
   if (!pattern || !instance || !pattern->initializer) return;
 
   OutsideImmediateContextScope outsideImmediateContext{unit};
+  TranslationUnit::TemplatedContextScope templatedContext{unit, false};
   TranslationUnit::PotentiallyEvaluatedScope evaluated{unit, true};
   TranslationUnit::DiscardedStatementScope discarded{unit, false};
   TranslationUnit::ImmediateFunctionContextScope constantInitializer{
@@ -925,6 +927,7 @@ auto ASTRewriter::requireDefaultArgument(TranslationUnit* unit,
   if (!defaultArgument || !instance) return nullptr;
 
   OutsideImmediateContextScope outsideImmediateContext{unit};
+  TranslationUnit::TemplatedContextScope templatedContext{unit, false};
 
   auto rewriter = ASTRewriter{unit, parentScope, std::move(templateArguments)};
   rewriter.depth_ = depth;

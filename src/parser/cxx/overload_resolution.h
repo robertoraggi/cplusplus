@@ -58,6 +58,8 @@ struct Candidate {
   DeductionCandidateInfo deduction;
 };
 
+struct BuiltinOperatorParameters;
+
 struct BuiltinOperatorConversions {
   ImplicitConversionSequence left;
   ImplicitConversionSequence right;
@@ -200,9 +202,6 @@ struct PartialOrderingContext {
 
 class OverloadResolution {
  public:
-  [[nodiscard]] auto commonEnumerationType(const Type* left, const Type* right)
-      -> const Type*;
-
   explicit OverloadResolution(TranslationUnit* unit);
 
   [[nodiscard]] auto computeImplicitConversionSequence(
@@ -211,6 +210,11 @@ class OverloadResolution {
 
   void applyImplicitConversion(const ImplicitConversionSequence& sequence,
                                ExpressionAST*& expr);
+
+  [[nodiscard]] auto objectArgumentMismatch(const FunctionType* functionType,
+                                            const Type* objectType,
+                                            bool objectIsLvalue)
+      -> std::optional<std::string>;
 
   [[nodiscard]] auto implicitObjectArgumentConversion(FunctionSymbol* function,
                                                       ExpressionAST* object,
@@ -267,6 +271,10 @@ class OverloadResolution {
       BuiltinOperatorConversions* builtinConversions = nullptr)
       -> FunctionSymbol*;
 
+  [[nodiscard]] auto resolveConditionalOperands(ExpressionAST* leftExpr,
+                                                ExpressionAST* rightExpr)
+      -> std::optional<BuiltinOperatorConversions>;
+
   [[nodiscard]] auto isRewriteTarget(FunctionSymbol* equalityOperator,
                                      const Type* firstOperandType) -> bool;
 
@@ -291,9 +299,6 @@ class OverloadResolution {
   }
 
  private:
-  [[nodiscard]] auto enumerationTypesOf(const Type* type)
-      -> std::vector<const Type*>;
-
   struct DeducedCandidate {
     FunctionSymbol* specialization = nullptr;
     List<TemplateArgumentAST*>* templateArguments = nullptr;
@@ -332,23 +337,12 @@ class OverloadResolution {
       -> ConstructorResult;
 
   [[nodiscard]] auto resolveBinaryOperator(
-      TokenKind op, const std::vector<BinaryOperatorCandidate>& candidates,
-      const Type* leftType, const Type* rightType, bool* ambiguous,
-      ExpressionAST* leftExpr, ExpressionAST* rightExpr,
-      BuiltinOperatorConversions* builtinConversions) -> FunctionSymbol*;
-
-  [[nodiscard]] auto builtinPointerOperandTypes(const Type* type,
-                                                bool objectPointersOnly)
-      -> std::vector<const Type*>;
-
-  [[nodiscard]] auto builtinUnaryOperatorParameterTypes(TokenKind op,
-                                                        const Type* operandType)
-      -> std::vector<const Type*>;
-
-  [[nodiscard]] auto builtinBinaryOperatorParameterTypes(TokenKind op,
-                                                         const Type* leftType,
-                                                         const Type* rightType)
-      -> std::vector<const Type*>;
+      const std::vector<BinaryOperatorCandidate>& candidates,
+      const std::vector<BuiltinOperatorParameters>& builtinCandidates,
+      InitializationKind builtinInitializationKind, const Type* leftType,
+      const Type* rightType, bool* ambiguous, ExpressionAST* leftExpr,
+      ExpressionAST* rightExpr, BuiltinOperatorConversions* builtinConversions)
+      -> FunctionSymbol*;
 
   TranslationUnit* unit_;
   TypeTraits traits;

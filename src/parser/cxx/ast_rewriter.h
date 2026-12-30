@@ -538,6 +538,8 @@ class [[nodiscard]] ASTRewriter {
                            ClassSymbol* memberScope = nullptr,
                            bool qualifiesDestructor = false)
       -> NestedNameSpecifierAST*;
+  auto memberPointerClass(NestedNameSpecifierAST* ast)
+      -> NestedNameSpecifierAST*;
   auto functionBody(FunctionBodyAST* ast) -> FunctionBodyAST*;
   [[nodiscard]] auto enterBlock(BlockSymbol* pattern) -> BlockSymbol*;
   auto lambdaBody(StatementAST* ast) -> CompoundStatementAST*;

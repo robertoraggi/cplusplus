@@ -667,7 +667,8 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto rewrite_not_equal_as_negated_equal(
       BinaryExpressionAST* ast) -> bool;
   void check_equality(BinaryExpressionAST* ast);
-  void prepare_comparison_operands(BinaryExpressionAST* ast);
+  [[nodiscard]] auto prepare_comparison_operands(BinaryExpressionAST* ast)
+      -> bool;
   void adjust_result_type(ExpressionAST* ast);
   void set_base_symbol(ExpressionAST* base, Symbol* sym);
   enum class CallResolution { kNoOverloadSet, kResolved, kFailed };
@@ -693,8 +694,10 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto resolve_call_operator(CallExpressionAST* ast,
                                            bool& diagnosed)
       -> const FunctionType*;
+  enum class ArrowResolution { kNotFound, kFailed, kResolved };
+
   [[nodiscard]] auto resolve_arrow_operator(MemberExpressionAST* ast)
-      -> FunctionSymbol*;
+      -> ArrowResolution;
   void check_function_arguments(List<ExpressionAST*>* arguments,
                                 SourceLocation callLoc,
                                 const FunctionType* functionType,
@@ -774,15 +777,12 @@ struct TypeChecker::Visitor {
 
   void mark_virtual_dispatch(CallExpressionAST* ast);
 
-  enum class BuiltinOperands { kArithmetic, kComparison };
+  [[nodiscard]] auto require_builtin_operands(BinaryExpressionAST* ast) -> bool;
 
-  [[nodiscard]] auto convert_class_operands_for_builtin(
-      BinaryExpressionAST* ast,
-      BuiltinOperands operands = BuiltinOperands::kArithmetic) -> bool;
+  void convert_class_operand(ImplicitConversionSequence conversion,
+                             ExpressionAST*& operand);
 
-  [[nodiscard]] auto resolve_binary_overload(BinaryExpressionAST* ast,
-                                             bool setValueCategory = true)
-      -> bool;
+  [[nodiscard]] auto resolve_binary_overload(BinaryExpressionAST* ast) -> bool;
 
   [[nodiscard]] auto resolve_assignment_overload(AssignmentExpressionAST* ast)
       -> bool;
@@ -1565,13 +1565,6 @@ void TypeChecker::Visitor::operator()(SubscriptExpressionAST* ast) {
           "built-in subscript argument must be an assignment-expression");
     return;
   }
-  for (auto operand : {&ast->baseExpression, &indexExpression}) {
-    if (!traits.is_class_or_union((*operand)->type)) continue;
-    if (!stdconv_.convertClassOperand(*operand,
-                                      ClassOperandTarget::kArithmeticOrPointer))
-      return;
-  }
-
   auto array_subscript = [this](ExpressionAST* ast, ExpressionAST*& base,
                                 ExpressionAST*& index) {
     if (!traits.is_array(base->type)) return false;
@@ -1743,12 +1736,18 @@ struct TypeChecker::Visitor::CallCandidateSelection {
 
   int argCount = 0;
   bool hasDependentTemplateCandidate = false;
+  bool hasUndecidedCandidate = false;
   ExpressionAST* impliedObjectArgument = nullptr;
   std::optional<List<TemplateArgumentAST*>*> explicitTemplateArguments;
 
   void setArguments(List<ExpressionAST*>* argumentList) {
     arguments = argumentList;
     argCount = static_cast<int>(std::ranges::distance(ListView{arguments}));
+  }
+
+  void deferCandidate() {
+    hasDependentTemplateCandidate = true;
+    hasUndecidedCandidate = true;
   }
 
   void buildViableCandidates(std::span<FunctionSymbol* const> functions);
@@ -1825,14 +1824,16 @@ auto TypeChecker::Visitor::ResolveCallOverload::operator()() -> CallResolution {
   explicitTemplateArguments =
       visitor.explicit_template_arguments(ast->baseExpression);
 
-  for (auto argument : ListView{ast->expressionList}) {
-    if (argument->type && isDependent(check.unit_, argument->type)) {
-      hasDependentTemplateCandidate = true;
-      break;
-    }
-  }
+  const auto hasDependentArgument = std::ranges::any_of(
+      ListView{ast->expressionList}, [&](ExpressionAST* argument) {
+        return argument->type && isDependent(check.unit_, argument->type);
+      });
+  hasDependentTemplateCandidate = hasDependentArgument;
 
   buildViableCandidates(allFunctions);
+
+  if (hasUndecidedCandidate && !hasDependentArgument)
+    return reportNoMatch();
 
   auto [best, ambiguous] =
       resolution.selectBestViableFunction(candidates, true);
@@ -1913,7 +1914,7 @@ auto TypeChecker::Visitor::CallCandidateSelection::instantiateCandidate(
           ListView{*deducedArgs}, [&](TemplateArgumentAST* argument) {
             return isDependentTemplateArgument(check.unit_, argument);
           })) {
-    hasDependentTemplateCandidate = true;
+    deferCandidate();
     return false;
   }
 
@@ -2020,7 +2021,7 @@ auto TypeChecker::Visitor::CallCandidateSelection::buildCandidate(
   auto constraintsSatisfied =
       ASTRewriter::evaluateAssociatedConstraints(check.unit_, function);
   if (!constraintsSatisfied.has_value()) {
-    hasDependentTemplateCandidate = true;
+    deferCandidate();
     return std::nullopt;
   }
   if (!*constraintsSatisfied) {
@@ -2049,7 +2050,7 @@ auto TypeChecker::Visitor::CallCandidateSelection::buildCandidate(
   for (auto argumentIt = arguments; argumentIt && parameterIt != parameterEnd;
        argumentIt = argumentIt->next, ++parameterIt) {
     if (visitor.in_template() && visitor.is_dependent_type(*parameterIt)) {
-      hasDependentTemplateCandidate = true;
+      deferCandidate();
       return std::nullopt;
     }
 
@@ -2205,6 +2206,8 @@ void TypeChecker::Visitor::diagnoseNarrowingListElement(
   if (!sequence.list.narrowsElement) return;
 
   auto elementType = sequence.list.initializerListElementType;
+  if (!elementType && sequence.list.fromSingleElement)
+    elementType = traits.remove_cvref(sequence.destinationType);
   if (!elementType) return;
 
   auto bracedInitList = Initializer{expr}.bracedInitList();
@@ -2588,52 +2591,18 @@ auto TypeChecker::Visitor::ResolveCallOperator::applySelection(
 }
 
 auto TypeChecker::Visitor::resolve_arrow_operator(MemberExpressionAST* ast)
-    -> FunctionSymbol* {
-  auto classType = unqualified_cast<ClassType>(ast->baseExpression->type);
-  if (!classType) return nullptr;
-  auto classSymbol = classType->symbol();
-  if (!classSymbol) return nullptr;
+    -> ArrowResolution {
+  FunctionSymbol* operatorFunc = nullptr;
+  if (!resolve_operator_overload(
+          ast->baseExpression->type, TokenKind::T_MINUS_GREATER, ast->accessLoc,
+          nullptr, operatorFunc, ast->baseExpression, nullptr))
+    return ArrowResolution::kNotFound;
+  if (!operatorFunc) return ArrowResolution::kFailed;
 
-  traits.require_complete_class(classSymbol);
-
-  auto operatorName = control()->getOperatorId(TokenKind::T_MINUS_GREATER);
-  OverloadResolution resolution(check.unit_);
-  resolution.setAccessingScope(scope());
-  auto [lookupScope, allFunctions] =
-      resolution.findCandidates(classSymbol, operatorName);
-  if (allFunctions.empty()) return nullptr;
-
-  std::vector<Candidate> viableCandidates;
-  for (auto func : allFunctions) {
-    auto type = type_cast<FunctionType>(func->type());
-    if (!type) continue;
-    if (!type->parameterTypes().empty()) continue;
-
-    auto cand = resolution.buildCallCandidate(func, type, {});
-    if (!cand) continue;
-
-    auto objectConversion = resolution.implicitObjectArgumentConversion(
-        func, ast->baseExpression, lookupScope);
-    if (!objectConversion) continue;
-    cand->objectConversion = std::move(*objectConversion);
-
-    viableCandidates.push_back(std::move(*cand));
-  }
-
-  auto [bestPtr, ambiguous] =
-      resolution.selectBestViableFunction(viableCandidates);
-  if (!bestPtr || ambiguous) return nullptr;
-
-  auto operatorFunc = bestPtr->symbol;
-  ASTRewriter::instantiateSelectedSpecializationDefinition(
-      check.unit_, operatorFunc, bestPtr->deducedTemplateArgs);
-  (void)check.useFunction(operatorFunc, ast->firstSourceLocation());
-  (void)checkOperatorAccessible(operatorFunc, ast->baseExpression->type,
-                                ast->accessLoc);
   auto functionType = type_cast<FunctionType>(named_symbol_type(operatorFunc));
-  if (!functionType) return nullptr;
+  if (!functionType) return ArrowResolution::kNotFound;
 
-  adjust_member_operator_object_argument(operatorFunc, ast->baseExpression);
+  apply_unary_operator_argument_conversion(operatorFunc, ast->baseExpression);
 
   auto ar = arena();
   auto opId = OperatorFunctionIdAST::create(ar, TokenKind::T_MINUS_GREATER);
@@ -2642,15 +2611,19 @@ auto TypeChecker::Visitor::resolve_arrow_operator(MemberExpressionAST* ast)
       ar, ast->baseExpression, nullptr, opId, operatorFunc, TokenKind::T_DOT,
       false, ValueCategory::kLValue, functionType);
 
+  List<ExpressionAST*>* arguments = nullptr;
+  if (operatorFunc->hasExplicitObjectParameter())
+    arguments = with_implied_object_argument(ast->baseExpression, nullptr);
+
   auto callExpr = CallExpressionAST::create(
-      ar, memberAccess, /*expressionList=*/nullptr,
+      ar, memberAccess, arguments,
       traits.is_virtual_member_dispatch(operatorFunc, ast->baseExpression),
       /*constructorSymbol=*/nullptr, nullptr, ValueCategory::kPrValue,
       functionType->returnType());
   classify_reference_type(callExpr, functionType->returnType());
 
   ast->baseExpression = callExpr;
-  return operatorFunc;
+  return ArrowResolution::kResolved;
 }
 
 void TypeChecker::Visitor::check_function_arguments(
@@ -3073,7 +3046,15 @@ void TypeChecker::Visitor::check_member_pointer_access(
 
   if (auto functionPointer =
           type_cast<MemberFunctionPointerType>(memberPointer->type)) {
-    ast->type = functionPointer->functionType();
+    auto functionType =
+        type_cast<FunctionType>(functionPointer->functionType());
+    OverloadResolution resolution{check.unit_};
+    if (auto mismatch = resolution.objectArgumentMismatch(
+            functionType, objectType, throughPointer || is_lvalue(object))) {
+      error(ast->opLoc, std::move(*mismatch));
+      return;
+    }
+    ast->type = functionType;
     ast->valueCategory = ValueCategory::kPrValue;
     return;
   }
@@ -4423,12 +4404,13 @@ void TypeChecker::Visitor::operator()(PostIncrExpressionAST* ast) {
     return;
   }
 
-  if (traits.is_class_or_union(ast->baseExpression->type)) {
+  if (isCxx()) {
     auto zero = make_postfix_operator_argument();
     FunctionSymbol* operatorFunc = nullptr;
-    if (resolve_operator_overload(ast->baseExpression->type, ast->op,
-                                  ast->opLoc, zero->type, operatorFunc,
-                                  ast->baseExpression, zero)) {
+    BuiltinOperatorConversions builtinConversions;
+    if (resolve_operator_overload(
+            ast->baseExpression->type, ast->op, ast->opLoc, zero->type,
+            operatorFunc, ast->baseExpression, zero, &builtinConversions)) {
       if (!operatorFunc) return;
       ast->symbol = operatorFunc;
       apply_operator_argument_conversions(operatorFunc, ast->baseExpression,
@@ -4438,6 +4420,8 @@ void TypeChecker::Visitor::operator()(PostIncrExpressionAST* ast) {
       setResultTypeAndValueCategory(ast, operatorFunc);
       return;
     }
+    convert_class_operand(std::move(builtinConversions.left),
+                          ast->baseExpression);
   }
 
   const std::string_view op =
@@ -5694,7 +5678,21 @@ void TypeChecker::Visitor::check_three_way_comparison(
     BinaryExpressionAST* ast) {
   ast->valueCategory = ValueCategory::kPrValue;
 
-  prepare_comparison_operands(ast);
+  auto rejectOperands = [&, left = ast->leftExpression->type,
+                         right = ast->rightExpression->type] {
+    error(
+        ast->firstSourceLocation(),
+        std::format("invalid operands to binary expression ('{}' and '{}')",
+                    to_diag_string(left, "", check.diagnosticPrintOptions()),
+                    to_diag_string(right, "", check.diagnosticPrintOptions())));
+  };
+
+  const auto mixesBool =
+      traits.is_bool(traits.remove_cv(ast->leftExpression->type)) !=
+      traits.is_bool(traits.remove_cv(ast->rightExpression->type));
+  if (mixesBool) return rejectOperands();
+
+  if (!prepare_comparison_operands(ast)) return;
 
   auto leftType = traits.remove_cvref(ast->leftExpression->type);
   auto rightType = traits.remove_cvref(ast->rightExpression->type);
@@ -5718,16 +5716,27 @@ void TypeChecker::Visitor::check_three_way_comparison(
     return;
   }
 
+  ExpressionAST* operands[] = {ast->leftExpression, ast->rightExpression};
   auto commonType = stdconv_.usualArithmeticConversion(ast->leftExpression,
                                                        ast->rightExpression);
 
-  if (!commonType) {
-    error(ast->firstSourceLocation(),
-          std::format("invalid operands to binary expression ('{}' and '{}')",
-                      to_diag_string(ast->leftExpression->type, "",
-                                     check.diagnosticPrintOptions()),
-                      to_diag_string(ast->rightExpression->type, "",
-                                     check.diagnosticPrintOptions())));
+  if (!commonType) return rejectOperands();
+
+  for (auto operand : operands) {
+    while (auto cast = ast_cast<ImplicitCastExpressionAST>(operand)) {
+      if (cast->conversionFunction) break;
+      operand = cast->expression;
+    }
+    if (traits.is_floating_point(commonType) &&
+        traits.is_integral_or_unscoped_enum(operand->type))
+      continue;
+    if (!traits.is_narrowing_list_element(operand, commonType)) continue;
+    error(operand->firstSourceLocation(),
+          std::format(
+              "operand of '<=>' of type '{}' cannot be narrowed to "
+              "type '{}'",
+              to_diag_string(operand->type, "", check.diagnosticPrintOptions()),
+              to_diag_string(commonType, "", check.diagnosticPrintOptions())));
     return;
   }
 
@@ -6007,7 +6016,9 @@ void TypeChecker::Visitor::check_address_of(UnaryExpressionAST* ast) {
     if (auto field = symbol_cast<FieldSymbol>(symbol);
         field && is_non_static_member(field)) {
       if (!splice && !checkMemberPointerAccessible(idExpr)) return;
-      auto classType = type_cast<ClassType>(field->parent()->type());
+      auto fieldClass = symbol_cast<ClassSymbol>(field->parent());
+      auto classType =
+          type_cast<ClassType>(fieldClass->variantMemberClass()->type());
       ast->type =
           control()->getMemberObjectPointerType(classType, field->type());
       ast->valueCategory = ValueCategory::kPrValue;
@@ -6133,6 +6144,14 @@ void TypeChecker::Visitor::operator()(UnaryExpressionAST* ast) {
       stdconv_.prepareOperand(ast->expression);
       if (auto pointerType =
               unqualified_cast<PointerType>(ast->expression->type)) {
+        if (!isC() && traits.is_void(pointerType->elementType())) {
+          error(ast->firstSourceLocation(),
+                std::format("indirection requires a pointer to an object or "
+                            "a function, but the operand has type '{}'",
+                            to_diag_string(ast->expression->type, "",
+                                           check.diagnosticPrintOptions())));
+          return;
+        }
         ast->type = pointerType->elementType();
         ast->valueCategory = ValueCategory::kLValue;
       } else {
@@ -6976,10 +6995,17 @@ void TypeChecker::Visitor::adjust_result_type(ExpressionAST* ast) {
   ast->type = traits.adjusted_cv_type(ast->type);
 }
 
-void TypeChecker::Visitor::prepare_comparison_operands(
-    BinaryExpressionAST* ast) {
+auto TypeChecker::Visitor::prepare_comparison_operands(BinaryExpressionAST* ast)
+    -> bool {
+  if (isCxx() && traits.is_array(ast->leftExpression->type) &&
+      traits.is_array(ast->rightExpression->type)) {
+    report_invalid_operands(ast->op, ast->firstSourceLocation(),
+                            ast->leftExpression, ast->rightExpression);
+    return false;
+  }
   stdconv_.prepareOperand(ast->leftExpression);
   stdconv_.prepareOperand(ast->rightExpression);
+  return true;
 }
 
 void TypeChecker::Visitor::report_invalid_operands(TokenKind op,
@@ -7195,9 +7221,8 @@ void TypeChecker::Visitor::check_relational(BinaryExpressionAST* ast) {
 
   if (resolve_binary_overload(ast)) return;
 
-  if (!convert_class_operands_for_builtin(ast, BuiltinOperands::kComparison))
-    return;
-  prepare_comparison_operands(ast);
+  if (!require_builtin_operands(ast)) return;
+  if (!prepare_comparison_operands(ast)) return;
 
   if (auto common = stdconv_.usualArithmeticConversion(ast->leftExpression,
                                                        ast->rightExpression)) {
@@ -7249,7 +7274,7 @@ auto TypeChecker::Visitor::rewrite_not_equal_as_negated_equal(
   equalExpression->type = boolType;
   equalExpression->valueCategory = ValueCategory::kPrValue;
 
-  if (!resolve_binary_overload(equalExpression, false)) return false;
+  if (!resolve_binary_overload(equalExpression)) return false;
   if (!equalExpression->symbol) return false;
 
   ExpressionAST* comparison = equalExpression;
@@ -7275,13 +7300,12 @@ auto TypeChecker::Visitor::rewrite_not_equal_as_negated_equal(
 void TypeChecker::Visitor::check_equality(BinaryExpressionAST* ast) {
   ast->type = control()->getBoolType();
 
-  if (resolve_binary_overload(ast, false)) return;
+  if (resolve_binary_overload(ast)) return;
 
   if (rewrite_not_equal_as_negated_equal(ast)) return;
 
-  if (!convert_class_operands_for_builtin(ast, BuiltinOperands::kComparison))
-    return;
-  prepare_comparison_operands(ast);
+  if (!require_builtin_operands(ast)) return;
+  if (!prepare_comparison_operands(ast)) return;
   if (unqualified_cast<BuiltinMetaInfoType>(ast->leftExpression->type) &&
       unqualified_cast<BuiltinMetaInfoType>(ast->rightExpression->type))
     return;
@@ -7416,13 +7440,14 @@ void TypeChecker::Visitor::operator()(BinaryExpressionAST* ast) {
     case TokenKind::T_CARET:
     case TokenKind::T_BAR:
       if (resolve_binary_overload(ast)) break;
-      if (!convert_class_operands_for_builtin(ast)) break;
+      if (!require_builtin_operands(ast)) break;
       ast->type = check_builtin_operands(ast->op, ast->leftExpression,
                                          ast->rightExpression, ast->opLoc);
       break;
 
     case TokenKind::T_LESS_EQUAL_GREATER:
       if (resolve_binary_overload(ast)) break;
+      if (!require_builtin_operands(ast)) break;
       check_three_way_comparison(ast);
       break;
 
@@ -7486,6 +7511,7 @@ void TypeChecker::Visitor::operator()(BinaryExpressionAST* ast) {
 struct TypeChecker::Visitor::CheckConditionalExpression {
   Visitor& visitor;
   ConditionalExpressionAST* ast;
+  bool hasConvertedOperand = false;
 
   TypeChecker& check;
   TypeTraits traits;
@@ -7521,6 +7547,8 @@ struct TypeChecker::Visitor::CheckConditionalExpression {
   [[nodiscard]] auto checkSameTypes() -> bool;
   [[nodiscard]] auto checkCompatiblePointers() -> bool;
   void convertClassOperands();
+  void convertClassOperand(const ImplicitConversionSequence& conversion,
+                           ExpressionAST*& operand);
   void reportMismatchedOperands();
 };
 
@@ -7786,6 +7814,7 @@ auto TypeChecker::Visitor::CheckConditionalExpression::checkVoidOperand()
                            check.diagnosticPrintOptions()),
             to_diag_string(ast->iffalseExpression->type, "",
                            check.diagnosticPrintOptions())));
+    return true;
   }
 
   ast->type = visitor.control()->getVoidType();
@@ -7862,10 +7891,19 @@ void TypeChecker::Visitor::CheckConditionalExpression::convertClassOperands() {
     return;
   }
 
-  if (leftConversion)
-    check.applyImplicitConversion(leftConversion, ast->iftrueExpression);
-  if (rightConversion)
-    check.applyImplicitConversion(rightConversion, ast->iffalseExpression);
+  convertClassOperand(leftConversion, ast->iftrueExpression);
+  convertClassOperand(rightConversion, ast->iffalseExpression);
+}
+
+void TypeChecker::Visitor::CheckConditionalExpression::convertClassOperand(
+    const ImplicitConversionSequence& conversion, ExpressionAST*& operand) {
+  if (!conversion) return;
+  check.applyImplicitConversion(conversion, operand);
+  hasConvertedOperand = true;
+  if (is_prvalue(operand) &&
+      traits.is_same(traits.remove_cv(operand->type),
+                     traits.remove_cv(conversion.destinationType)))
+    operand->type = conversion.destinationType;
 }
 
 auto TypeChecker::Visitor::CheckConditionalExpression::
@@ -7878,8 +7916,8 @@ auto TypeChecker::Visitor::CheckConditionalExpression::
       designatesVectorElement(ast->iffalseExpression))
     return false;
 
-  if (!traits.is_same(traits.remove_cv(ast->iftrueExpression->type),
-                      traits.remove_cv(ast->iffalseExpression->type)))
+  if (!traits.is_same(ast->iftrueExpression->type,
+                      ast->iffalseExpression->type))
     return false;
 
   ast->type = ast->iftrueExpression->type;
@@ -7900,6 +7938,10 @@ auto TypeChecker::Visitor::CheckConditionalExpression::checkSameTypes()
                       traits.remove_cv(iffalseType)))
     return false;
 
+  if (visitor.isCxx() && traits.is_class_or_union(iftrueType) &&
+      !hasConvertedOperand && !traits.is_same(iftrueType, iffalseType))
+    return false;
+
   ast->type =
       traits.add_cv(traits.remove_cv(iftrueType),
                     cv_qualifiers(iftrueType) | cv_qualifiers(iffalseType));
@@ -7915,11 +7957,19 @@ auto TypeChecker::Visitor::CheckConditionalExpression::checkSameTypes()
 
 void TypeChecker::Visitor::CheckConditionalExpression::
     convertClassOperandsToBuiltinTypes() {
-  for (auto operand : {&ast->iftrueExpression, &ast->iffalseExpression}) {
-    if (!traits.is_class_or_union(traits.remove_cv((*operand)->type))) continue;
-    (void)stdconv.convertClassOperand(*operand,
-                                      ClassOperandTarget::kArithmeticOrPointer);
-  }
+  if (!traits.is_class_or_union(ast->iftrueExpression->type) &&
+      !traits.is_class_or_union(ast->iffalseExpression->type))
+    return;
+
+  OverloadResolution resolution{check.unit_};
+  resolution.setAccessingScope(check.scope());
+  auto conversions = resolution.resolveConditionalOperands(
+      ast->iftrueExpression, ast->iffalseExpression);
+  if (!conversions) return;
+  visitor.convert_class_operand(std::move(conversions->left),
+                                ast->iftrueExpression);
+  visitor.convert_class_operand(std::move(conversions->right),
+                                ast->iffalseExpression);
 }
 
 auto TypeChecker::Visitor::CheckConditionalExpression::checkArithmeticOperands()
@@ -8156,17 +8206,8 @@ void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
     return;
   }
 
-  if (traits.is_class_or_union(ast->targetExpression->type))
-    (void)stdconv_.convertClassOperand(
-        ast->targetExpression,
-        ClassOperandTarget::kModifiableArithmeticOrPointer);
-
   if (!check_modifiable_lvalue(ast->targetExpression, ast->opLoc, "assign to"))
     return;
-
-  if (traits.is_class_or_union(ast->rightExpression->type))
-    (void)stdconv_.convertClassOperand(
-        ast->rightExpression, ClassOperandTarget::kArithmeticOrPointer);
 
   ast->leftExpression->type = ast->targetExpression->type;
   ast->leftExpression->valueCategory = ast->targetExpression->valueCategory;
@@ -9535,24 +9576,17 @@ void TypeChecker::Visitor::check_static_assert(
                           : std::string("static assert failed"));
 }
 
-auto TypeChecker::Visitor::convert_class_operands_for_builtin(
-    BinaryExpressionAST* ast, BuiltinOperands operands) -> bool {
-  const Type* enumeration = nullptr;
-  if (operands == BuiltinOperands::kComparison) {
-    OverloadResolution resolution{check.unit_};
-    enumeration = resolution.commonEnumerationType(
-        traits.remove_cvref(ast->leftExpression->type),
-        traits.remove_cvref(ast->rightExpression->type));
-  }
+void TypeChecker::Visitor::convert_class_operand(
+    ImplicitConversionSequence conversion, ExpressionAST*& operand) {
+  if (!traits.is_class_or_union(operand->type)) return;
+  conversion.udc.secondSteps.clear();
+  stdconv_.applyConversionSequence(conversion, operand);
+}
 
-  const auto convertsForBuiltin = [&](ExpressionAST*& operand) {
-    if (!traits.is_class_or_union(operand->type)) return true;
-    return stdconv_.convertClassOperand(
-        operand, ClassOperandTarget::kArithmeticOrPointer, enumeration);
-  };
-
-  if (convertsForBuiltin(ast->leftExpression) &&
-      convertsForBuiltin(ast->rightExpression))
+auto TypeChecker::Visitor::require_builtin_operands(BinaryExpressionAST* ast)
+    -> bool {
+  if (!traits.is_class_or_union(ast->leftExpression->type) &&
+      !traits.is_class_or_union(ast->rightExpression->type))
     return true;
 
   error(ast->opLoc,
@@ -9666,8 +9700,7 @@ auto TypeChecker::Visitor::resolve_unary_overload(UnaryExpressionAST* ast)
   if (!resolve_operator_overload(ast->expression->type, ast->op, ast->opLoc,
                                  nullptr, operatorFunc, ast->expression,
                                  nullptr, &builtinConversions)) {
-    builtinConversions.left.udc.secondSteps.clear();
-    stdconv_.applyConversionSequence(builtinConversions.left, ast->expression);
+    convert_class_operand(std::move(builtinConversions.left), ast->expression);
     return false;
   }
 
@@ -9741,8 +9774,7 @@ void TypeChecker::Visitor::adjust_member_operator_object_argument(
   (void)stdconv_.convertToBaseClass(objectExpression, classSymbol->type());
 }
 
-auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast,
-                                                   bool setValueCategory)
+auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast)
     -> bool {
   FunctionSymbol* operatorFunc = nullptr;
   BuiltinOperatorConversions builtinConversions;
@@ -9750,16 +9782,10 @@ auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast,
                                  ast->rightExpression->type, operatorFunc,
                                  ast->leftExpression, ast->rightExpression,
                                  &builtinConversions)) {
-    if (traits.is_class_or_union(ast->leftExpression->type)) {
-      builtinConversions.left.udc.secondSteps.clear();
-      stdconv_.applyConversionSequence(builtinConversions.left,
-                                       ast->leftExpression);
-    }
-    if (traits.is_class_or_union(ast->rightExpression->type)) {
-      builtinConversions.right.udc.secondSteps.clear();
-      stdconv_.applyConversionSequence(builtinConversions.right,
-                                       ast->rightExpression);
-    }
+    convert_class_operand(std::move(builtinConversions.left),
+                          ast->leftExpression);
+    convert_class_operand(std::move(builtinConversions.right),
+                          ast->rightExpression);
     return false;
   }
 
@@ -9786,6 +9812,16 @@ auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast,
     setResultTypeAndValueCategory(comparison, operatorFunc);
 
     if (rewrittenOp == TokenKind::T_EQUAL_EQUAL) {
+      auto operatorType = type_cast<FunctionType>(operatorFunc->type());
+      auto returnType = operatorType ? operatorType->returnType() : nullptr;
+      if (returnType && !is_dependent_type(returnType) &&
+          !type_cast<BoolType>(traits.remove_cv(returnType))) {
+        error(ast->opLoc,
+              std::format("return type '{}' of selected 'operator==' function "
+                          "for rewritten '{}' comparison is not 'bool'",
+                          to_diag_string(returnType), Token::spell(ast->op)));
+      }
+
       if (ast->op == TokenKind::T_EQUAL_EQUAL) {
         ast->leftExpression = comparison->leftExpression;
         ast->rightExpression = comparison->rightExpression;
@@ -9832,15 +9868,7 @@ auto TypeChecker::Visitor::resolve_binary_overload(BinaryExpressionAST* ast,
   ast->isVirtualDispatch =
       traits.is_virtual_member_dispatch(operatorFunc, ast->leftExpression);
 
-  auto operatorType = named_symbol_type(operatorFunc);
-
-  if (setValueCategory) {
-    setResultTypeAndValueCategory(ast, operatorType);
-  } else if (auto functionType = type_cast<FunctionType>(operatorType)) {
-    ast->type = functionType->returnType();
-  } else {
-    ast->type = operatorType;
-  }
+  setResultTypeAndValueCategory(ast, operatorFunc);
 
   return true;
 }
@@ -9868,10 +9896,15 @@ auto TypeChecker::Visitor::resolve_assignment_overload(
 auto TypeChecker::Visitor::resolve_compound_assignment_overload(
     CompoundAssignmentExpressionAST* ast) -> bool {
   FunctionSymbol* operatorFunc = nullptr;
+  BuiltinOperatorConversions builtinConversions;
   if (!resolve_operator_overload(ast->targetExpression->type, ast->op,
                                  ast->opLoc, ast->rightExpression->type,
                                  operatorFunc, ast->targetExpression,
-                                 ast->rightExpression)) {
+                                 ast->rightExpression, &builtinConversions)) {
+    convert_class_operand(std::move(builtinConversions.left),
+                          ast->targetExpression);
+    convert_class_operand(std::move(builtinConversions.right),
+                          ast->rightExpression);
     return false;
   }
 
@@ -10104,6 +10137,7 @@ struct TypeChecker::Visitor::CheckMemberAccess {
   const Type* objectType = nullptr;
   CvQualifiers objectCv{};
   ClassSymbol* classSymbol = nullptr;
+  bool diagnosed = false;
 
   CheckMemberAccess(Visitor& visitor, MemberExpressionAST* ast)
       : visitor(visitor),
@@ -10176,7 +10210,7 @@ auto TypeChecker::Visitor::CheckMemberAccess::namesResolvedMember(
 }
 
 auto TypeChecker::Visitor::CheckMemberAccess::operator()() -> bool {
-  if (!bindObjectClass()) return false;
+  if (!bindObjectClass()) return diagnosed;
 
   traits.require_complete_class(classSymbol);
 
@@ -10255,7 +10289,9 @@ auto TypeChecker::Visitor::CheckMemberAccess::dereferenceObject() -> bool {
       auto current = traits.remove_cv(ast->baseExpression->type);
       if (std::ranges::contains(visited, current)) return false;
       visited.push_back(current);
-      if (!visitor.resolve_arrow_operator(ast)) return false;
+      const auto resolution = visitor.resolve_arrow_operator(ast);
+      diagnosed = resolution == ArrowResolution::kFailed;
+      if (resolution != ArrowResolution::kResolved) return false;
     }
   } else {
     visitor.stdconv_.prepareOperand(ast->baseExpression);
