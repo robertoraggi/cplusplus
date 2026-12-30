@@ -71,6 +71,9 @@ class AccessContext {
   [[nodiscard]] auto isAccessibleBaseClass(ClassSymbol* derived,
                                            ClassSymbol* base) const -> bool;
 
+  [[nodiscard]] auto isUnknownSpecialization(ClassSymbol* namingClass) const
+      -> bool;
+
  private:
   enum class Result {
     kInaccessible,

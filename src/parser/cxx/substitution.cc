@@ -507,102 +507,147 @@ auto TemplateArguments::templateName(Symbol* templateSymbol) const
   return argument;
 }
 
-auto TemplateArguments::defaultArgument(
-    TemplateDeclarationAST* templateDecl, TemplateParameterAST* parameter,
-    const std::vector<TemplateArgument>& argumentsSoFar) const
-    -> TemplateArgumentAST* {
-  auto arena = unit_->arena();
+auto TemplateHead::of(Symbol* templateSymbol) -> std::optional<TemplateHead> {
+  if (auto parameter =
+          symbol_cast<TemplateTypeParameterSymbol>(templateSymbol)) {
+    auto declaration = parameter->declaration();
+    if (!declaration || !declaration->templateParameterList)
+      return std::nullopt;
+    return TemplateHead{
+        .parameters = declaration->templateParameterList,
+        .depth = declaration->templateParameterList->value->depth,
+        .scope = parameter->parent()};
+  }
 
-  parameter =
-      default_template_argument(parameter ? parameter->symbol : nullptr);
-  if (!parameter) return nullptr;
+  auto declaration = template_declaration_of(templateSymbol);
+  if (!declaration) return std::nullopt;
+  return of(declaration);
+}
 
-  if (auto nonType = ast_cast<NonTypeTemplateParameterAST>(parameter)) {
-    if (!nonType->declaration || !nonType->declaration->expression) {
-      return nullptr;
-    }
-    auto expression = nonType->declaration->expression;
-    if (isDependent(unit_, expression)) {
-      if (argumentsSoFar.empty() || !templateDecl) return nullptr;
-      expression = ASTRewriter::substituteDefaultExpression(
-          unit_, expression, argumentsSoFar, templateDecl->depth,
-          substitutionScope(templateDecl));
-      if (!expression) return nullptr;
-    }
-    auto argument = ExpressionTemplateArgumentAST::create(arena);
-    argument->expression = expression;
+auto TemplateHead::of(TemplateDeclarationAST* declaration) -> TemplateHead {
+  return TemplateHead{.parameters = declaration->templateParameterList,
+                      .depth = declaration->depth,
+                      .scope = substitutionScope(declaration)};
+}
+
+auto TemplateHead::substitute(
+    TranslationUnit* unit, TypeIdAST* typeId,
+    const std::vector<TemplateArgument>& arguments) const -> TypeIdAST* {
+  return ASTRewriter::substituteDefaultTypeId(unit, typeId, arguments, depth,
+                                              scope);
+}
+
+auto TemplateHead::substitute(
+    TranslationUnit* unit, ExpressionAST* expression,
+    const std::vector<TemplateArgument>& arguments) const -> ExpressionAST* {
+  return ASTRewriter::substituteDefaultExpression(unit, expression, arguments,
+                                                  depth, scope);
+}
+
+struct TemplateArguments::WrittenDefault {
+  const TemplateArguments& arguments;
+
+  [[nodiscard]] auto typeArgument(TypeIdAST* typeId) const
+      -> TemplateArgumentAST* {
+    if (!typeId) return nullptr;
+    auto argument = TypeTemplateArgumentAST::create(arguments.unit_->arena());
+    argument->typeId = typeId;
     return argument;
   }
 
-  if (auto templateType = ast_cast<TemplateTypeParameterAST>(parameter)) {
-    if (!templateType->idExpression) return nullptr;
-    return templateName(templateType->idExpression->symbol);
+  auto operator()(TypenameTypeParameterAST* parameter) const
+      -> TemplateArgumentAST* {
+    return typeArgument(parameter->typeId);
   }
 
-  auto typeId = [&]() -> TypeIdAST* {
-    if (auto type = ast_cast<TypenameTypeParameterAST>(parameter))
-      return type->typeId;
-    if (auto constrained = ast_cast<ConstraintTypeParameterAST>(parameter))
-      return constrained->typeId;
-    return nullptr;
-  }();
+  auto operator()(ConstraintTypeParameterAST* parameter) const
+      -> TemplateArgumentAST* {
+    return typeArgument(parameter->typeId);
+  }
 
-  if (!typeId) return nullptr;
+  auto operator()(TemplateTypeParameterAST* parameter) const
+      -> TemplateArgumentAST* {
+    if (!parameter->idExpression) return nullptr;
+    return arguments.templateName(parameter->idExpression->symbol);
+  }
 
-  if (!typeId->type || isDependent(unit_, typeId)) {
-    if (argumentsSoFar.empty() || !templateDecl) return nullptr;
-    auto substituted = ASTRewriter::substituteDefaultTypeId(
-        unit_, typeId, argumentsSoFar, templateDecl->depth,
-        substitutionScope(templateDecl));
-    if (!substituted || !substituted->type ||
-        type_cast<UnresolvedNameType>(substituted->type)) {
+  auto operator()(NonTypeTemplateParameterAST* parameter) const
+      -> TemplateArgumentAST* {
+    if (!parameter->declaration || !parameter->declaration->expression)
       return nullptr;
-    }
-    typeId = substituted;
+    auto argument =
+        ExpressionTemplateArgumentAST::create(arguments.unit_->arena());
+    argument->expression = parameter->declaration->expression;
+    return argument;
+  }
+};
+
+auto TemplateArguments::writtenDefault(TemplateParameterAST* parameter) const
+    -> TemplateArgumentAST* {
+  parameter =
+      default_template_argument(parameter ? parameter->symbol : nullptr);
+  if (!parameter) return nullptr;
+  return visit(WrittenDefault{*this}, parameter);
+}
+
+auto TemplateArguments::defaultArgument(
+    const TemplateHead& head, TemplateParameterAST* parameter,
+    const std::vector<TemplateArgument>& argumentsSoFar) const
+    -> TemplateArgumentAST* {
+  auto argument = writtenDefault(parameter);
+  if (!argument) return nullptr;
+
+  if (auto constant = ast_cast<ExpressionTemplateArgumentAST>(argument)) {
+    if (!isDependent(unit_, constant->expression)) return constant;
+    if (argumentsSoFar.empty()) return nullptr;
+    constant->expression =
+        head.substitute(unit_, constant->expression, argumentsSoFar);
+    return constant->expression ? constant : nullptr;
   }
 
-  auto argument = TypeTemplateArgumentAST::create(arena);
-  argument->typeId = typeId;
-  return argument;
+  if (ast_cast<TemplateTypeParameterAST>(parameter)) return argument;
+
+  auto type = ast_cast<TypeTemplateArgumentAST>(argument);
+  if (type->typeId->type && !isDependent(unit_, type->typeId)) return type;
+  if (argumentsSoFar.empty()) return nullptr;
+  type->typeId = head.substitute(unit_, type->typeId, argumentsSoFar);
+  if (!type->typeId || !type->typeId->type) return nullptr;
+  if (type_cast<UnresolvedNameType>(type->typeId->type)) return nullptr;
+  return type;
 }
 
 auto TemplateArguments::complete(
     Symbol* templateSymbol, List<TemplateArgumentAST*>* writtenArguments) const
     -> List<TemplateArgumentAST*>* {
-  if (!templateSymbol) return writtenArguments;
-
-  auto templateDecl = template_declaration_of(templateSymbol);
-  if (!templateDecl) return writtenArguments;
-
-  auto arity = TemplateArity::of(templateDecl);
-  if (arity.hasParameterPack) return writtenArguments;
+  auto head = TemplateHead::of(templateSymbol);
+  if (!head) return writtenArguments;
   if (hasPackExpansion(writtenArguments)) return writtenArguments;
 
   const auto argc = count(writtenArguments);
-  if (argc >= arity.maxArgs) return writtenArguments;
-  if (argc < arity.minArgs) return writtenArguments;
 
   auto arena = unit_->arena();
   List<TemplateArgumentAST*>* completed = nullptr;
   auto tail = &completed;
-
   for (auto argument : ListView{writtenArguments}) {
     *tail = make_list_node<TemplateArgumentAST>(arena, argument);
     tail = &(*tail)->next;
   }
 
-  int index = 0;
-  for (auto parameter : ListView{templateDecl->templateParameterList}) {
-    if (index++ < argc) continue;
+  for (auto parameter : ListView{head->parameters} | std::views::drop(argc)) {
+    if (isPackParameter(parameter)) break;
 
-    auto argument = defaultArgument(templateDecl, parameter, {});
+    auto argumentsSoFar =
+        Substitution::writtenTemplateArguments(unit_, completed);
+    if (!argumentsSoFar) return writtenArguments;
+
+    auto argument = defaultArgument(*head, parameter, *argumentsSoFar);
     if (!argument) return writtenArguments;
 
     *tail = make_list_node<TemplateArgumentAST>(arena, argument);
     tail = &(*tail)->next;
   }
 
-  return completed;
+  return count(completed) == argc ? writtenArguments : completed;
 }
 
 struct Substitution::CollectRawTemplateArgument {
@@ -656,7 +701,18 @@ struct Substitution::CollectRawTemplateArgument {
 struct Substitution::MakeDefaultTemplateArgument {
   Substitution& subst;
 
-  [[nodiscard]] auto control() -> Control* { return subst.unit_->control(); }
+  [[nodiscard]] auto substitutes() const -> bool {
+    return subst.templateDecl_ && !subst.templateArguments_.empty();
+  }
+
+  [[nodiscard]] auto substituted(TypeIdAST* typeId, SourceLocation loc)
+      -> TypeIdAST*;
+
+  [[nodiscard]] auto substituted(ExpressionAST* expression, SourceLocation loc)
+      -> ExpressionAST*;
+
+  [[nodiscard]] auto typeArgument(TypeIdAST* typeId, SourceLocation loc)
+      -> std::optional<TemplateArgument>;
 
   auto operator()(TemplateTypeParameterAST* parameter)
       -> std::optional<TemplateArgument>;
@@ -665,11 +721,61 @@ struct Substitution::MakeDefaultTemplateArgument {
       -> std::optional<TemplateArgument>;
 
   auto operator()(TypenameTypeParameterAST* parameter)
-      -> std::optional<TemplateArgument>;
+      -> std::optional<TemplateArgument> {
+    return typeArgument(parameter->typeId, parameter->firstSourceLocation());
+  }
 
   auto operator()(ConstraintTypeParameterAST* parameter)
-      -> std::optional<TemplateArgument>;
+      -> std::optional<TemplateArgument> {
+    return typeArgument(parameter->typeId, parameter->firstSourceLocation());
+  }
 };
+
+auto Substitution::MakeDefaultTemplateArgument::substituted(TypeIdAST* typeId,
+                                                            SourceLocation loc)
+    -> TypeIdAST* {
+  if (!substitutes()) return typeId;
+  if (typeId->type && !isDependent(subst.unit_, typeId)) return typeId;
+
+  auto result = TemplateHead::of(subst.templateDecl_)
+                    .substitute(subst.unit_, typeId, subst.templateArguments_);
+  if (result && result->type) return result;
+
+  subst.maybeReportDefaultArgumentSubstitutionFailure(loc);
+  return nullptr;
+}
+
+auto Substitution::MakeDefaultTemplateArgument::substituted(
+    ExpressionAST* expression, SourceLocation loc) -> ExpressionAST* {
+  if (!substitutes()) return expression;
+  if (!isDependent(subst.unit_, expression)) return expression;
+
+  auto result =
+      TemplateHead::of(subst.templateDecl_)
+          .substitute(subst.unit_, expression, subst.templateArguments_);
+  if (!result) subst.maybeReportDefaultArgumentSubstitutionFailure(loc);
+  return result;
+}
+
+auto Substitution::MakeDefaultTemplateArgument::typeArgument(TypeIdAST* typeId,
+                                                             SourceLocation loc)
+    -> std::optional<TemplateArgument> {
+  if (!typeId) {
+    subst.maybeReportMissingTemplateArgument(loc);
+    return std::nullopt;
+  }
+
+  auto argument = substituted(typeId, loc);
+  if (!argument) return std::nullopt;
+
+  if (!argument->type) {
+    if (!isDependent(subst.unit_, typeId))
+      subst.maybeReportMissingTemplateArgument(loc);
+    return std::nullopt;
+  }
+
+  return subst.unit_->control()->getTypeArgumentSymbol(argument->type);
+}
 
 auto Substitution::MakeDefaultTemplateArgument::operator()(
     TemplateTypeParameterAST* parameter) -> std::optional<TemplateArgument> {
@@ -682,65 +788,40 @@ auto Substitution::MakeDefaultTemplateArgument::operator()(
 
 auto Substitution::MakeDefaultTemplateArgument::operator()(
     NonTypeTemplateParameterAST* parameter) -> std::optional<TemplateArgument> {
-  if (!parameter->declaration || !parameter->declaration->expression) {
-    subst.maybeReportMissingTemplateArgument(parameter->firstSourceLocation());
+  const auto loc = parameter->firstSourceLocation();
+  auto declaration = parameter->declaration;
+
+  if (!declaration || !declaration->expression) {
+    subst.maybeReportMissingTemplateArgument(loc);
     return std::nullopt;
   }
 
-  const Type* declaredType = parameter->declaration->type;
-  auto typeId = declaredTypeId(subst.unit_->arena(), parameter->declaration);
-
-  if (declaredType && isDependent(subst.unit_, typeId) &&
-      !subst.templateArguments_.empty() && subst.templateDecl_) {
-    auto substituted = ASTRewriter::substituteDefaultTypeId(
-        subst.unit_, typeId, subst.templateArguments_,
-        subst.templateDecl_->depth, substitutionScope(subst.templateDecl_));
-
-    if (!substituted || !substituted->type) {
-      subst.maybeReportDefaultArgumentSubstitutionFailure(
-          parameter->firstSourceLocation());
-      return std::nullopt;
-    }
-
-    if (type_cast<UnresolvedNameType>(substituted->type)) return std::nullopt;
-
-    declaredType = substituted->type;
+  auto argumentType = declaration->type;
+  if (argumentType) {
+    auto typeId =
+        substituted(declaredTypeId(subst.unit_->arena(), declaration), loc);
+    if (!typeId) return std::nullopt;
+    argumentType = typeId->type;
   }
 
-  auto expression = parameter->declaration->expression;
-
-  if (isDependent(subst.unit_, expression) &&
-      !subst.templateArguments_.empty() && subst.templateDecl_) {
-    expression = ASTRewriter::substituteDefaultExpression(
-        subst.unit_, expression, subst.templateArguments_,
-        subst.templateDecl_->depth, substitutionScope(subst.templateDecl_));
-
-    if (!expression) {
-      subst.maybeReportDefaultArgumentSubstitutionFailure(
-          parameter->firstSourceLocation());
-      return std::nullopt;
-    }
-  }
+  auto expression = substituted(declaration->expression, loc);
+  if (!expression) return std::nullopt;
 
   auto interp = ASTInterpreter{subst.unit_, parameter->symbol->parent()};
   auto value = interp.evaluate(expression);
+  const auto isDependentValue = isDependent(subst.unit_, expression);
 
-  if (!value.has_value() && !isDependent(subst.unit_, expression)) {
-    subst.maybeReportInvalidConstantExpression(
-        parameter->firstSourceLocation());
-
+  if (!value && !isDependentValue) {
+    subst.maybeReportInvalidConstantExpression(loc);
     return std::nullopt;
   }
 
-  const Type* argumentType = declaredType;
-  if (!argumentType && expression) argumentType = expression->type;
+  if (!argumentType ||
+      (expression->type && isDependent(subst.unit_, argumentType)))
+    argumentType = expression->type;
 
   if (!argumentType) {
-    if (isDependent(subst.unit_, expression)) return std::nullopt;
-
-    subst.maybeReportMalformedTemplateArgument(
-        parameter->firstSourceLocation());
-
+    if (!isDependentValue) subst.maybeReportMalformedTemplateArgument(loc);
     return std::nullopt;
   }
 
@@ -749,64 +830,6 @@ auto Substitution::MakeDefaultTemplateArgument::operator()(
                                       .initializer = expression,
                                       .isConstexpr = true,
                                       .value = value});
-}
-
-auto Substitution::MakeDefaultTemplateArgument::operator()(
-    TypenameTypeParameterAST* parameter) -> std::optional<TemplateArgument> {
-  const auto loc = parameter->firstSourceLocation();
-
-  if (!parameter->typeId) {
-    subst.error(loc, "missing default template argument");
-    return std::nullopt;
-  }
-
-  auto typeId = parameter->typeId;
-
-  if ((!typeId->type || isDependent(subst.unit_, typeId)) &&
-      !subst.templateArguments_.empty() && subst.templateDecl_) {
-    auto substituted = ASTRewriter::substituteDefaultTypeId(
-        subst.unit_, typeId, subst.templateArguments_,
-        subst.templateDecl_->depth, substitutionScope(subst.templateDecl_));
-    if (!substituted || !substituted->type) {
-      subst.maybeReportDefaultArgumentSubstitutionFailure(
-          parameter->firstSourceLocation());
-      return std::nullopt;
-    }
-    typeId = substituted;
-  }
-
-  if (!typeId->type) {
-    if (!isDependent(subst.unit_, parameter->typeId))
-      subst.error(loc, "missing default template argument");
-    return std::nullopt;
-  }
-
-  return control()->getTypeArgumentSymbol(typeId->type);
-}
-
-auto Substitution::MakeDefaultTemplateArgument::operator()(
-    ConstraintTypeParameterAST* parameter) -> std::optional<TemplateArgument> {
-  if (!parameter->typeId || !parameter->typeId->type) {
-    subst.maybeReportMissingTemplateArgument(parameter->firstSourceLocation());
-    return std::nullopt;
-  }
-
-  auto typeId = parameter->typeId;
-
-  if (isDependent(subst.unit_, typeId) && !subst.templateArguments_.empty() &&
-      subst.templateDecl_) {
-    auto substituted = ASTRewriter::substituteDefaultTypeId(
-        subst.unit_, typeId, subst.templateArguments_,
-        subst.templateDecl_->depth, substitutionScope(subst.templateDecl_));
-    if (!substituted || !substituted->type) {
-      subst.maybeReportDefaultArgumentSubstitutionFailure(
-          parameter->firstSourceLocation());
-      return std::nullopt;
-    }
-    typeId = substituted;
-  }
-
-  return control()->getTypeArgumentSymbol(typeId->type);
 }
 
 auto Substitution::CollectRawTemplateArgument::operator()(
@@ -903,7 +926,7 @@ auto Substitution::CollectRawTemplateArgument::operator()(
       auto templateArgument = control->newTypeAliasSymbol(nullptr, {});
       templateArgument->setType(
           control->getPackExpansionType(templateParameter->type()));
-      templateArgument->setExpansionTypeId(ast->typeId);
+      templateArgument->setWrittenTypeId(ast->typeId);
       return templateArgument;
     }
     break;

@@ -31,6 +31,7 @@
 #include <cxx/type_traits.h>
 #include <cxx/types.h>
 
+#include <algorithm>
 #include <span>
 
 namespace cxx {
@@ -89,6 +90,9 @@ struct ASTRewriter::RewritePartialSpecialization {
       const std::vector<TemplateArgument>& templateArguments)
       -> std::optional<Candidate>;
 
+  static void enterSpecialization(ASTRewriter& rewriter,
+                                  const Candidate& candidate);
+
   [[nodiscard]] auto reproducesArguments(
       Symbol* primary, const Candidate& candidate,
       const std::vector<TemplateArgument>& templateArguments) -> bool;
@@ -100,8 +104,9 @@ struct ASTRewriter::RewritePartialSpecialization {
   [[nodiscard]] auto isMoreSpecialized(const Candidate& lhs,
                                        const Candidate& rhs) const -> bool;
 
-  [[nodiscard]] auto isAtLeastAsSpecialized(const Candidate& lhs,
-                                            const Candidate& rhs) const -> bool;
+  [[nodiscard]] auto specificity(const Candidate& lhs,
+                                 const Candidate& rhs) const
+      -> TypeDeduction::Specificity;
 
   [[nodiscard]] auto hasEquivalentTransformedType(const Candidate& lhs,
                                                   const Candidate& rhs) const
@@ -151,6 +156,12 @@ auto ASTRewriter::RewritePartialSpecialization::candidate(
   return result;
 }
 
+void ASTRewriter::RewritePartialSpecialization::enterSpecialization(
+    ASTRewriter& rewriter, const Candidate& candidate) {
+  rewriter.depth_ = candidate.specTemplateDecl->depth;
+  rewriter.inheritEnclosingTemplateArguments(candidate.symbol->parent());
+}
+
 auto ASTRewriter::RewritePartialSpecialization::reproducesArguments(
     Symbol* primary, const Candidate& candidate,
     const std::vector<TemplateArgument>& templateArguments) -> bool {
@@ -158,11 +169,9 @@ auto ASTRewriter::RewritePartialSpecialization::reproducesArguments(
   if (!candidate.templateId || !primaryDeclaration) return false;
 
   SilentDiagnosticsScope silent{unit};
-  auto scope = candidate.symbol->parent();
-  auto rewriter = ASTRewriter{unit, scope, candidate.deducedArgs};
-  rewriter.depth_ = candidate.specTemplateDecl->depth;
+  ASTRewriter rewriter{unit, candidate.symbol->parent(), candidate.deducedArgs};
+  enterSpecialization(rewriter, candidate);
   rewriter.accessCheckScope_ = symbol_cast<ClassSymbol>(candidate.symbol);
-  rewriter.inheritEnclosingTemplateArguments(scope);
   auto substituted = rewriter.rewriteTemplateArgumentList(
       candidate.templateId->templateArgumentList);
   if (silent.hadError()) return false;
@@ -174,12 +183,13 @@ auto ASTRewriter::RewritePartialSpecialization::reproducesArguments(
                       templateArguments);
 }
 
-auto ASTRewriter::RewritePartialSpecialization::isAtLeastAsSpecialized(
-    const Candidate& lhs, const Candidate& rhs) const -> bool {
-  TypeDeduction deduction{unit, rhs.specTemplateDecl};
-  if (!deduction.deduce(rhs.patternArguments, lhs.patternArguments))
-    return false;
-  return deduction.templateArguments().has_value();
+auto ASTRewriter::RewritePartialSpecialization::specificity(
+    const Candidate& lhs, const Candidate& rhs) const
+    -> TypeDeduction::Specificity {
+  TypeDeduction deduction{unit, rhs.specTemplateDecl, lhs.specTemplateDecl};
+  if (!deduction.deduce(rhs.patternArguments, lhs.patternArguments)) return {};
+  return {.isAtLeastAsSpecialized = deduction.templateArguments().has_value(),
+          .ignoredPackExpansion = deduction.ignoredPackExpansion()};
 }
 
 auto ASTRewriter::RewritePartialSpecialization::hasEquivalentArgument(
@@ -245,10 +255,11 @@ auto ASTRewriter::RewritePartialSpecialization::hasEquivalentTransformedType(
 
 auto ASTRewriter::RewritePartialSpecialization::isMoreSpecialized(
     const Candidate& lhs, const Candidate& rhs) const -> bool {
-  auto lhsAtLeast = isAtLeastAsSpecialized(lhs, rhs);
-  auto rhsAtLeast = isAtLeastAsSpecialized(rhs, lhs);
-  if (lhsAtLeast != rhsAtLeast) return lhsAtLeast;
-  if (!lhsAtLeast || !hasEquivalentTransformedType(lhs, rhs)) return false;
+  auto forward = specificity(lhs, rhs);
+  auto backward = specificity(rhs, lhs);
+  if (auto order = forward.compare(backward)) return order > 0;
+  if (!forward.isAtLeastAsSpecialized) return false;
+  if (!hasEquivalentTransformedType(lhs, rhs)) return false;
   return ASTRewriter::isMoreConstrained(unit, lhs.symbol, rhs.symbol);
 }
 
@@ -267,22 +278,11 @@ auto ASTRewriter::RewritePartialSpecialization::select(
   if (candidates.size() == 1)
     return {.candidate = std::move(candidates.front())};
 
-  auto best = candidates.end();
-  for (auto it = candidates.begin(); it != candidates.end(); ++it) {
-    bool dominates = true;
-    for (auto other = candidates.begin(); other != candidates.end(); ++other) {
-      if (it != other && !isMoreSpecialized(*it, *other)) {
-        dominates = false;
-        break;
-      }
-    }
-    if (!dominates) continue;
-    if (best != candidates.end()) {
-      best = candidates.end();
-      break;
-    }
-    best = it;
-  }
+  auto best = std::ranges::find_if(candidates, [&](const Candidate& candidate) {
+    return std::ranges::all_of(candidates, [&](const Candidate& other) {
+      return &candidate == &other || isMoreSpecialized(candidate, other);
+    });
+  });
 
   if (best == candidates.end()) {
     auto location = candidates.front().templateId
@@ -335,10 +335,8 @@ auto ASTRewriter::RewritePartialSpecialization::apply(
 
   TimeTrace::Scope trace{unit->timeTrace(), "Instantiate", specClass};
   if (auto trace = unit->timeTrace()) trace->count(TimeTrace::kInstantiations);
-  auto specParentScope = specClass->parent();
-  auto specRewriter = ASTRewriter{unit, specParentScope, selected.deducedArgs};
-  specRewriter.depth_ = selected.specTemplateDecl->depth;
-  specRewriter.inheritEnclosingTemplateArguments(specParentScope);
+  ASTRewriter specRewriter{unit, specClass->parent(), selected.deducedArgs};
+  enterSpecialization(specRewriter, selected);
   specRewriter.remapEnclosingClasses(pattern->enclosingClass(),
                                      specClass->enclosingClass());
   specRewriter.binder().setInstantiatingSymbol(specClass);
@@ -396,10 +394,8 @@ auto ASTRewriter::RewritePartialSpecialization::apply(
 
   TimeTrace::Scope trace{unit->timeTrace(), "Instantiate", specVar};
   if (auto trace = unit->timeTrace()) trace->count(TimeTrace::kInstantiations);
-  auto specParentScope = specVar->parent();
-  auto specRewriter = ASTRewriter{unit, specParentScope, selected.deducedArgs};
-  specRewriter.depth_ = selected.specTemplateDecl->depth;
-  specRewriter.inheritEnclosingTemplateArguments(specParentScope);
+  ASTRewriter specRewriter{unit, specVar->parent(), selected.deducedArgs};
+  enterSpecialization(specRewriter, selected);
   specRewriter.binder().setInstantiatingSymbol(specVar);
 
   auto instance =

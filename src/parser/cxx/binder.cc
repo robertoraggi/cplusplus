@@ -1301,6 +1301,48 @@ auto Binder::findsNoQualifiedType(ElaboratedTypeSpecifierAST* ast) const
   return !hasDependentBaseClass(unit_, classSymbol);
 }
 
+auto Binder::defersElaboratedType(ElaboratedTypeSpecifierAST* ast,
+                                  const DeclSpecs& declSpecs,
+                                  bool isDeclaration) const -> bool {
+  if (!ast->nestedNameSpecifier) return false;
+  if (isDeclaration && !declSpecs.isFriend) return false;
+  if (declSpecs.templateHead) return false;
+
+  auto nameId = ast_cast<NameIdAST>(ast->unqualifiedId);
+  if (!nameId) return false;
+
+  auto namingClass = symbol_cast<ClassSymbol>(ast->nestedNameSpecifier->symbol);
+  if (!namingClass) return false;
+
+  AccessContext context{unit_, scope()};
+  if (context.isUnknownSpecialization(namingClass)) return true;
+  if (!hasDependentBaseClass(unit_, namingClass)) return false;
+  return !qualifiedTypeOnlyLookup(namingClass, nameId->identifier);
+}
+
+void Binder::bindDeferredElaboratedType(ElaboratedTypeSpecifierAST* ast) {
+  auto nameId = ast_cast<NameIdAST>(ast->unqualifiedId);
+  if (!nameId || !ast->nestedNameSpecifier) return;
+
+  auto namingClass = symbol_cast<ClassSymbol>(ast->nestedNameSpecifier->symbol);
+  if (!namingClass) return;
+
+  AccessContext context{unit_, scope()};
+  if (context.isUnknownSpecialization(namingClass)) return;
+
+  traits.require_complete_class(namingClass);
+
+  auto symbol = qualifiedTypeOnlyLookup(namingClass, nameId->identifier);
+  if (!symbol) {
+    if (findsNoQualifiedType(ast))
+      reportUndeclaredElaboratedType(ast, nameId->identifier);
+    return;
+  }
+
+  ast->symbol = symbol;
+  (void)rejectsElaboratedTypeReference(ast, symbol);
+}
+
 auto Binder::declaresQualifiedElaboratedType(ElaboratedTypeSpecifierAST* ast,
                                              const DeclSpecs& declSpecs,
                                              bool isDeclaration) const -> bool {
@@ -1343,6 +1385,11 @@ void Binder::bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
 
     if (!parent || !parent->isClassOrNamespace()) {
       (void)rejectsUnresolvedNestedNameSpecifier(ast->nestedNameSpecifier);
+      return;
+    }
+
+    if (defersElaboratedType(ast, declSpecs, isDeclaration)) {
+      declSpecs.accept(ast);
       return;
     }
 
@@ -1653,6 +1700,8 @@ void Binder::recordFriendType(List<SpecifierAST*>* specifierList,
 
 void Binder::checkExceptionDeclarationType(TypeExceptionDeclarationAST* ast,
                                            const Type* type) {
+  if (isDependent(unit_, type)) return;
+
   auto loc = ast->firstSourceLocation();
 
   if (traits.is_rvalue_reference(type)) {
@@ -1664,6 +1713,7 @@ void Binder::checkExceptionDeclarationType(TypeExceptionDeclarationAST* ast,
   const auto isReference = traits.is_reference(type);
   auto declaredType = traits.remove_reference(type);
 
+  traits.require_complete_class(declaredType);
   if (!traits.is_complete(declaredType)) {
     error(loc, std::format("cannot catch an incomplete type '{}'",
                            to_diag_string(declaredType)));
@@ -1680,6 +1730,7 @@ void Binder::checkExceptionDeclarationType(TypeExceptionDeclarationAST* ast,
   if (pointee == declaredType) return;
   if (traits.is_void(traits.remove_cv(pointee))) return;
 
+  traits.require_complete_class(pointee);
   if (!traits.is_complete(pointee)) {
     error(loc, std::format("cannot catch a pointer to the incomplete type '{}'",
                            to_diag_string(pointee)));
@@ -1728,16 +1779,6 @@ void Binder::bind(TypeExceptionDeclarationAST* ast, const Decl& decl) {
 
   auto type = TypeTraits::adjusted_parameter_type(
       control(), getDeclaratorType(unit_, ast->declarator, decl.specs.type()));
-
-  auto declaredType = traits.remove_reference(type);
-
-  if (auto classType = unqualified_cast<ClassType>(declaredType)) {
-    traits.require_complete_class(classType->symbol());
-  } else if (auto pointee = traits.remove_pointer(declaredType);
-             pointee != declaredType) {
-    if (auto classType = unqualified_cast<ClassType>(pointee))
-      traits.require_complete_class(classType->symbol());
-  }
 
   checkExceptionDeclarationType(ast, type);
 
@@ -2520,6 +2561,7 @@ void Binder::bind(TemplateTypeParameterAST* ast, int index, int depth) {
       std::move(parameters));
 
   symbol->setName(ast->identifier);
+  symbol->setDeclaration(ast);
 
   ast->symbol = symbol;
   ast->index = index;
@@ -6779,7 +6821,9 @@ void Binder::bind(TypenameSpecifierAST* ast) {
                         to_diag_string(identifier)));
       return;
     }
-    if (hasDependentTemplateArguments(unit_, templateId)) return;
+    if (std::ranges::any_of(ListView{templateId->templateArgumentList},
+                            TemplateArguments::isPackExpansion))
+      return;
     symbol = resolve(nestedNameSpecifier, templateId, /*checkTemplates=*/true);
   }
 

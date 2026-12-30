@@ -681,7 +681,7 @@ class AccessContext::Query {
   [[nodiscard]] auto run() -> Result {
     auto result = accessInRoot();
     if (result != Result::kInaccessible) return result;
-    if (isUnknownSpecialization(hierarchy_.node(0).type))
+    if (context_.isUnknownSpecialization(hierarchy_.node(0).type))
       return Result::kDependent;
     return result;
   }
@@ -770,15 +770,6 @@ class AccessContext::Query {
   }
 
  private:
-  [[nodiscard]] auto isUnknownSpecialization(ClassSymbol* namingClass) const
-      -> bool {
-    auto type = namingClass->type();
-    if (isCurrentInstantiation(context_.accessingScope_, type)) return false;
-    return isDependent(context_.unit_, type) ||
-           isEnclosedInDependentTemplate(context_.unit_, namingClass,
-                                         /*stopAtConcreteSpecialization=*/true);
-  }
-
   [[nodiscard]] auto restrictsObjectInRoot() const -> bool {
     if (!objectClass_) return false;
     if (!member_) return true;
@@ -970,6 +961,15 @@ auto AccessContext::isAccessibleBaseClass(ClassSymbol* derived,
   if (!derived || !base) return false;
   if (derived == base) return true;
   return baseClassAccess(derived, base, nullptr) != Result::kInaccessible;
+}
+
+auto AccessContext::isUnknownSpecialization(ClassSymbol* namingClass) const
+    -> bool {
+  auto type = namingClass->type();
+  if (isCurrentInstantiation(accessingScope_, type)) return false;
+  return isDependent(unit_, type) ||
+         isEnclosedInDependentTemplate(unit_, namingClass,
+                                       /*stopAtConcreteSpecialization=*/true);
 }
 
 auto checkMemberAccess(TranslationUnit* unit, ScopeSymbol* accessingScope,

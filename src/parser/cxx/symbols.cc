@@ -592,8 +592,7 @@ struct TemplateArgumentHasher {
   std::size_t seed;
 
   [[nodiscard]] auto operator()(const Type* type) -> bool {
-    auto key = holds_ast(type) ? 0 : std::hash<const void*>{}(type);
-    hash_combine(seed, key);
+    hash_combine(seed, TemplateEquivalence::hash(type));
     return true;
   }
 
@@ -604,7 +603,10 @@ struct TemplateArgumentHasher {
     return true;
   }
 
-  [[nodiscard]] auto operator()(ExpressionAST*) -> bool { return false; }
+  [[nodiscard]] auto operator()(ExpressionAST* expression) -> bool {
+    hash_combine(seed, TemplateEquivalence::hash(expression));
+    return true;
+  }
 
   [[nodiscard]] auto operator()(Symbol* symbol) -> bool {
     if (!symbol) return false;
@@ -625,6 +627,7 @@ struct TemplateArgumentHasher {
   [[nodiscard]] auto operator()(VariableSymbol* symbol) -> bool {
     if (auto value = symbol->constValue()) return (*this)(*value);
     if (!symbol->type()) return false;
+    hash_combine(seed, TemplateEquivalence::hash(symbol->initializer()));
     return (*this)(symbol->type());
   }
 

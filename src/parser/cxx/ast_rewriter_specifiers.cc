@@ -768,6 +768,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(NamedTypeSpecifierAST* ast)
   copy->templateLoc = ast->templateLoc;
   copy->unqualifiedId = rewrite.unqualifiedId(ast->unqualifiedId);
   copy->isTemplateIntroduced = ast->isTemplateIntroduced;
+  if (rewrite.shouldStopSubstitution()) return copy;
 
   copy->symbol = ast->symbol;
 
@@ -801,7 +802,7 @@ auto ASTRewriter::SpecifierVisitor::operator()(NamedTypeSpecifierAST* ast)
                symbol_cast<TemplateTypeParameterSymbol>(ast->symbol)) {
       copy->symbol = nullptr;
     } else {
-      copy->symbol = rewrite.remapSymbol(ast->symbol);
+      copy->symbol = rewrite.remapTypeName(ast->symbol);
     }
 
     if (rewrite.needsEnclosingClassLookup(copy->symbol)) {
@@ -975,10 +976,14 @@ auto ASTRewriter::SpecifierVisitor::operator()(ElaboratedTypeSpecifierAST* ast)
       ast_cast<SimpleTemplateIdAST>(copy->unqualifiedId) != nullptr;
 
   if (hasResolvedNestedNameSpecifier || isTemplateId) {
-    copy->symbol =
-        binder()->resolve(copy->nestedNameSpecifier, copy->unqualifiedId,
-                          /*checkTemplates=*/true);
-    if (!copy->symbol) copy->symbol = rewrite.remapSymbol(ast->symbol);
+    if (ast->symbol || isTemplateId) {
+      copy->symbol =
+          binder()->resolve(copy->nestedNameSpecifier, copy->unqualifiedId,
+                            /*checkTemplates=*/true);
+      if (!copy->symbol) copy->symbol = rewrite.remapSymbol(ast->symbol);
+    } else {
+      binder()->bindDeferredElaboratedType(copy);
+    }
     if (hasResolvedNestedNameSpecifier && copy->symbol &&
         isDependent(translationUnit(), ast->nestedNameSpecifier)) {
       if (auto namingClass =

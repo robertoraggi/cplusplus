@@ -314,6 +314,12 @@ struct EnclosingQualifier {
 }
 
 [[nodiscard]] auto type_template_name(Symbol* symbol) -> Symbol* {
+  if (auto alias = symbol_cast<TypeAliasSymbol>(symbol)) {
+    auto name = name_cast<Identifier>(alias->name());
+    const auto isBuiltin =
+        name && name->builtinTemplate() != BuiltinTemplateKind::T_NONE;
+    return isBuiltin ? alias : nullptr;
+  }
   auto classSymbol = symbol_cast<ClassSymbol>(symbol);
   if (!classSymbol || !classSymbol->isTemplatePattern()) return nullptr;
   return classSymbol;
@@ -1014,9 +1020,13 @@ struct ExternalNameEncoder::EncodeUnqualifiedName {
     if (templateName && std_template_abbreviation(templateName).empty())
       encoder.enterSubstitution(templateName);
 
+    encodeTemplateArguments(templateName ? templateName : symbol, args);
+  }
+
+  void encodeTemplateArguments(Symbol* templateSymbol,
+                               std::span<const TemplateArgument> args) {
     encoder.out("I");
 
-    auto templateSymbol = templateName ? templateName : symbol;
     auto declaration = template_declaration_of(templateSymbol);
     auto writtenDeclaration =
         template_declaration_of(written_declaration(templateSymbol));
@@ -2144,11 +2154,22 @@ struct ExternalNameEncoder::EncodeDependentQualifier {
 
 auto ExternalNameEncoder::encodeDependentName(NestedNameSpecifierAST* nns,
                                               UnqualifiedIdAST* id) -> bool {
+  if (!nns) return encodeDependentTemplateId(id);
   out("N");
-  if (!nns || !visit(EncodeDependentQualifier{*this}, nns)) return false;
+  if (!visit(EncodeDependentQualifier{*this}, nns)) return false;
   if (!visit(EncodeSimpleId{*this}, id)) return false;
   out("E");
   return true;
+}
+
+auto ExternalNameEncoder::encodeDependentTemplateId(UnqualifiedIdAST* id)
+    -> bool {
+  auto templateId = ast_cast<SimpleTemplateIdAST>(id);
+  if (!templateId) return false;
+  auto templateName = type_template_name(templateId->symbol);
+  if (!templateName) return false;
+  return encodeWrittenTemplateId(templateName, templateId->templateArgumentList,
+                                 /*isPrefix=*/false);
 }
 
 struct ExternalNameEncoder::EncodeUnresolvedQualifierLevel {
@@ -2985,6 +3006,15 @@ struct ExternalNameEncoder::EncodeWrittenTemplateArgument {
 
 auto ExternalNameEncoder::encodeWrittenTemplateArguments(
     Symbol* templateName, List<TemplateArgumentAST*>* arguments) -> bool {
+  if (auto declaration = template_declaration_of(templateName)) {
+    if (auto converted =
+            cxx::Substitution::make(unit_, declaration, arguments)) {
+      EncodeUnqualifiedName{*this}.encodeTemplateArguments(
+          templateName, converted->templateArguments());
+      return true;
+    }
+  }
+
   std::vector<TemplateArgumentAST*> written;
   for (auto argument : ListView{arguments}) written.push_back(argument);
 
@@ -3019,7 +3049,10 @@ auto ExternalNameEncoder::encodeWrittenTemplateId(
     enterSubstitution(templateName);
   }
 
-  if (!encodeWrittenTemplateArguments(templateName, arguments)) return false;
+  auto parameterizedTemplate =
+      templateName->isConcept() ? nullptr : templateName;
+  if (!encodeWrittenTemplateArguments(parameterizedTemplate, arguments))
+    return false;
   if (isPrefix) enterTemplatePrefixSubstitution(templateName, arguments);
   return true;
 }

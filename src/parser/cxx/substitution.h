@@ -49,6 +49,26 @@ struct TemplateArity {
       bool isFunctionTemplate = false) -> bool;
 };
 
+struct TemplateHead {
+  List<TemplateParameterAST*>* parameters = nullptr;
+  int depth = 0;
+  ScopeSymbol* scope = nullptr;
+
+  [[nodiscard]] static auto of(Symbol* templateSymbol)
+      -> std::optional<TemplateHead>;
+
+  [[nodiscard]] static auto of(TemplateDeclarationAST* declaration)
+      -> TemplateHead;
+
+  [[nodiscard]] auto substitute(
+      TranslationUnit* unit, TypeIdAST* typeId,
+      const std::vector<TemplateArgument>& arguments) const -> TypeIdAST*;
+
+  [[nodiscard]] auto substitute(
+      TranslationUnit* unit, ExpressionAST* expression,
+      const std::vector<TemplateArgument>& arguments) const -> ExpressionAST*;
+};
+
 class TemplateArguments {
  public:
   explicit TemplateArguments(TranslationUnit* unit) : unit_(unit) {}
@@ -69,8 +89,11 @@ class TemplateArguments {
                               List<TemplateArgumentAST*>* writtenArguments)
       const -> List<TemplateArgumentAST*>*;
 
+  [[nodiscard]] auto writtenDefault(TemplateParameterAST* parameter) const
+      -> TemplateArgumentAST*;
+
   [[nodiscard]] auto defaultArgument(
-      TemplateDeclarationAST* templateDecl, TemplateParameterAST* parameter,
+      const TemplateHead& head, TemplateParameterAST* parameter,
       const std::vector<TemplateArgument>& argumentsSoFar) const
       -> TemplateArgumentAST*;
 
@@ -82,6 +105,8 @@ class TemplateArguments {
       SourceLocation location = {}) const -> ExpressionAST*;
 
  private:
+  struct WrittenDefault;
+
   TranslationUnit* unit_;
 };
 
@@ -156,6 +181,9 @@ class Substitution {
     return std::move(templateArguments_);
   }
 
+  [[nodiscard]] auto substitutedNonTypeParameterType(
+      NonTypeTemplateParameterAST* parameter) -> std::optional<const Type*>;
+
   [[nodiscard]] auto hadError() const -> bool { return hadError_; }
 
  private:
@@ -223,8 +251,6 @@ class Substitution {
   [[nodiscard]] auto lacksConvertedValue(
       const NonTypeArgumentValue& argument) const -> bool;
 
-  [[nodiscard]] auto substitutedNonTypeParameterType(
-      NonTypeTemplateParameterAST* parameter) -> std::optional<const Type*>;
   [[nodiscard]] auto templateParameterType(const Type* declaredType) const
       -> const Type*;
 

@@ -160,9 +160,9 @@ class FunctionTemplateOrdering {
 
   [[nodiscard]] auto adjust(const Type* type) const -> ReferenceAdjustment;
 
-  [[nodiscard]] auto isAtLeastAsSpecialized(
-      const TransformedTemplate& argument,
-      const TransformedTemplate& parameter) const -> bool;
+  [[nodiscard]] auto specificity(const TransformedTemplate& argument,
+                                 const TransformedTemplate& parameter) const
+      -> TypeDeduction::Specificity;
 
   [[nodiscard]] auto deducesIdentically(const TransformedTemplate& argument,
                                         const TransformedTemplate& parameter,
@@ -293,9 +293,11 @@ auto FunctionTemplateOrdering::adjust(const Type* type) const
 auto FunctionTemplateOrdering::deducesIdentically(
     const TransformedTemplate& argument, const TransformedTemplate& parameter,
     const Type* argumentType, const Type* parameterType) const -> bool {
-  TypeDeduction forward{unit_, parameter.templateDeclaration};
+  TypeDeduction forward{unit_, parameter.templateDeclaration,
+                        argument.templateDeclaration};
   if (!forward.deduce(parameterType, argumentType)) return false;
-  TypeDeduction backward{unit_, argument.templateDeclaration};
+  TypeDeduction backward{unit_, argument.templateDeclaration,
+                         parameter.templateDeclaration};
   return backward.deduce(argumentType, parameterType);
 }
 
@@ -319,10 +321,11 @@ auto FunctionTemplateOrdering::deducesUsedParameters(
   return true;
 }
 
-auto FunctionTemplateOrdering::isAtLeastAsSpecialized(
+auto FunctionTemplateOrdering::specificity(
     const TransformedTemplate& argument,
-    const TransformedTemplate& parameter) const -> bool {
-  TypeDeduction deduction{unit_, parameter.templateDeclaration};
+    const TransformedTemplate& parameter) const -> TypeDeduction::Specificity {
+  TypeDeduction deduction{unit_, parameter.templateDeclaration,
+                          argument.templateDeclaration};
 
   const auto& argumentTypes = argument.types;
   const auto& parameterTypes = parameter.types;
@@ -330,7 +333,7 @@ auto FunctionTemplateOrdering::isAtLeastAsSpecialized(
   std::size_t index = 0;
   for (const auto& P : parameterTypes) {
     if (P.matchesAnyObject) {
-      if (index == argumentTypes.size()) return false;
+      if (index == argumentTypes.size()) return {};
       ++index;
       continue;
     }
@@ -344,28 +347,30 @@ auto FunctionTemplateOrdering::isAtLeastAsSpecialized(
         auto adjustedA = adjust(argumentTypes[index].type);
         if (deduction.beginElement(expansion, element) &&
             !deduction.deduce(adjustedP.type, adjustedA.type))
-          return false;
-        if (!deduction.endElement(expansion)) return false;
+          return {};
+        if (!deduction.endElement(expansion)) return {};
       }
-      if (!deduction.endExpansion(expansion)) return false;
+      if (!deduction.endExpansion(expansion)) return {};
       break;
     }
 
-    if (index == argumentTypes.size()) return false;
+    if (index == argumentTypes.size()) return {};
 
     const auto& A = argumentTypes[index++];
-    if (A.isPack) return false;
+    if (A.isPack) return {};
     if (A.matchesAnyObject) continue;
 
     auto adjustedA = adjust(A.type);
-    if (!deduction.deduce(adjustedP.type, adjustedA.type)) return false;
+    if (!deduction.deduce(adjustedP.type, adjustedA.type)) return {};
     if (losesByReferenceBinding(parameter, argument, adjustedP, adjustedA))
-      return false;
+      return {};
   }
 
-  if (index != argumentTypes.size()) return false;
+  if (index != argumentTypes.size()) return {};
 
-  return deducesUsedParameters(deduction, parameterTypes);
+  return {.isAtLeastAsSpecialized =
+              deducesUsedParameters(deduction, parameterTypes),
+          .ignoredPackExpansion = deduction.ignoredPackExpansion()};
 }
 
 auto FunctionTemplateOrdering::winsByTrailingPack(
@@ -396,14 +401,13 @@ auto FunctionTemplateOrdering::compare(FunctionSymbol* candidate,
       transform(other, reverses && context_.otherReversed, candidate);
   if (!transformedCandidate || !transformedOther) return 0;
 
-  const bool candidateAtLeast =
-      isAtLeastAsSpecialized(*transformedCandidate, *transformedOther);
-  const bool otherAtLeast =
-      isAtLeastAsSpecialized(*transformedOther, *transformedCandidate);
+  const auto candidateSpecificity =
+      specificity(*transformedCandidate, *transformedOther);
+  const auto otherSpecificity =
+      specificity(*transformedOther, *transformedCandidate);
 
-  if (candidateAtLeast && !otherAtLeast) return 1;
-  if (otherAtLeast && !candidateAtLeast) return -1;
-  if (!candidateAtLeast) return 0;
+  if (auto order = candidateSpecificity.compare(otherSpecificity)) return order;
+  if (!candidateSpecificity.isAtLeastAsSpecialized) return 0;
 
   if (winsByTrailingPack(*transformedCandidate, *transformedOther)) return 1;
   if (winsByTrailingPack(*transformedOther, *transformedCandidate)) return -1;

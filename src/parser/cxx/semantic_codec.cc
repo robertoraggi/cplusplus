@@ -2633,8 +2633,8 @@ void SemanticEncoder::writeSymbolTypeAliasSymbol(
   for (const auto& element4 : self->redeclarations()) {
     out.varU32(static_cast<std::uint32_t>(symbolRef(element4)));
   }
-  // ::cxx::TypeAliasSymbol::expansionTypeId_
-  out.varU32(static_cast<std::uint32_t>(astRef(self->expansionTypeId())));
+  // ::cxx::TypeAliasSymbol::writtenTypeId_
+  out.varU32(static_cast<std::uint32_t>(astRef(self->writtenTypeId())));
 }
 
 void SemanticEncoder::writeSymbolVariableSymbol(
@@ -2924,6 +2924,8 @@ void SemanticEncoder::writeSymbolTemplateTypeParameterSymbol(
   writeSymbolSymbol(out, self);
   // ::cxx::MaybeDefaultTemplateArgument::defaultArgument_
   out.varU32(static_cast<std::uint32_t>(astRef(self->defaultArgument())));
+  // ::cxx::TemplateTypeParameterSymbol::declaration_
+  out.varU32(static_cast<std::uint32_t>(astRef(self->declaration())));
 }
 
 void SemanticEncoder::writeSymbolConstraintTypeParameterSymbol(
@@ -11018,9 +11020,9 @@ void SemanticDecoder::readSymbolTypeAliasSymbol(
   for (auto&& element25 : value21) {
     self->addRedeclaration(element25);
   }
-  // ::cxx::TypeAliasSymbol::expansionTypeId_
+  // ::cxx::TypeAliasSymbol::writtenTypeId_
   cxx::TypeIdAST* value26 = ast_cast<TypeIdAST>(astAt(AstRef{in.varU32()}));
-  self->setExpansionTypeId(std::move(value26));
+  self->setWrittenTypeId(std::move(value26));
 }
 
 void SemanticDecoder::readSymbolVariableSymbol(
@@ -11487,6 +11489,10 @@ void SemanticDecoder::readSymbolTemplateTypeParameterSymbol(
   cxx::TemplateParameterAST* value1 =
       ast_cast<TemplateParameterAST>(astAt(AstRef{in.varU32()}));
   self->setDefaultArgument(std::move(value1));
+  // ::cxx::TemplateTypeParameterSymbol::declaration_
+  cxx::TemplateTypeParameterAST* value2 =
+      ast_cast<TemplateTypeParameterAST>(astAt(AstRef{in.varU32()}));
+  self->setDeclaration(std::move(value2));
 }
 
 void SemanticDecoder::readSymbolConstraintTypeParameterSymbol(

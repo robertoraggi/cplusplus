@@ -1194,7 +1194,7 @@ const TypeParameterSymbolSlotBase = ParameterPackSymbolSlotBase + 1;
 const NonTypeParameterSymbolSlotBase = TypeParameterSymbolSlotBase + 1;
 const TemplateTypeParameterSymbolSlotBase = NonTypeParameterSymbolSlotBase + 5;
 const ConstraintTypeParameterSymbolSlotBase =
-  TemplateTypeParameterSymbolSlotBase + 1;
+  TemplateTypeParameterSymbolSlotBase + 2;
 const EnumeratorSymbolSlotBase = ConstraintTypeParameterSymbolSlotBase + 6;
 const NamespaceAliasSymbolSlotBase = EnumeratorSymbolSlotBase + 1;
 const UsingDeclarationSymbolSlotBase = NamespaceAliasSymbolSlotBase + 1;
@@ -10909,7 +10909,7 @@ export class TypeAliasSymbol extends Symbol {
       (item: any) => symbolOf(item, this.modelOwner),
     );
   }
-  get expansionTypeId(): TypeIdAST | undefined {
+  get writtenTypeId(): TypeIdAST | undefined {
     return astOf(
       cxx.readSymbol(this.handle, TypeAliasSymbolSlotBase + 17),
       this.modelOwner,
@@ -11330,6 +11330,12 @@ export class TemplateTypeParameterSymbol extends Symbol {
   get defaultArgument(): TemplateParameterAST | undefined {
     return astOf(
       cxx.readSymbol(this.handle, TemplateTypeParameterSymbolSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get declaration(): TemplateTypeParameterAST | undefined {
+    return astOf(
+      cxx.readSymbol(this.handle, TemplateTypeParameterSymbolSlotBase + 1),
       this.modelOwner,
     );
   }

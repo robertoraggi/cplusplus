@@ -414,6 +414,8 @@ void ClassTemplateArgumentDeduction::addWrittenGuide(
 void ClassTemplateArgumentDeduction::collectGuides(ClassSymbol* primaryTemplate,
                                                    const Initializer& init,
                                                    ScopeSymbol* scope) {
+  TypeTraits{unit_}.require_complete_class(primaryTemplate);
+
   auto definition = primaryTemplate->resolvedDefinition();
 
   bool hasConstructors = false;

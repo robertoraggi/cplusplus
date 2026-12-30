@@ -325,6 +325,7 @@ auto ASTRewriter::finishExpressionRewrite(ExpressionAST* expr,
                                           ExpressionPosition position)
     -> ExpressionAST* {
   if (!expr) return nullptr;
+  if (shouldStopSubstitution()) return expr;
   expr = check(expr, position);
   StandardConversion conversions{unit_};
   conversions.setAccessingScope(binder_.scope());
@@ -662,6 +663,7 @@ auto ASTRewriter::ExpressionVisitor::operator()(IdExpressionAST* ast)
   copy->templateLoc = ast->templateLoc;
   copy->unqualifiedId = rewrite.unqualifiedId(ast->unqualifiedId);
   copy->isTemplateIntroduced = ast->isTemplateIntroduced;
+  if (rewrite.shouldStopSubstitution()) return copy;
 
   if (auto value = rewrite.substitutedNonTypeValue(ast)) return value;
 
@@ -675,6 +677,8 @@ auto ASTRewriter::ExpressionVisitor::operator()(IdExpressionAST* ast)
       if (auto var = symbol_cast<VariableSymbol>(substituted)) {
         if (var->type())
           rewrite.typeChecker().set_named_symbol_result(copy, var);
+      } else if (symbol_cast<NonTypeParameterSymbol>(substituted)) {
+        copy->type = substituted->type();
       }
     }
   } else if (!isCallee && symbol_cast<FunctionSymbol>(ast->symbol) &&
@@ -1091,8 +1095,15 @@ auto ASTRewriter::ExpressionVisitor::operator()(RequiresExpressionAST* ast)
   copy->type = ast->type;
   copy->requiresLoc = ast->requiresLoc;
   copy->lparenLoc = ast->lparenLoc;
-  copy->parameterDeclarationClause =
-      rewrite.parameterDeclarationClause(ast->parameterDeclarationClause);
+
+  bool requirementsAreInvalid = false;
+  if (ast->parameterDeclarationClause) {
+    ASTRewriter::ImmediateContextGuard immediateContext{rewrite};
+    copy->parameterDeclarationClause =
+        rewrite.parameterDeclarationClause(ast->parameterDeclarationClause);
+    requirementsAreInvalid = immediateContext.substitutionFailed();
+  }
+
   copy->rparenLoc = ast->rparenLoc;
   copy->lbraceLoc = ast->lbraceLoc;
 
@@ -1101,25 +1112,21 @@ auto ASTRewriter::ExpressionVisitor::operator()(RequiresExpressionAST* ast)
                     ? copy->parameterDeclarationClause->functionParametersSymbol
                     : nullptr};
 
-  bool requirementsAreInvalid = false;
   ListAppender<RequirementAST> append{arena(), copy->requirementList};
 
   for (auto requirement : ListView{ast->requirementList}) {
+    if (requirementsAreInvalid) break;
     std::optional<bool> satisfied;
     if (auto nested = ast_cast<NestedRequirementAST>(requirement))
       satisfied = rewrite.constraintSatisfaction(nested->expression);
-    if (satisfied == false) {
-      requirementsAreInvalid = true;
-      break;
+    if (satisfied) {
+      requirementsAreInvalid = !*satisfied;
+      continue;
     }
-    if (satisfied) continue;
 
     ASTRewriter::ImmediateContextGuard immediateContext{rewrite};
     append(rewrite.requirement(requirement));
-    if (immediateContext.substitutionFailed()) {
-      requirementsAreInvalid = true;
-      break;
-    }
+    requirementsAreInvalid = immediateContext.substitutionFailed();
   }
 
   copy->rbraceLoc = ast->rbraceLoc;

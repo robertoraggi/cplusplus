@@ -112,8 +112,7 @@ ASTRewriter::ImmediateContextGuard::~ImmediateContextGuard() {
 }
 
 auto ASTRewriter::shouldReportCheckErrors() const -> bool {
-  return immediateContextDepth_ == 0 && !pastingCheckedBody_ &&
-         binder_.reportErrors();
+  return !pastingCheckedBody_ && binder_.reportErrors();
 }
 
 auto ASTRewriter::shouldCaptureBodyErrors() const -> bool {
@@ -294,8 +293,14 @@ auto ASTRewriter::checkConstraintExpression(
   auto function = symbol_cast<FunctionSymbol>(symbol);
   auto trailing = function ? function->trailingRequiresClause() : nullptr;
   if (trailing && trailing->expression == constraint) {
-    reqRewriter.constraintParameters_ =
+    auto parameters =
         unit->control()->newFunctionParametersSymbol(parentScope, {});
+    if (auto type = type_cast<FunctionType>(function->type()))
+      parameters->setCvQualifiers(type->cvQualifiers());
+    parameters->setDeclaresImplicitObjectMemberFunction(
+        function->isImplicitObjectMemberFunction());
+    reqRewriter.constraintParameters_ = parameters;
+    reqRewriter.binder_.setScope(parameters);
   }
 
   return reqRewriter.constraintSatisfaction(constraint);
@@ -380,7 +385,7 @@ auto ASTRewriter::constraintSatisfaction(ExpressionAST* constraint)
   if (invalid || !substituted) return false;
   if (isDependent(unit_, substituted)) return std::nullopt;
 
-  auto interp = ASTInterpreter{unit_};
+  auto interp = ASTInterpreter{unit_, binder_.scope()};
   auto value = interp.evaluate(substituted);
   if (!value.has_value()) return false;
   return interp.toBool(*value).value_or(false);
@@ -390,15 +395,10 @@ auto ASTRewriter::foldExpandedConstraintSatisfaction(ExpressionAST* pattern,
                                                      SourceLocation ellipsisLoc,
                                                      TokenKind op)
     -> std::optional<bool> {
-  std::optional<int> size;
-  bool invalid = false;
-  {
-    ImmediateContextGuard immediateContext{*this};
-    substituteNamedParameters(pattern);
-    size = packExpansionSize(pattern, ellipsisLoc);
-    invalid = immediateContext.substitutionFailed();
-  }
-  if (invalid) return false;
+  ImmediateContextGuard immediateContext{*this};
+  substituteNamedParameters(pattern);
+  auto size = packExpansionSize(pattern, ellipsisLoc);
+  if (immediateContext.substitutionFailed()) return false;
   if (!size) return std::nullopt;
 
   auto operation = ConstraintOperation::of(op);

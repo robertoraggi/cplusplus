@@ -420,8 +420,10 @@ auto DeclSpecs::Visitor::templateTypeParameterSpecialization(
   if (!templateParameter) return nullptr;
   auto templateId = ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId);
   if (!templateId) return nullptr;
+  auto unit = specs.translationUnit();
   auto templateArguments = Substitution::writtenTemplateArguments(
-      specs.translationUnit(), templateId->templateArgumentList);
+      unit, TemplateArguments{unit}.complete(templateParameter,
+                                             templateId->templateArgumentList));
   if (!templateArguments) return nullptr;
   return control()->getTemplateTypeParameterSpecializationType(
       specs.translationUnit(),
@@ -488,7 +490,16 @@ void DeclSpecs::Visitor::operator()(PackIndexTypeSpecifierAST* ast) {
 
 void DeclSpecs::Visitor::operator()(ElaboratedTypeSpecifierAST* ast) {
   specs.typeSpecifier_ = ast;
-  if (ast->symbol) specs.type_ = ast->symbol->type();
+
+  if (ast->symbol) {
+    specs.type_ = ast->symbol->type();
+    return;
+  }
+
+  if (!isDependent(specs.translationUnit(), ast->nestedNameSpecifier)) return;
+
+  specs.type_ = control()->getUnresolvedNameType(
+      specs.translationUnit(), ast->nestedNameSpecifier, ast->unqualifiedId);
 }
 
 void DeclSpecs::Visitor::operator()(DecltypeAutoSpecifierAST* ast) {
