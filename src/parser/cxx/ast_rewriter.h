@@ -416,6 +416,22 @@ class [[nodiscard]] ASTRewriter {
 
   [[nodiscard]] auto shouldStopSubstitution() const -> bool;
 
+  class TemplateLevelGuard {
+   public:
+    TemplateLevelGuard(ASTRewriter& rewrite, int depth,
+                       std::vector<TemplateArgument> arguments);
+    ~TemplateLevelGuard();
+
+    TemplateLevelGuard(const TemplateLevelGuard&) = delete;
+    auto operator=(const TemplateLevelGuard&) -> TemplateLevelGuard& = delete;
+
+   private:
+    ASTRewriter& rewrite_;
+    int depth_;
+    std::vector<TemplateArgument> arguments_;
+    List<TemplateArgumentAST*>* writtenArguments_;
+  };
+
   class ImmediateContextGuard {
    public:
     explicit ImmediateContextGuard(ASTRewriter& rewrite);
@@ -528,6 +544,14 @@ class [[nodiscard]] ASTRewriter {
   auto templateArgument(TemplateArgumentAST* ast) -> TemplateArgumentAST*;
   [[nodiscard]] auto rewriteTemplateArgumentList(
       List<TemplateArgumentAST*>* source) -> List<TemplateArgumentAST*>*;
+  [[nodiscard]] auto typeArgumentSymbol(TypeIdAST* typeId) const -> Symbol*;
+  [[nodiscard]] auto remapTypeName(Symbol* symbol) -> Symbol*;
+  [[nodiscard]] auto writtenTemplateArguments(
+      List<TemplateArgumentAST*>* templateArgumentList) const
+      -> std::optional<std::vector<TemplateArgument>>;
+  void appendDefaultTemplateArguments(
+      TemplateTypeParameterSymbol* templateParameter,
+      List<TemplateArgumentAST*>*& templateArgumentList);
   [[nodiscard]] auto expandPackArgument(
       TemplateArgumentAST* argument, ListAppender<TemplateArgumentAST>& append)
       -> bool;

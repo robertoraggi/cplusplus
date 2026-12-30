@@ -104,15 +104,16 @@ struct ParameterShape {
   return true;
 }
 
-[[nodiscard]] auto hasDefaultsFrom(Symbol* templateSymbol, std::size_t position)
-    -> bool {
-  auto declaration = template_declaration_of(templateSymbol);
-  if (!declaration) return false;
-  auto shapes = parameterShapes(declaration->templateParameterList);
-  for (std::size_t index = position; index < shapes.size(); ++index) {
-    if (!shapes[index].hasDefault && !shapes[index].isPack) return false;
+[[nodiscard]] auto defaultedFrom(List<TemplateParameterAST*>* parameters)
+    -> std::size_t {
+  std::size_t position = 0;
+  std::size_t index = 0;
+  for (auto parameter : ListView{parameters}) {
+    ++index;
+    if (isPackParameter(parameter)) continue;
+    if (!hasDefaultTemplateArgument(parameter)) position = index;
   }
-  return true;
+  return position;
 }
 
 enum class ArgumentKind { kType, kValue, kTemplate, kPack };
@@ -198,9 +199,9 @@ struct SymbolArgumentKind {
   return valuePattern(expansion->expression);
 }
 
-[[nodiscard]] auto templateParameterNamedBy(TypeIdAST* typeId)
+[[nodiscard]] auto templateParameterExpandedBy(TypeIdAST* typeId)
     -> TemplateTypeParameterSymbol* {
-  if (!typeId) return nullptr;
+  if (!isPackExpansion(typeId)) return nullptr;
   for (auto specifier : ListView{typeId->typeSpecifierList}) {
     auto named = ast_cast<NamedTypeSpecifierAST>(specifier);
     if (!named) continue;
@@ -213,7 +214,7 @@ struct SymbolArgumentKind {
     -> std::optional<TemplateArgument> {
   auto alias = symbol_cast<TypeAliasSymbol>(argumentSymbol(argument));
   if (!alias) return std::nullopt;
-  auto parameter = templateParameterNamedBy(alias->expansionTypeId());
+  auto parameter = templateParameterExpandedBy(alias->writtenTypeId());
   if (!parameter) return std::nullopt;
   return TemplateArgument{static_cast<Symbol*>(parameter)};
 }
@@ -598,10 +599,13 @@ struct TypeDeduction::DeduceType {
 };
 
 TypeDeduction::TypeDeduction(TranslationUnit* unit,
-                             TemplateDeclarationAST* templateDeclaration)
+                             TemplateDeclarationAST* templateDeclaration,
+                             TemplateDeclarationAST* argumentTemplate)
     : unit_(unit),
+      argumentTemplate_(argumentTemplate),
       parameters_(unit->control()->scratchMemory()),
       deduced_(unit->control()->scratchMemory()),
+      correspondingTypes_(unit->control()->scratchMemory()),
       specified_(unit->control()->scratchMemory()),
       packPrefixes_(unit->control()->scratchMemory()) {
   if (templateDeclaration) {
@@ -611,6 +615,16 @@ TypeDeduction::TypeDeduction(TranslationUnit* unit,
   deduced_.assign(parameters_.size(), nullptr);
   specified_.assign(parameters_.size(), false);
   packPrefixes_.assign(parameters_.size(), nullptr);
+}
+
+auto TypeDeduction::Specificity::compare(const Specificity& other) const
+    -> int {
+  if (isAtLeastAsSpecialized != other.isAtLeastAsSpecialized)
+    return isAtLeastAsSpecialized ? 1 : -1;
+  if (!isAtLeastAsSpecialized) return 0;
+  if (ignoredPackExpansion != other.ignoredPackExpansion)
+    return other.ignoredPackExpansion ? 1 : -1;
+  return 0;
 }
 
 auto TypeDeduction::control() const -> Control* { return unit_->control(); }
@@ -739,7 +753,17 @@ auto TypeDeduction::deduce(std::span<const TemplateArgument> P,
     }
   }
 
-  return patterns.size() == arguments.size();
+  return patterns.size() == arguments.size() ||
+         ignorePackExpansion(std::span{arguments}.subspan(patterns.size()));
+}
+
+auto TypeDeduction::ignorePackExpansion(
+    std::span<const TemplateArgument> arguments) -> bool {
+  if (!argumentTemplate_) return false;
+  if (arguments.size() != 1) return false;
+  if (!isPackExpansion(arguments.front())) return false;
+  ignoredPackExpansion_ = true;
+  return true;
 }
 
 auto TypeDeduction::beginExpansion(const TemplateArgument& pattern)
@@ -1023,17 +1047,55 @@ auto TypeDeduction::deduceTemplateName(int slot, Symbol* templateSymbol)
   return record(slot, templateSymbol);
 }
 
+auto TypeDeduction::isVariadicArgument(
+    const TemplateTypeParameterType* argument) const -> bool {
+  for (auto parameter : ListView{argumentTemplate_->templateParameterList}) {
+    if (parameter->depth != argument->depth()) continue;
+    if (parameter->index != argument->index()) continue;
+    auto templateParameter = ast_cast<TemplateTypeParameterAST>(parameter);
+    return templateParameter &&
+           std::ranges::any_of(
+               ListView{templateParameter->templateParameterList},
+               isPackParameter);
+  }
+  return false;
+}
+
+auto TypeDeduction::specializationOf(const Type* type) const
+    -> std::optional<Specialization> {
+  if (auto classType = type_cast<ClassType>(type)) {
+    auto templateSymbol = class_template_of(classType->symbol());
+    if (!templateSymbol) return std::nullopt;
+    Specialization result{
+        .templateSymbol = templateSymbol,
+        .arguments = class_template_arguments(unit_, classType->symbol())};
+    if (auto declaration = template_declaration_of(templateSymbol))
+      result.omissibleFrom = defaultedFrom(declaration->templateParameterList);
+    return result;
+  }
+
+  auto specialization =
+      type_cast<TemplateTypeParameterSpecializationType>(type);
+  if (!specialization) return std::nullopt;
+
+  auto parameter = specialization->templateParameter();
+  Specialization result{.templateSymbol = typeArgument(parameter),
+                        .arguments = specialization->templateArguments()};
+  if (argumentTemplate_ && !isVariadicArgument(parameter))
+    result.omissibleFrom = 0;
+  return result;
+}
+
 auto TypeDeduction::deduceSpecializationArguments(
-    std::span<const TemplateArgument> P, Symbol* templateSymbol,
-    std::span<const TemplateArgument> A) -> bool {
+    std::span<const TemplateArgument> P, const Specialization& A) -> bool {
   auto patterns = expand_template_arguments(P);
-  auto arguments = expand_template_arguments(A);
+  auto arguments = expand_template_arguments(A.arguments);
 
   const auto expandsTail =
       !patterns.empty() && isPackExpansion(patterns.back());
+  const auto omitsTail = A.omissibleFrom && patterns.size() >= *A.omissibleFrom;
 
-  if (!expandsTail && patterns.size() < arguments.size() &&
-      hasDefaultsFrom(templateSymbol, patterns.size())) {
+  if (!expandsTail && omitsTail && patterns.size() < arguments.size()) {
     arguments.resize(patterns.size());
     (void)skipNonDeducedContext();
   }
@@ -1060,30 +1122,17 @@ auto TypeDeduction::deduceClassSpecialization(const ClassType* P, const Type* A)
 
 auto TypeDeduction::deduceTemplateParameterSpecialization(
     const TemplateTypeParameterSpecializationType* P, const Type* A) -> bool {
-  Symbol* templateSymbol = nullptr;
-  std::vector<TemplateArgument> arguments;
-
-  if (auto classType = type_cast<ClassType>(A)) {
-    templateSymbol = class_template_of(classType->symbol());
-    if (!templateSymbol) return false;
-    arguments = class_template_arguments(unit_, classType->symbol());
-  } else if (auto specialization =
-                 type_cast<TemplateTypeParameterSpecializationType>(A)) {
-    templateSymbol = typeArgument(specialization->templateParameter());
-    arguments = specialization->templateArguments();
-  } else {
-    return false;
-  }
+  auto specialization = specializationOf(A);
+  if (!specialization) return false;
 
   auto slot = slotOf(P->templateParameter());
   if (slot < 0) {
     (void)skipNonDeducedContext();
-  } else if (!deduceTemplateName(slot, templateSymbol)) {
+  } else if (!deduceTemplateName(slot, specialization->templateSymbol)) {
     return false;
   }
 
-  return deduceSpecializationArguments(P->templateArguments(), templateSymbol,
-                                       arguments);
+  return deduceSpecializationArguments(P->templateArguments(), *specialization);
 }
 
 auto TypeDeduction::deduceNonTypeParameter(NonTypeParameterSymbol* parameter,
@@ -1117,7 +1166,14 @@ auto TypeDeduction::deduceTemplateArgumentValue(
   if (slot >= 0 && isSpecified(slot)) return matchesSpecifiedArgument(slot, A);
   if (!deduceNonTypeParameter(parameter, A)) return false;
   if (slot < 0) return true;
-  return hasCorrespondingParameterType(parameter, A);
+  if (!hasCorrespondingParameterType(parameter, A)) return false;
+  auto type = valueType(A);
+  if (type && isDependent(unit_, parameter->objectType()) &&
+      !isDependent(unit_, type)) {
+    correspondingTypes_.resize(parameters_.size());
+    correspondingTypes_[slot] = type;
+  }
+  return true;
 }
 
 auto TypeDeduction::isSpecified(int slot) const -> bool {
@@ -1163,7 +1219,7 @@ auto TypeDeduction::deduceValue(const TemplateArgument& P,
     return skipNonDeducedContext();
   }
   auto value = template_argument_value(A);
-  return value && *value == *patternValue;
+  return value && equivalent_values(*value, *patternValue);
 }
 
 auto TypeDeduction::templateArguments() const

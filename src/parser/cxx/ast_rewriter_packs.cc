@@ -158,6 +158,24 @@ void ASTRewriter::addEnclosingTemplateArguments(
   enclosingTemplateArguments_.insert_or_assign(depth, std::move(arguments));
 }
 
+ASTRewriter::TemplateLevelGuard::TemplateLevelGuard(
+    ASTRewriter& rewrite, int depth, std::vector<TemplateArgument> arguments)
+    : rewrite_(rewrite),
+      depth_(std::exchange(rewrite.depth_, depth)),
+      arguments_(
+          std::exchange(rewrite.templateArguments_, std::move(arguments))),
+      writtenArguments_(
+          std::exchange(rewrite.writtenTemplateArgumentList_, nullptr)) {
+  rewrite_.addEnclosingTemplateArguments(depth_, arguments_);
+}
+
+ASTRewriter::TemplateLevelGuard::~TemplateLevelGuard() {
+  rewrite_.enclosingTemplateArguments_.erase(depth_);
+  rewrite_.depth_ = depth_;
+  rewrite_.templateArguments_ = std::move(arguments_);
+  rewrite_.writtenTemplateArgumentList_ = writtenArguments_;
+}
+
 void ASTRewriter::inheritEnclosingTemplateArguments(Symbol* symbol) {
   for (auto scope = symbol; scope; scope = scope->parent()) {
     auto classSymbol = symbol_cast<ClassSymbol>(scope);

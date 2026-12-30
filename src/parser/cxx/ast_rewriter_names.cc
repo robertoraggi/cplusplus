@@ -28,6 +28,7 @@
 #include <cxx/dependent_types.h>
 #include <cxx/name_lookup.h>
 #include <cxx/names.h>
+#include <cxx/substitution.h>
 #include <cxx/symbols.h>
 #include <cxx/translation_unit.h>
 #include <cxx/type_traits.h>
@@ -241,6 +242,72 @@ auto ASTRewriter::rewriteTemplateArgumentList(
   return result;
 }
 
+auto ASTRewriter::typeArgumentSymbol(TypeIdAST* typeId) const -> Symbol* {
+  if (!isDependent(unit_, typeId))
+    return control()->getTypeArgumentSymbol(typeId->type);
+  auto symbol = control()->newTypeAliasSymbol(nullptr, {});
+  symbol->setType(typeId->type);
+  symbol->setWrittenTypeId(typeId);
+  return symbol;
+}
+
+auto ASTRewriter::remapTypeName(Symbol* symbol) -> Symbol* {
+  auto alias = symbol_cast<TypeAliasSymbol>(symbol);
+  if (!alias || !alias->writtenTypeId()) return remapSymbol(symbol);
+  if (isPackExpansion(alias->writtenTypeId())) return remapSymbol(symbol);
+  auto substituted = typeId(alias->writtenTypeId());
+  if (!substituted || !substituted->type) return nullptr;
+  return typeArgumentSymbol(substituted);
+}
+
+auto ASTRewriter::writtenTemplateArguments(
+    List<TemplateArgumentAST*>* templateArgumentList) const
+    -> std::optional<std::vector<TemplateArgument>> {
+  auto arguments =
+      Substitution::writtenTemplateArguments(unit_, templateArgumentList);
+  if (!arguments) return std::nullopt;
+
+  for (auto [node, argument] :
+       std::views::zip(ListView{templateArgumentList}, *arguments)) {
+    auto typeArgument = ast_cast<TypeTemplateArgumentAST>(node);
+    if (!typeArgument) continue;
+    auto typeId = typeArgument->typeId;
+    auto symbol = std::get_if<Symbol*>(&argument);
+    if (!symbol || *symbol != control()->getTypeArgumentSymbol(typeId->type))
+      continue;
+    argument = typeArgumentSymbol(typeId);
+  }
+
+  return arguments;
+}
+
+void ASTRewriter::appendDefaultTemplateArguments(
+    TemplateTypeParameterSymbol* templateParameter,
+    List<TemplateArgumentAST*>*& templateArgumentList) {
+  if (!templateParameter) return;
+  auto head = TemplateHead::of(templateParameter);
+  if (!head) return;
+
+  const auto argc = TemplateArguments::count(templateArgumentList);
+  auto tail = &templateArgumentList;
+  while (*tail) tail = &(*tail)->next;
+
+  for (auto parameter : ListView{head->parameters} | std::views::drop(argc)) {
+    if (isPackParameter(parameter)) return;
+
+    auto argument = TemplateArguments{unit_}.writtenDefault(parameter);
+    if (!argument) return;
+
+    auto arguments = writtenTemplateArguments(templateArgumentList);
+    if (!arguments) return;
+
+    auto _ = TemplateLevelGuard{*this, head->depth, std::move(*arguments)};
+    *tail = make_list_node<TemplateArgumentAST>(arena(),
+                                                templateArgument(argument));
+    tail = &(*tail)->next;
+  }
+}
+
 auto ASTRewriter::expandPackArgument(TemplateArgumentAST* argument,
                                      ListAppender<TemplateArgumentAST>& append)
     -> bool {
@@ -301,6 +368,11 @@ auto ASTRewriter::UnqualifiedIdVisitor::operator()(SimpleTemplateIdAST* ast)
 
   copy->templateArgumentList =
       rewrite.rewriteTemplateArgumentList(ast->templateArgumentList);
+
+  if (!TemplateArguments::hasPackExpansion(ast->templateArgumentList))
+    rewrite.appendDefaultTemplateArguments(
+        symbol_cast<TemplateTypeParameterSymbol>(ast->symbol),
+        copy->templateArgumentList);
 
   copy->greaterLoc = ast->greaterLoc;
   copy->identifier = ast->identifier;
@@ -394,7 +466,7 @@ auto ASTRewriter::NestedNameSpecifierVisitor::operator()(
     }
   } else if (copy->symbol && copy->symbol->type() &&
              isDependent(rewrite.unit_, copy->symbol->type())) {
-    auto remapped = rewrite.remapSymbol(copy->symbol);
+    auto remapped = rewrite.remapTypeName(copy->symbol);
     if (remapped != copy->symbol) {
       if (auto scope = binder()->resolveNestedNameSpecifier(remapped)) {
         copy->symbol = scope;

@@ -2246,14 +2246,14 @@ class TypeAliasSymbol final
   explicit TypeAliasSymbol(ScopeSymbol* enclosingScope);
   ~TypeAliasSymbol() override;
 
-  [[nodiscard]] auto expansionTypeId() const -> TypeIdAST* {
-    return expansionTypeId_;
+  [[nodiscard]] auto writtenTypeId() const -> TypeIdAST* {
+    return writtenTypeId_;
   }
 
-  void setExpansionTypeId(TypeIdAST* typeId) { expansionTypeId_ = typeId; }
+  void setWrittenTypeId(TypeIdAST* typeId) { writtenTypeId_ = typeId; }
 
  private:
-  TypeIdAST* expansionTypeId_ = nullptr;
+  TypeIdAST* writtenTypeId_ = nullptr;
 };
 
 class VariableSymbol final
@@ -2608,6 +2608,17 @@ class TemplateTypeParameterSymbol final : public Symbol,
 
   explicit TemplateTypeParameterSymbol(ScopeSymbol* enclosingScope);
   ~TemplateTypeParameterSymbol() override;
+
+  [[nodiscard]] auto declaration() const -> TemplateTypeParameterAST* {
+    return declaration_;
+  }
+
+  void setDeclaration(TemplateTypeParameterAST* declaration) {
+    declaration_ = declaration;
+  }
+
+ private:
+  TemplateTypeParameterAST* declaration_ = nullptr;
 };
 
 class ConstraintTypeParameterSymbol final

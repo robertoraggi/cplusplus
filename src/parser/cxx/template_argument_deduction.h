@@ -166,6 +166,8 @@ class TemplateArgumentDeduction {
       -> std::optional<std::vector<TemplateArgument>>;
 
   [[nodiscard]] auto nonTypeParameterType(int slot) const -> const Type*;
+  [[nodiscard]] auto hasCorrespondingParameterType(
+      int slot, List<TemplateArgumentAST*>* argumentsSoFar) const -> bool;
 
   [[nodiscard]] auto valueSymbol(Symbol* value, const Type* valueType) const
       -> Symbol*;

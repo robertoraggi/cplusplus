@@ -9072,14 +9072,7 @@ auto Parser::parse_initializer_list(List<ExpressionAST*>*& yyast,
 
   if (!expression) return false;
 
-  SourceLocation ellipsisLoc;
-
-  if (match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc)) {
-    auto pack = PackExpansionExpressionAST::create(pool_);
-    pack->expression = expression;
-    pack->ellipsisLoc = ellipsisLoc;
-    expression = pack;
-  }
+  parse_pack_expansion(expression);
 
   *it = make_list_node(pool_, expression);
   it = &(*it)->next;
@@ -9105,20 +9098,27 @@ auto Parser::parse_initializer_list(List<ExpressionAST*>*& yyast,
 
     if (!expression) return false;
 
-    SourceLocation ellipsisLoc;
-
-    if (match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc)) {
-      auto pack = PackExpansionExpressionAST::create(pool_);
-      pack->expression = expression;
-      pack->ellipsisLoc = ellipsisLoc;
-      expression = pack;
-    }
+    parse_pack_expansion(expression);
 
     *it = make_list_node(pool_, expression);
     it = &(*it)->next;
   }
 
   return true;
+}
+
+void Parser::parse_pack_expansion(ExpressionAST*& yyast) {
+  SourceLocation ellipsisLoc;
+  if (!match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc)) return;
+
+  auto ast = PackExpansionExpressionAST::create(pool_);
+  ast->expression = yyast;
+  ast->ellipsisLoc = ellipsisLoc;
+  if (yyast) {
+    ast->type = yyast->type;
+    ast->valueCategory = yyast->valueCategory;
+  }
+  yyast = ast;
 }
 
 auto Parser::lookat_designator() -> bool {
@@ -11533,6 +11533,13 @@ auto Parser::parse_member_declarator(InitDeclaratorAST*& yyast,
   auto abbreviatedHead = takeAbbreviatedTemplateHead(decl);
   if (abbreviatedHead) setScope(abbreviatedHead->symbol);
 
+  auto functionDeclarator =
+      isCxx() ? getFunctionPrototype(declarator) : nullptr;
+  if (functionDeclarator) {
+    (void)parse_trailing_requires_clause(functionDeclarator,
+                                         decl.trailingRequiresClause);
+  }
+
   auto symbol = binder_.declareMemberSymbol(declarator, decl);
   checkTemplateParameterRebinding(decl, symbol);
 
@@ -11547,39 +11554,30 @@ auto Parser::parse_member_declarator(InitDeclaratorAST*& yyast,
   yyast = ast;
 
   ast->declarator = declarator;
+  ast->requiresClause = decl.trailingRequiresClause;
   ast->symbol = symbol;
 
   if (isCxx()) {
-    if (auto functionDeclarator = getFunctionPrototype(declarator)) {
-      RequiresClauseAST* requiresClause = nullptr;
+    if (functionDeclarator) {
+      if (ast->requiresClause) return true;
 
-      if (parse_trailing_requires_clause(functionDeclarator, requiresClause)) {
-        ast->requiresClause = requiresClause;
+      parse_virt_specifier_seq(functionDeclarator);
+
+      List<AttributeSpecifierAST*>* trailingAttributes = nullptr;
+      parse_optional_attribute_specifier_seq(trailingAttributes);
+      appendAttributes(functionDeclarator->attributeList, trailingAttributes);
+
+      SourceLocation equalLoc;
+      SourceLocation zeroLoc;
+
+      const auto isPure = parse_pure_specifier(equalLoc, zeroLoc);
+
+      functionDeclarator->isPure = isPure;
+
+      if (isPure) {
         if (auto funcSym = symbol_cast<FunctionSymbol>(symbol)) {
-          funcSym->setTrailingRequiresClause(requiresClause);
-          binder_.checkTrailingRequiresClauseIsTemplated(
-              funcSym, decl.specs.templateHead);
-          binder_.checkVirtualFunctionRequiresClause(funcSym);
-        }
-      } else {
-        parse_virt_specifier_seq(functionDeclarator);
-
-        List<AttributeSpecifierAST*>* trailingAttributes = nullptr;
-        parse_optional_attribute_specifier_seq(trailingAttributes);
-        appendAttributes(functionDeclarator->attributeList, trailingAttributes);
-
-        SourceLocation equalLoc;
-        SourceLocation zeroLoc;
-
-        const auto isPure = parse_pure_specifier(equalLoc, zeroLoc);
-
-        functionDeclarator->isPure = isPure;
-
-        if (isPure) {
-          if (auto funcSym = symbol_cast<FunctionSymbol>(symbol)) {
-            funcSym->setPure(true);
-            funcSym->setVirtual(true);
-          }
+          funcSym->setPure(true);
+          funcSym->setVirtual(true);
         }
       }
 
@@ -12876,13 +12874,7 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
 
     lookahead.commit();
 
-    if (SourceLocation ellipsisLoc;
-        match(TokenKind::T_DOT_DOT_DOT, ellipsisLoc)) {
-      auto pack = PackExpansionExpressionAST::create(pool_);
-      pack->expression = expression;
-      pack->ellipsisLoc = ellipsisLoc;
-      expression = pack;
-    }
+    parse_pack_expansion(expression);
 
     auto ast = ExpressionTemplateArgumentAST::create(pool_);
     yyast = ast;

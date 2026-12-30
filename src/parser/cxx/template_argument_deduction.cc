@@ -604,10 +604,28 @@ auto TemplateArgumentDeduction::nonTypeParameterType(int slot) const
   if (containsPlaceholderType(declaredType)) return nullptr;
 
   auto typeSlot = deduction_->slotOf(declaredType);
-  if (typeSlot < 0) return declaredType;
+  if (typeSlot < 0)
+    return isDependent(unit_, declaredType) ? nullptr : declaredType;
 
   auto deduced = deduction_->deduced(typeSlot);
   return deduced ? deduced->type() : nullptr;
+}
+
+auto TemplateArgumentDeduction::hasCorrespondingParameterType(
+    int slot, List<TemplateArgumentAST*>* argumentsSoFar) const -> bool {
+  auto correspondingType = deduction_->correspondingParameterType(slot);
+  if (!correspondingType || !argumentsSoFar) return true;
+
+  SilentDiagnosticsScope silent{unit_};
+  auto substitution =
+      Substitution::makePartial(unit_, templateDecl_, argumentsSoFar);
+  if (!substitution || substitution->hadError()) return false;
+
+  auto type = substitution->substitutedNonTypeParameterType(
+      ast_cast<NonTypeTemplateParameterAST>(deduction_->parameter(slot)));
+  if (!type) return false;
+  if (!*type || isDependent(unit_, *type)) return true;
+  return traits.is_same(*type, traits.remove_cv(correspondingType));
 }
 
 auto TemplateArgumentDeduction::valueSymbol(Symbol* value,
@@ -672,14 +690,15 @@ auto TemplateArgumentDeduction::deducedArgument(
     if (!hasDefaultTemplateArgument(parameter)) return nullptr;
     auto deducedSoFar = collectDeducedSoFar(argumentsSoFar);
     if (!deducedSoFar) return nullptr;
-    return TemplateArguments{unit_}.defaultArgument(templateDecl_, parameter,
-                                                    *deducedSoFar);
+    return TemplateArguments{unit_}.defaultArgument(
+        TemplateHead::of(templateDecl_), parameter, *deducedSoFar);
   }
 
   if (isTemplateTemplateParameter(parameter))
     return TemplateArguments{unit_}.templateName(deduced);
 
   if (ast_cast<NonTypeTemplateParameterAST>(parameter)) {
+    if (!hasCorrespondingParameterType(slot, argumentsSoFar)) return nullptr;
     auto valueType = nonTypeParameterType(slot);
     auto value = valueSymbol(deduced, valueType);
     if (!value) return nullptr;

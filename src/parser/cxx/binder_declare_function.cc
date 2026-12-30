@@ -630,6 +630,7 @@ auto Binder::DeclareFunction::specializedPrimaryTemplates() const
 
   auto consider = [&](FunctionSymbol* function) {
     if (function->canonical() == canonical) return;
+    if (!bindsName(function)) return;
     auto templateDeclaration = function->templateDeclaration();
     if (!templateDeclaration || !templateDeclaration->templateParameterList)
       return;

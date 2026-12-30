@@ -777,6 +777,7 @@ class Parser final {
                                             const ExprContext& ctx) -> bool;
   [[nodiscard]] auto parse_designated_initializer_clause(
       DesignatedInitializerClauseAST*& yyast) -> bool;
+  void parse_pack_expansion(ExpressionAST*& yyast);
   [[nodiscard]] auto lookat_designator() -> bool;
   [[nodiscard]] auto lookat_array_designator() const -> bool;
   [[nodiscard]] auto lookat_first_capture() const -> bool;

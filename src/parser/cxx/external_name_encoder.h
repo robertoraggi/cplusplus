@@ -110,6 +110,7 @@ class ExternalNameEncoder {
   void encodeType(const Type* type);
   [[nodiscard]] auto encodeDependentName(NestedNameSpecifierAST* nns,
                                          UnqualifiedIdAST* id) -> bool;
+  [[nodiscard]] auto encodeDependentTemplateId(UnqualifiedIdAST* id) -> bool;
   [[nodiscard]] auto encodeUnresolvedQualifierLevels(
       NestedNameSpecifierAST* nns, NestedNameSpecifierAST* root) -> bool;
   void encodeSourceName(const Identifier* identifier);

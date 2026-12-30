@@ -412,6 +412,8 @@ class Binder {
   void bind(ElaboratedTypeSpecifierAST* ast, DeclSpecs& declSpecs,
             bool isDeclaration, Symbol* unqualifiedCandidate = nullptr);
 
+  void bindDeferredElaboratedType(ElaboratedTypeSpecifierAST* ast);
+
   void bind(ClassSpecifierAST* ast, DeclSpecs& declSpecs);
 
   struct DeferredMemberContexts {
@@ -651,6 +653,9 @@ class Binder {
       -> Symbol*;
   [[nodiscard]] auto findsNoQualifiedType(ElaboratedTypeSpecifierAST* ast) const
       -> bool;
+  [[nodiscard]] auto defersElaboratedType(ElaboratedTypeSpecifierAST* ast,
+                                          const DeclSpecs& declSpecs,
+                                          bool isDeclaration) const -> bool;
   [[nodiscard]] auto declaresQualifiedElaboratedType(
       ElaboratedTypeSpecifierAST* ast, const DeclSpecs& declSpecs,
       bool isDeclaration) const -> bool;

@@ -3370,9 +3370,9 @@ auto ASTInterpreter::ExpressionVisitor::operator()(LeftFoldExpressionAST* ast)
 
 auto ASTInterpreter::ExpressionVisitor::operator()(RequiresExpressionAST* ast)
     -> ExpressionResult {
-  auto scope = ast->parameterDeclarationClause
-                   ? ast->parameterDeclarationClause->functionParametersSymbol
-                   : nullptr;
+  auto scope = interp.evaluationScope_;
+  if (ast->parameterDeclarationClause)
+    scope = ast->parameterDeclarationClause->functionParametersSymbol;
 
   for (auto node : ListView{ast->requirementList}) {
     auto satisfied = interp.isRequirementSatisfied(node, scope);

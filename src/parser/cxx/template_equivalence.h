@@ -48,6 +48,9 @@ class TemplateEquivalence {
                       ParameterCorrespondence correspondence)
       : unit_(unit), correspondence_(correspondence) {}
 
+  [[nodiscard]] static auto hash(const Type* type) -> std::size_t;
+  [[nodiscard]] static auto hash(ExpressionAST* expression) -> std::size_t;
+
   [[nodiscard]] auto same(const ExceptionSpecification& a,
                           const ExceptionSpecification& b) const -> bool;
   [[nodiscard]] auto same(const Type* a, const Type* b) const -> bool;
@@ -90,6 +93,7 @@ class TemplateEquivalence {
       -> TemplateDeclarationAST*;
 
  private:
+  class Hasher;
   struct SameExpression;
   struct SameUnqualifiedId;
   struct SameRequirement;

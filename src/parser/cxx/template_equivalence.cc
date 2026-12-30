@@ -139,6 +139,199 @@ struct WrittenTemplateArguments {
 
 }  // namespace
 
+class TemplateEquivalence::Hasher {
+ public:
+  [[nodiscard]] auto value() const -> std::size_t { return seed_; }
+
+  void addType(const Type* type) {
+    if (!type) return;
+    if (auto parameter = getTypeParamInfo(type)) {
+      hash_combine(seed_, parameter->depth);
+      hash_combine(seed_, parameter->index);
+      return;
+    }
+    hash_combine(seed_, type->kind());
+    visit(*this, type);
+  }
+
+  void addExpression(ExpressionAST* expression) {
+    expression = writtenExpression(expression);
+    if (!expression) return;
+    hash_combine(seed_, expression->kind());
+    visit(*this, expression);
+  }
+
+  void operator()(const QualType* type) {
+    hash_combine(seed_, type->cvQualifiers());
+    addType(type->elementType());
+  }
+
+  void operator()(const PointerType* type) { addType(type->elementType()); }
+
+  void operator()(const LvalueReferenceType* type) {
+    addType(type->elementType());
+  }
+
+  void operator()(const RvalueReferenceType* type) {
+    addType(type->elementType());
+  }
+
+  void operator()(const BoundedArrayType* type) {
+    hash_combine(seed_, type->size());
+    addType(type->elementType());
+  }
+
+  void operator()(const UnboundedArrayType* type) {
+    addType(type->elementType());
+  }
+
+  void operator()(const PackExpansionType* type) { addType(type->pattern()); }
+
+  void operator()(const FunctionType* type) {
+    hash_combine(seed_, type->parameterTypes().size());
+    addType(type->returnType());
+  }
+
+  void operator()(const ClassType* type) {
+    hash_combine(seed_, type->symbol()->name());
+  }
+
+  void operator()(const DecltypeType* type) {
+    addExpression(type->expression());
+  }
+
+  void operator()(const UnresolvedNameType* type) {
+    addName(type->unqualifiedId());
+    addQualifier(type->nestedNameSpecifier());
+  }
+
+  void operator()(const UnresolvedBuiltinType* type) {
+    hash_combine(seed_, type->builtinKind());
+    addTypeId(type->typeId());
+  }
+
+  void operator()(const Type* type) {
+    if (type->isComparedByIdentity()) hash_combine(seed_, type);
+  }
+
+  void operator()(NameIdAST* ast) { hash_combine(seed_, ast->identifier); }
+
+  void operator()(SimpleTemplateIdAST* ast) {
+    hash_combine(seed_, ast->identifier);
+  }
+
+  void operator()(OperatorFunctionIdAST* ast) { hash_combine(seed_, ast->op); }
+
+  void operator()(OperatorFunctionTemplateIdAST* ast) {
+    addName(ast->operatorFunctionId);
+  }
+
+  void operator()(UnqualifiedIdAST*) {}
+
+  void operator()(TemplateNestedNameSpecifierAST* ast) {
+    auto templateId = ast->templateId;
+    if (!templateId) return;
+    if (templateId->symbol) {
+      hash_combine(seed_, templateId->symbol->canonical()->name());
+      return;
+    }
+    addName(templateId);
+    addArguments(templateId->templateArgumentList);
+    addQualifier(ast->nestedNameSpecifier);
+  }
+
+  void operator()(SimpleNestedNameSpecifierAST* ast) {
+    if (!ast->symbol) return;
+    auto type = unqualified_type(ast->symbol->type());
+    if (getTypeParamInfo(type)) addType(type);
+    if (auto classType = type_cast<ClassType>(type)) (*this)(classType);
+  }
+
+  void operator()(NestedNameSpecifierAST*) {}
+
+  void operator()(IdExpressionAST* ast) {
+    if (!namesParameter(ast->symbol)) addName(ast->unqualifiedId);
+  }
+
+  void operator()(BoolLiteralExpressionAST* ast) {
+    hash_combine(seed_, ast->isTrue);
+  }
+
+  void operator()(IntLiteralExpressionAST* ast) {
+    if (ast->literal) hash_combine(seed_, ast->literal->integerValue());
+  }
+
+  void operator()(NestedExpressionAST* ast) { addExpression(ast->expression); }
+
+  void operator()(UnaryExpressionAST* ast) {
+    hash_combine(seed_, ast->op);
+    addExpression(ast->expression);
+  }
+
+  void operator()(BinaryExpressionAST* ast) {
+    hash_combine(seed_, ast->op);
+    addExpression(ast->leftExpression);
+    addExpression(ast->rightExpression);
+  }
+
+  void operator()(CallExpressionAST* ast) {
+    addExpression(ast->baseExpression);
+  }
+
+  void operator()(MemberExpressionAST* ast) {
+    addExpression(ast->baseExpression);
+    addName(ast->unqualifiedId);
+  }
+
+  void operator()(TypeTraitExpressionAST* ast) {
+    hash_combine(seed_, ast->typeTrait);
+    for (auto typeId : ListView{ast->typeIdList}) addTypeId(typeId);
+  }
+
+  void operator()(ExpressionAST*) {}
+
+  void operator()(TypeTemplateArgumentAST* ast) { addTypeId(ast->typeId); }
+
+  void operator()(ExpressionTemplateArgumentAST* ast) {
+    addExpression(ast->expression);
+  }
+
+ private:
+  void addTypeId(TypeIdAST* typeId) {
+    if (typeId) addType(typeId->type);
+  }
+
+  void addName(UnqualifiedIdAST* name) {
+    if (name) visit(*this, name);
+  }
+
+  void addQualifier(NestedNameSpecifierAST* qualifier) {
+    if (qualifier) visit(*this, qualifier);
+  }
+
+  void addArguments(List<TemplateArgumentAST*>* arguments) {
+    for (auto argument : ListView{arguments}) {
+      if (argument) visit(*this, argument);
+    }
+  }
+
+  std::size_t seed_ = 0;
+};
+
+auto TemplateEquivalence::hash(const Type* type) -> std::size_t {
+  if (!type || type->isComparedByIdentity())
+    return std::hash<const Type*>{}(type);
+  Hasher hasher;
+  hasher.addType(type);
+  return hasher.value();
+}
+
+auto TemplateEquivalence::hash(ExpressionAST* expression) -> std::size_t {
+  Hasher hasher;
+  hasher.addExpression(expression);
+  return hasher.value();
+}
+
 auto TemplateEquivalence::same(const ExceptionSpecification& a,
                                const ExceptionSpecification& b) const -> bool {
   if (a.index() != b.index()) return false;
@@ -152,9 +345,8 @@ auto TemplateEquivalence::same(const Type* a, const Type* b) const -> bool {
 
   if (auto lhs = type_cast<UnresolvedNameType>(a)) {
     auto rhs = type_cast<UnresolvedNameType>(b);
-    return rhs &&
-           same(lhs->nestedNameSpecifier(), rhs->nestedNameSpecifier()) &&
-           same(lhs->unqualifiedId(), rhs->unqualifiedId());
+    return rhs && same(lhs->unqualifiedId(), rhs->unqualifiedId()) &&
+           same(lhs->nestedNameSpecifier(), rhs->nestedNameSpecifier());
   }
 
   return corresponds(a, b, correspondence_);
@@ -831,8 +1023,8 @@ auto TemplateEquivalence::same(IdExpressionAST* a, IdExpressionAST* b) const
   if (namesParameter(a->symbol) || namesParameter(b->symbol))
     return sameEntity(a->symbol, b->symbol);
   if (!a->symbol || !b->symbol) {
-    if (!same(a->nestedNameSpecifier, b->nestedNameSpecifier)) return false;
-    return same(a->unqualifiedId, b->unqualifiedId);
+    if (!same(a->unqualifiedId, b->unqualifiedId)) return false;
+    return same(a->nestedNameSpecifier, b->nestedNameSpecifier);
   }
   if (!sameEntity(a->symbol, b->symbol)) return false;
   return same(visit(WrittenTemplateArguments{}, a->unqualifiedId),
@@ -856,8 +1048,14 @@ auto TemplateEquivalence::sameEntity(Symbol* a, Symbol* b) const -> bool {
   auto bTemplateParameter = template_parameter_info(b);
   if (aTemplateParameter || bTemplateParameter) {
     if (!aTemplateParameter || !bTemplateParameter) return false;
-    return correspondingParameters(*aTemplateParameter, *bTemplateParameter,
-                                   correspondence_);
+    if (!correspondingParameters(*aTemplateParameter, *bTemplateParameter,
+                                 correspondence_))
+      return false;
+    auto aConstant = symbol_cast<NonTypeParameterSymbol>(a);
+    auto bConstant = symbol_cast<NonTypeParameterSymbol>(b);
+    if (!aConstant || !bConstant) return !aConstant && !bConstant;
+    return same(unqualified_type(aConstant->objectType()),
+                unqualified_type(bConstant->objectType()));
   }
 
   auto aParameter = symbol_cast<ParameterSymbol>(a);
@@ -956,9 +1154,9 @@ auto TemplateEquivalence::corresponds(
     auto other = type_cast<UnresolvedNameType>(rhs);
     TemplateEquivalence equivalence{unit_, correspondence};
     return other &&
+           equivalence.same(name->unqualifiedId(), other->unqualifiedId()) &&
            equivalence.same(name->nestedNameSpecifier(),
-                            other->nestedNameSpecifier()) &&
-           equivalence.same(name->unqualifiedId(), other->unqualifiedId());
+                            other->nestedNameSpecifier());
   }
 
   if (auto lhsDecltype = type_cast<DecltypeType>(lhs)) {

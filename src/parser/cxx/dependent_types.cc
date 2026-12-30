@@ -288,7 +288,7 @@ struct IsDependent {
 
   [[nodiscard]] auto enclosedInDependentTemplate(
       ScopeSymbol* scope, bool stopAtConcreteSpecialization) -> bool {
-    for (; scope; scope = scope->parent()) {
+    for (; scope && !scope->isNamespace(); scope = scope->parent()) {
       if (auto tparams = symbol_cast<TemplateParametersSymbol>(scope)) {
         if (!tparams->isExplicitTemplateSpecialization()) return true;
       } else if (auto cls = symbol_cast<ClassSymbol>(scope)) {
@@ -629,8 +629,10 @@ struct IsDependent {
     const bool bindsTemplateTemplateParameter =
         !parameter || symbol_cast<TemplateTypeParameterSymbol>(parameter);
 
-    if (bindsTemplateTemplateParameter && template_name_symbol(symbol))
-      return false;
+    if (bindsTemplateTemplateParameter) {
+      if (auto name = template_name_symbol(symbol))
+        return enclosedInDependentTemplate(name->parent(), true);
+    }
 
     if (auto var = symbol_cast<VariableSymbol>(symbol)) {
       if (!var->constValue().has_value()) {
@@ -862,6 +864,14 @@ struct IsDependent {
     return visit(*this, ast);
   }
 
+  [[nodiscard]] auto isDependentTypeName(
+      Symbol* symbol, NestedNameSpecifierAST* nestedNameSpecifier,
+      UnqualifiedIdAST* unqualifiedId) -> bool {
+    if (symbol) return isDependent(symbol->type());
+    return isDependent(nestedNameSpecifier) ||
+           hasDependentTemplateArguments(unqualifiedId);
+  }
+
   // clang-format off
   auto operator()(TypedefSpecifierAST* ast) -> bool { return false; }
   auto operator()(FriendSpecifierAST* ast) -> bool { return false; }
@@ -883,8 +893,12 @@ struct IsDependent {
   auto operator()(SizeTypeSpecifierAST* ast) -> bool { return false; }
   auto operator()(SignTypeSpecifierAST* ast) -> bool { return false; }
   auto operator()(BuiltinTypeSpecifierAST* ast) -> bool { return false; }
-  auto operator()(UnaryBuiltinTypeSpecifierAST* ast) -> bool { return false; }
-  auto operator()(BinaryBuiltinTypeSpecifierAST* ast) -> bool { return false; }
+  auto operator()(UnaryBuiltinTypeSpecifierAST* ast) -> bool {
+    return isDependent(ast->typeId);
+  }
+  auto operator()(BinaryBuiltinTypeSpecifierAST* ast) -> bool {
+    return isDependent(ast->leftTypeId) || isDependent(ast->rightTypeId);
+  }
   auto operator()(IntegralTypeSpecifierAST* ast) -> bool { return false; }
   auto operator()(FloatingPointTypeSpecifierAST* ast) -> bool { return false; }
   auto operator()(ComplexTypeSpecifierAST* ast) -> bool { return false; }
@@ -903,13 +917,20 @@ struct IsDependent {
     return hasDependentTemplateArguments(
         ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId));
   }
-  auto operator()(AtomicTypeSpecifierAST* ast) -> bool { return false; }
+  auto operator()(AtomicTypeSpecifierAST* ast) -> bool {
+    return isDependent(ast->typeId);
+  }
   auto operator()(BitIntTypeSpecifierAST* ast) -> bool {
     return isDependent(ast->sizeExpression);
   }
-  auto operator()(UnderlyingTypeSpecifierAST* ast) -> bool { return false; }
+  auto operator()(UnderlyingTypeSpecifierAST* ast) -> bool {
+    return isDependent(ast->typeId);
+  }
   auto operator()(PackIndexTypeSpecifierAST* ast) -> bool { return true; }
-  auto operator()(ElaboratedTypeSpecifierAST* ast) -> bool { return false; }
+  auto operator()(ElaboratedTypeSpecifierAST* ast) -> bool {
+    return isDependentTypeName(ast->symbol, ast->nestedNameSpecifier,
+                               ast->unqualifiedId);
+  }
   auto operator()(DecltypeAutoSpecifierAST* ast) -> bool { return false; }
 
   auto operator()(DecltypeSpecifierAST* ast) -> bool {
@@ -927,8 +948,13 @@ struct IsDependent {
   auto operator()(OpaqueEnumSpecifierAST* ast) -> bool { return false; }
   auto operator()(EnumSpecifierAST* ast) -> bool { return false; }
   auto operator()(ClassSpecifierAST* ast) -> bool { return false; }
-  auto operator()(TypenameSpecifierAST* ast) -> bool { return false; }
-  auto operator()(SplicerTypeSpecifierAST* ast) -> bool { return false; }
+  auto operator()(TypenameSpecifierAST* ast) -> bool {
+    return isDependentTypeName(ast->symbol, ast->nestedNameSpecifier,
+                               ast->unqualifiedId);
+  }
+  auto operator()(SplicerTypeSpecifierAST* ast) -> bool {
+    return ast->splicer && isDependent(ast->splicer->expression);
+  }
   // clang-format on
 };
 struct TypeDependence {

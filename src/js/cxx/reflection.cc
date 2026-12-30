@@ -757,7 +757,7 @@ constexpr int TemplateTypeParameterSymbolSlotBase =
     NonTypeParameterSymbolSlotBase + 5;
 
 constexpr int ConstraintTypeParameterSymbolSlotBase =
-    TemplateTypeParameterSymbolSlotBase + 1;
+    TemplateTypeParameterSymbolSlotBase + 2;
 
 constexpr int EnumeratorSymbolSlotBase =
     ConstraintTypeParameterSymbolSlotBase + 6;
@@ -8544,7 +8544,7 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::TypeAliasSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::AST*>(self->expansionTypeId())));
+          static_cast<const ::cxx::AST*>(self->writtenTypeId())));
     }
     case VariableSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::VariableSymbol*>(
@@ -8930,6 +8930,12 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::AST*>(self->defaultArgument())));
+    }
+    case TemplateTypeParameterSymbolSlotBase + 1: {
+      auto self = static_cast<const ::cxx::TemplateTypeParameterSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::AST*>(self->declaration())));
     }
     case ConstraintTypeParameterSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::ConstraintTypeParameterSymbol*>(

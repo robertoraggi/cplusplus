@@ -42,8 +42,16 @@ class TypeDeduction {
     bool skippedNonDeducedContext = false;
   };
 
+  struct Specificity {
+    bool isAtLeastAsSpecialized = false;
+    bool ignoredPackExpansion = false;
+
+    [[nodiscard]] auto compare(const Specificity& other) const -> int;
+  };
+
   TypeDeduction(TranslationUnit* unit,
-                TemplateDeclarationAST* templateDeclaration);
+                TemplateDeclarationAST* templateDeclaration,
+                TemplateDeclarationAST* argumentTemplate = nullptr);
 
   [[nodiscard]] auto deduce(std::span<const TemplateArgument> P,
                             std::span<const TemplateArgument> A,
@@ -90,6 +98,11 @@ class TypeDeduction {
     return deduced_[slot];
   }
 
+  [[nodiscard]] auto correspondingParameterType(int slot) const -> const Type* {
+    if (correspondingTypes_.empty()) return nullptr;
+    return correspondingTypes_[slot];
+  }
+
   [[nodiscard]] auto isSpecified(int slot) const -> bool;
 
   [[nodiscard]] auto slotOf(const Type* type) const -> int;
@@ -113,6 +126,10 @@ class TypeDeduction {
 
   [[nodiscard]] auto skippedNonDeducedContext() const -> bool {
     return skippedNonDeducedContext_;
+  }
+
+  [[nodiscard]] auto ignoredPackExpansion() const -> bool {
+    return ignoredPackExpansion_;
   }
 
  private:
@@ -154,9 +171,23 @@ class TypeDeduction {
   [[nodiscard]] auto deduceTemplateParameterSpecialization(
       const TemplateTypeParameterSpecializationType* P, const Type* A) -> bool;
 
+  struct Specialization {
+    Symbol* templateSymbol = nullptr;
+    std::vector<TemplateArgument> arguments;
+    std::optional<std::size_t> omissibleFrom;
+  };
+
+  [[nodiscard]] auto specializationOf(const Type* type) const
+      -> std::optional<Specialization>;
+
   [[nodiscard]] auto deduceSpecializationArguments(
-      std::span<const TemplateArgument> P, Symbol* templateSymbol,
-      std::span<const TemplateArgument> A) -> bool;
+      std::span<const TemplateArgument> P, const Specialization& A) -> bool;
+
+  [[nodiscard]] auto isVariadicArgument(
+      const TemplateTypeParameterType* argument) const -> bool;
+
+  [[nodiscard]] auto ignorePackExpansion(
+      std::span<const TemplateArgument> arguments) -> bool;
 
   [[nodiscard]] auto deduceNonTypeParameter(NonTypeParameterSymbol* parameter,
                                             const TemplateArgument& A) -> bool;
@@ -202,8 +233,10 @@ class TypeDeduction {
   [[nodiscard]] auto skipNonDeducedContext() -> bool;
 
   TranslationUnit* unit_ = nullptr;
+  TemplateDeclarationAST* argumentTemplate_ = nullptr;
   std::pmr::vector<TemplateParameterAST*> parameters_;
   std::pmr::vector<Symbol*> deduced_;
+  std::pmr::vector<const Type*> correspondingTypes_;
   std::pmr::vector<bool> specified_;
   std::pmr::vector<ParameterPackSymbol*> packPrefixes_;
   struct ExpandingSlot {
@@ -212,6 +245,7 @@ class TypeDeduction {
   };
   std::vector<ExpandingSlot> expandingSlots_;
   bool skippedNonDeducedContext_ = false;
+  bool ignoredPackExpansion_ = false;
 };
 
 }  // namespace cxx

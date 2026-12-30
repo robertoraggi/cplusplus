@@ -382,10 +382,23 @@ TEST(Control, dependent_template_argument_keys) {
   auto otherName =
       NameIdAST::create(unit.arena(), control->getIdentifier("other"));
   auto otherType = control->getUnresolvedNameType(&unit, nullptr, otherName);
-  std::vector<TemplateArgument> collision{ConstValue{ConstInt{1}}, otherType};
-  EXPECT_EQ(hash_template_arguments(first), hash_template_arguments(collision));
-  EXPECT_FALSE(compare_args(&unit, first, collision));
-  EXPECT_EQ(primary->findSpecialization(&unit, collision), nullptr);
+  std::vector<TemplateArgument> other{ConstValue{ConstInt{1}}, otherType};
+  EXPECT_FALSE(compare_args(&unit, first, other));
+  EXPECT_NE(hash_template_arguments(first), hash_template_arguments(other));
+
+  auto qualifiedType = [&](std::string_view scope) {
+    auto qualifier = SimpleNestedNameSpecifierAST::create(unit.arena());
+    qualifier->identifier = control->getIdentifier(scope);
+    return control->getUnresolvedNameType(&unit, qualifier, firstName);
+  };
+  std::vector<TemplateArgument> inFirstScope{qualifiedType("first_scope")};
+  std::vector<TemplateArgument> inSecondScope{qualifiedType("second_scope")};
+  EXPECT_FALSE(compare_args(&unit, inFirstScope, inSecondScope));
+  EXPECT_EQ(hash_template_arguments(inFirstScope),
+            hash_template_arguments(inSecondScope));
+  primary->addSpecialization(&unit, inFirstScope, instance);
+  EXPECT_EQ(primary->findSpecialization(&unit, inFirstScope), instance);
+  EXPECT_EQ(primary->findSpecialization(&unit, inSecondScope), nullptr);
 }
 
 TEST(Control, shared_function_type_argument_graph) {
