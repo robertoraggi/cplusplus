@@ -1010,6 +1010,9 @@ void Server::operator()(CompletionRequest request) {
   auto version = snapshot->version;
   const auto completionStartColumn =
       snapshot->completionPrefixStartAt(line, column);
+  const auto reservedNamesVisible =
+      completionStartColumn < column &&
+      snapshot->value[snapshot->offsetAt(line, completionStartColumn)] == '_';
   auto storage = std::make_shared<json>();
 
   CompletionResponse response(*storage);
@@ -1032,6 +1035,7 @@ void Server::operator()(CompletionRequest request) {
       CompletionRequestOptions{
           .includeDirectivesOnly = isHeaderNameTrigger(request),
           .snippetSupport = completionSnippets_,
+          .reservedNamesVisible = reservedNamesVisible,
       });
 
   auto parserRequest = registerPendingParserRequest(document, uri, "completion",

@@ -1549,7 +1549,7 @@ void Parser::checkBracedInitializerCompletion(const Type* targetType) {
 
 auto Parser::parse_primary_expression(ExpressionAST*& yyast,
                                       const ExprContext& ctx) -> bool {
-  if (checkUnqualifiedCompletion()) return false;
+  if (checkUnqualifiedCompletion(CompletionPosition::kExpression)) return false;
 
   if (parse_pack_index_expression(yyast, ctx)) return true;
   if (parse_builtin_call_expression(yyast, ctx)) return true;
@@ -2199,11 +2199,15 @@ auto Parser::parse_nested_name_specifier(NestedNameSpecifierAST*& yyast,
   return true;
 }
 
-auto Parser::checkUnqualifiedCompletion() -> bool {
+auto Parser::checkUnqualifiedCompletion(CompletionPosition position) -> bool {
   SourceLocation completionLoc;
   if (!parse_completion(completionLoc)) return false;
 
-  config().complete(UnqualifiedCompletionContext{.scope = scope()});
+  config().complete(UnqualifiedCompletionContext{
+      .scope = scope(),
+      .position = position,
+      .enclosingStatements = enclosingStatements_,
+  });
 
   return true;
 }
@@ -3062,6 +3066,7 @@ void Parser::parse_rest_of_postfix_expression(ExpressionAST*& yyast,
 
 auto Parser::parse_start_of_postfix_expression(ExpressionAST*& yyast,
                                                const ExprContext& ctx) -> bool {
+  if (checkUnqualifiedCompletion(CompletionPosition::kExpression)) return false;
   if (parse_va_arg_expression(yyast, ctx)) return true;
   if (parse_cpp_cast_expression(yyast, ctx)) return true;
   if (parse_typeid_expression(yyast, ctx)) return true;
@@ -3133,13 +3138,22 @@ auto Parser::parse_member_expression(ExpressionAST*& yyast) -> bool {
     if (binder_.resolveMemberTemplateId(ast)) check(&yyast);
   }
 
-  if (requestedMemberCompletion && ast->baseExpression) {
-    config().complete(MemberCompletionContext{
-        .objectType = ast->baseExpression->type,
-        .accessOp = ast->accessOp,
-        .accessingScope = scope(),
-    });
+  if (!requestedMemberCompletion || !ast->baseExpression) return true;
+
+  auto objectExpression = ast->baseExpression;
+
+  if (ast->accessOp == TokenKind::T_MINUS_GREATER) {
+    auto pointerType = unqualified_cast<PointerType>(objectExpression->type);
+    if (!pointerType) return true;
+    objectExpression = UnaryExpressionAST::create(
+        pool_, ast->accessLoc, objectExpression, TokenKind::T_STAR, nullptr,
+        false, ValueCategory::kLValue, pointerType->elementType());
   }
+
+  config().complete(MemberCompletionContext{
+      .objectExpression = objectExpression,
+      .accessingScope = scope(),
+  });
 
   return true;
 }
@@ -5531,6 +5545,8 @@ auto Parser::parse_coroutine_return_statement(
 }
 
 auto Parser::parse_declaration_statement(StatementAST*& yyast) -> bool {
+  if (checkUnqualifiedCompletion(CompletionPosition::kStatement)) return false;
+
   DeclarationAST* declaration = nullptr;
 
   if (!parse_block_declaration(declaration, BindingContext::kBlock))
@@ -7003,7 +7019,10 @@ auto Parser::parse_named_type_specifier(SpecifierAST*& yyast, DeclSpecs& specs,
       specs.complexTypeSpecifier)
     return false;
 
-  if (checkUnqualifiedCompletion()) return false;
+  if (checkUnqualifiedCompletion(specs.isDeclSpecifierSeq
+                                     ? CompletionPosition::kDeclaration
+                                     : CompletionPosition::kTypeSpecifier))
+    return false;
   if (!lookat(TokenKind::T_IDENTIFIER) && !lookat_nested_name_specifier_start())
     return false;
 
@@ -9683,6 +9702,9 @@ auto Parser::parse_namespace_alias_definition(DeclarationAST*& yyast) -> bool {
 
   ast->identifier = unit_->identifier(ast->identifierLoc);
 
+  if (checkUnqualifiedCompletion(CompletionPosition::kNamespaceName))
+    return false;
+
   if (!parse_qualified_namespace_specifier(ast->nestedNameSpecifier,
                                            ast->unqualifiedId)) {
     parse_error("expected a namespace name");
@@ -9746,6 +9768,9 @@ auto Parser::parse_using_directive(DeclarationAST*& yyast) -> bool {
 
   ast->usingLoc = usingLoc;
   ast->namespaceLoc = namespaceLoc;
+
+  if (checkUnqualifiedCompletion(CompletionPosition::kNamespaceName))
+    return false;
 
   parse_optional_nested_name_specifier(
       ast->nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
@@ -12227,6 +12252,9 @@ auto Parser::parse_constraint_logical_and_expression(ExpressionAST*& yyast,
 }
 
 void Parser::parse_template_parameter(TemplateParameterAST*& yyast) {
+  if (checkUnqualifiedCompletion(CompletionPosition::kTemplateParameter))
+    return;
+
   parse_template_parameter_declaration(yyast);
 
   recordDefaultTemplateArgument(yyast, nullptr);

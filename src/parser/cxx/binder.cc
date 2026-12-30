@@ -6030,7 +6030,25 @@ auto Binder::admitsDeclarationKeyword(ScopeSymbol* scope,
     case TokenKind::T_EXTERN:
       return declarationScope->isNamespace() || declarationScope->isBlock();
     case TokenKind::T_CONCEPT:
-      return declarationScope->isNamespace();
+      return scope->isTemplateParameters() && declarationScope->isNamespace();
+    case TokenKind::T_REQUIRES:
+      return templated;
+    case TokenKind::T_PRIVATE:
+    case TokenKind::T_PROTECTED:
+    case TokenKind::T_PUBLIC:
+      return scope->isClass();
+    case TokenKind::T_OPERATOR:
+      return declarationScope->isClass();
+    case TokenKind::T_STATIC_ASSERT:
+      return scope->isNamespace() || scope->isClass() || scope->isBlock();
+    case TokenKind::T_NAMESPACE:
+    case TokenKind::T_ASM:
+      return scope->isNamespace() || scope->isBlock();
+    case TokenKind::T_TEMPLATE:
+      return !parameter && !declarationScope->isBlock();
+    case TokenKind::T_USING:
+    case TokenKind::T_ALIGNAS:
+      return !parameter;
     case TokenKind::T_TYPEDEF:
       return !parameter && !templated;
     case TokenKind::T_STATIC:

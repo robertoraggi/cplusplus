@@ -47,6 +47,7 @@ struct CompletionEditRange {
 struct CompletionRequestOptions {
   bool includeDirectivesOnly = false;
   bool snippetSupport = false;
+  bool reservedNamesVisible = false;
 };
 
 class CxxDocument {
