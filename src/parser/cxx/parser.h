@@ -950,6 +950,8 @@ class Parser final {
       -> bool;
   void parse_mem_initializer_list(List<MemInitializerAST*>*& yyast);
   void parse_mem_initializer(MemInitializerAST*& yyast);
+  void skip_unparsed_initializer(SourceLocation start);
+  [[nodiscard]] auto skip_mem_initializer_id() -> NameIdAST*;
   void parse_mem_initializer_id(NestedNameSpecifierAST*& nestedNameSpecifier,
                                 UnqualifiedIdAST*& yyast);
   [[nodiscard]] auto parse_operator_function_id(OperatorFunctionIdAST*& yyast)
@@ -1360,6 +1362,7 @@ class Parser final {
    public:
     struct Entry {
       ScopeSymbol* scope = nullptr;
+      int classDepth = 0;
       bool suppressAccessChecks = false;
       SourceLocation endLoc;
       T* ast = nullptr;
@@ -1376,9 +1379,11 @@ class Parser final {
     [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
 
     [[nodiscard]] auto get(SourceLocation loc, ScopeSymbol* scope,
-                           bool suppressAccessChecks) const -> const Entry* {
+                           int classDepth, bool suppressAccessChecks) const
+        -> const Entry* {
       for (const auto& [key, entry] : entries_) {
         if (key == loc && entry.scope == scope &&
+            entry.classDepth == classDepth &&
             entry.suppressAccessChecks == suppressAccessChecks)
           return &entry;
       }
@@ -1396,11 +1401,12 @@ class Parser final {
                     [loc](const auto& item) { return item.first < loc; });
     }
 
-    void set(SourceLocation startLoc, ScopeSymbol* scope,
+    void set(SourceLocation startLoc, ScopeSymbol* scope, int classDepth,
              bool suppressAccessChecks, SourceLocation endLoc, T* ast,
              bool parsed, std::vector<Diagnostic> diagnostics,
              std::vector<DeferredAccessCheck> deferredAccessChecks = {}) {
       Entry parse{scope,
+                  classDepth,
                   suppressAccessChecks,
                   endLoc,
                   ast,
@@ -1409,6 +1415,7 @@ class Parser final {
                   std::move(deferredAccessChecks)};
       for (auto& [key, entry] : entries_) {
         if (key == startLoc && entry.scope == scope &&
+            entry.classDepth == classDepth &&
             entry.suppressAccessChecks == suppressAccessChecks) {
           entry = std::move(parse);
           return;

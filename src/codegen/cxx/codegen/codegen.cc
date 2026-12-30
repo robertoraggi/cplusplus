@@ -449,6 +449,24 @@ auto Codegen::fieldAlignment(FieldSymbol* field, uint64_t objectAlignment)
                            static_cast<uint64_t>(field->localOffset()));
 }
 
+auto Codegen::addressAlignment(ir::ValueRef address, const Type* type)
+    -> uint64_t {
+  const auto alignment = getAlignment(type);
+  auto recorded = underalignedAddresses_.find(address);
+  if (recorded == underalignedAddresses_.end()) return alignment;
+  return std::min(alignment, recorded->second);
+}
+
+void Codegen::recordSubobjectAddress(ir::ValueRef address, const Type* type,
+                                     ir::ValueRef object,
+                                     const Type* objectType, uint64_t offset) {
+  if (!address) return;
+  const auto alignment =
+      alignmentAtOffset(addressAlignment(object, objectType), offset);
+  if (alignment < getAlignment(type))
+    underalignedAddresses_.insert_or_assign(address, alignment);
+}
+
 auto Codegen::elementAlignment(SubscriptExpressionAST* subscript) -> uint64_t {
   auto base = stripParentheses(subscript->baseExpression);
   if (auto decay = ast_cast<ImplicitCastExpressionAST>(base);
@@ -2283,16 +2301,15 @@ auto Codegen::loadImplicitObject(IdExpressionAST* ast, ClassSymbol* memberClass,
 auto Codegen::loadEnclosingObject(SourceLocation loc, ClassSymbol* targetClass,
                                   ClassSymbol*& objectClass) -> ir::ValueRef {
   objectClass = targetClass;
-  if (currentFunctionSymbol_) {
+  ParameterSymbol* explicitObject = nullptr;
+  if (thisClass_) {
+    objectClass = thisClass_;
+  } else if (currentFunctionSymbol_) {
     if (auto enclosing =
-            symbol_cast<ClassSymbol>(currentFunctionSymbol_->parent())) {
+            symbol_cast<ClassSymbol>(currentFunctionSymbol_->parent()))
       objectClass = enclosing;
-    }
+    explicitObject = currentFunctionSymbol_->explicitObjectParameter();
   }
-
-  auto explicitObject = currentFunctionSymbol_
-                            ? currentFunctionSymbol_->explicitObjectParameter()
-                            : nullptr;
   auto object = explicitObject
                     ? loadExplicitObject(loc, explicitObject, objectClass)
                     : loadThisPointer(loc, objectClass);
@@ -2404,7 +2421,11 @@ auto Codegen::subobjectAddress(SourceLocation loc, ir::ValueRef objectPtr,
   if (auto base = symbol_cast<BaseClassSymbol>(subobject)) {
     auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
     if (!baseClass || !classSymbol->layout()) return {};
-    return baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
+    auto address = baseSubobjectAddress(loc, objectPtr, classSymbol, baseClass);
+    if (auto info = classSymbol->layout()->getBaseInfo(baseClass))
+      recordSubobjectAddress(address, baseClass->type(), objectPtr,
+                             classSymbol->type(), info->offset);
+    return address;
   }
 
   auto type = subobjectType(subobject);
@@ -2530,14 +2551,13 @@ void Codegen::emitSubobjectDefaultConstruction(SourceLocation loc,
 }
 
 Codegen::LifetimeExtension::LifetimeExtension(
-    Codegen& gen, std::span<ExpressionAST* const> temporaries,
-    std::vector<List<ExpressionAST*>*> backingArrays, Symbol* reference,
-    ir::GlobalRef staticStorage)
+    Codegen& gen, LifetimeExtendedObjects objects, Symbol* declaration,
+    ir::GlobalRef staticStorage, ExpressionAST* referencedTemporary)
     : gen_(gen),
-      temporaries_(temporaries),
-      backingArrays_(std::move(backingArrays)),
-      reference_(reference),
+      objects_(std::move(objects)),
+      declaration_(declaration),
       staticStorage_(staticStorage),
+      referencedTemporary_(referencedTemporary),
       previous_(std::exchange(gen.lifetimeExtension_, this)) {
   for (auto i = gen_.cleanupStack_.size(); i > 0; --i) {
     if (gen_.cleanupStack_[i - 1].isFullExpression) continue;
@@ -2552,7 +2572,7 @@ Codegen::LifetimeExtension::~LifetimeExtension() {
 
 auto Codegen::LifetimeExtension::extends(ExpressionAST* expression) const
     -> bool {
-  return std::ranges::find(temporaries_, expression) != temporaries_.end();
+  return std::ranges::contains(objects_.temporaries, expression);
 }
 
 auto Codegen::LifetimeExtension::extendsStatically(
@@ -2564,10 +2584,10 @@ auto Codegen::LifetimeExtension::temporaryStorage(ExpressionAST* temporary,
                                                   const Type* type,
                                                   SourceLocation loc)
     -> ir::ValueRef {
-  auto semanticTemporary =
-      temporaries_.size() == 1 && extends(temporary)
-          ? lifetime_extended_temporary(symbol_cast<VariableSymbol>(reference_))
-          : nullptr;
+  auto semanticTemporary = temporary == referencedTemporary_
+                               ? lifetime_extended_temporary(
+                                     symbol_cast<VariableSymbol>(declaration_))
+                               : nullptr;
   if (!extendsStatically(temporary)) {
     auto address = gen_.newTemp(type, loc);
     if (semanticTemporary) gen_.locals_[semanticTemporary] = address;
@@ -2583,7 +2603,7 @@ auto Codegen::LifetimeExtension::staticTemporaryStorage(const Type* type,
                                                         SourceLocation loc)
     -> ir::ValueRef {
   auto global = gen_.findOrCreateReferenceTemporary(
-      reference_, type, staticStorage_, staticCount_++, loc);
+      declaration_, type, staticStorage_, staticCount_++, loc);
   auto address = gen_.emitter_.addressOfSymbol(
       loc, gen_.emitter_.pointerType(gen_.convertType(type)),
       gen_.globalName(global));
@@ -2593,7 +2613,7 @@ auto Codegen::LifetimeExtension::staticTemporaryStorage(const Type* type,
 
 auto Codegen::LifetimeExtension::extendsBackingArray(
     List<ExpressionAST*>* elements) const -> bool {
-  return std::ranges::contains(backingArrays_, elements);
+  return std::ranges::contains(objects_.backingArrays, elements);
 }
 
 auto Codegen::LifetimeExtension::backingArrayStorage(const Type* arrayType,
@@ -2618,7 +2638,7 @@ void Codegen::LifetimeExtension::extendObject(ir::ValueRef address,
     relocateCleanup(address);
     return;
   }
-  gen_.emitGlobalVarDtorRegistration(reference_, type,
+  gen_.emitGlobalVarDtorRegistration(declaration_, type,
                                      gen_.completeObjectDtor(destructor),
                                      found->second, loc);
 }
@@ -2695,6 +2715,10 @@ auto Codegen::takeIndirectResultObject(ExpressionAST* ast,
   return takeResultObject(ast);
 }
 
+auto Codegen::holdsClassValue(const Type* objectType) const -> bool {
+  return traits.is_class_or_union(traits.remove_atomic(objectType));
+}
+
 auto Codegen::emitPrvalueInto(ir::ValueRef object, const Type* objectType,
                               ExpressionAST* ast, SourceLocation loc,
                               Symbol* subobject) -> bool {
@@ -2716,8 +2740,7 @@ auto Codegen::emitPrvalueInto(ir::ValueRef object, const Type* objectType,
   auto value = result.value;
 
   const bool yieldedClassAddress =
-      traits.is_class_or_union(objectType) &&
-      emitter_.typeOf(value) != objectIrType &&
+      holdsClassValue(objectType) && emitter_.typeOf(value) != objectIrType &&
       (emitter_.typeKind(emitter_.typeOf(value)) == ir::TypeKind::Pointer);
 
   const auto storageSize = subobjectStorageSize(objectType, subobject);
@@ -2737,8 +2760,9 @@ auto Codegen::emitPrvalueInto(ir::ValueRef object, const Type* objectType,
     value = emitter_.load(loc, objectIrType, value, getAlignment(objectType));
   }
 
-  emitter_.store(loc, value, object,
-                 objectAccess(objectType, getAlignment(objectType)));
+  emitter_.store(
+      loc, value, object,
+      objectAccess(objectType, addressAlignment(object, objectType)));
 
   return true;
 }
@@ -2850,11 +2874,6 @@ void Codegen::abiStoreClassValue(SourceLocation loc, const Type* valueType,
 
   if (storage != address)
     emitter_.memcpy(loc, address, storage, getSize(valueType));
-}
-
-auto Codegen::hasNoValueRepresentation(const Type* type) -> bool {
-  return classifyClassValueAbi(type, ClassValueAbiContext::Argument).kind ==
-         ClassValueAbi::Kind::Empty;
 }
 
 auto Codegen::classValueAddress(SourceLocation loc, const Type* type,
@@ -4530,7 +4549,7 @@ void Codegen::emitStaticStorageInitializer(Symbol* symbol, const Type* type,
                                            SourceLocation initLoc) {
   auto fullExpression = FullExpression{*this, initLoc};
   auto extension = LifetimeExtension{
-      *this, {}, extendedBackingArrays(traits, initializer), symbol, global};
+      *this, lifetimeExtendedObjects(traits, initializer), symbol, global};
 
   if (traits.is_array(type)) {
     emitArrayInitialization(initLoc, address, type, constructor, initializer);
@@ -5161,12 +5180,19 @@ auto Codegen::fieldAddress(SourceLocation loc, ir::ValueRef objectPtr,
                            FieldSymbol* field,
                            const ClassLayout::MemberInfo& info)
     -> ir::ValueRef {
-  if (!is_potentially_overlapping_subobject(field))
-    return memberAddress(loc, objectPtr, field->type(), info.index);
-  auto fieldPointerType = emitter_.rebindPointerType(
-      emitter_.typeOf(objectPtr), convertType(field->type()));
-  return displacedAddress(loc, fieldPointerType, objectPtr,
-                          static_cast<std::intmax_t>(info.offset));
+  ir::ValueRef address;
+  if (is_potentially_overlapping_subobject(field)) {
+    auto fieldPointerType = emitter_.rebindPointerType(
+        emitter_.typeOf(objectPtr), convertType(field->type()));
+    address = displacedAddress(loc, fieldPointerType, objectPtr,
+                               static_cast<std::intmax_t>(info.offset));
+  } else {
+    address = memberAddress(loc, objectPtr, field->type(), info.index);
+  }
+  recordSubobjectAddress(address, field->type(), objectPtr,
+                         symbol_cast<ClassSymbol>(field->parent())->type(),
+                         info.offset);
+  return address;
 }
 
 auto Codegen::memberAddress(SourceLocation loc, ir::ValueRef objectPtr,

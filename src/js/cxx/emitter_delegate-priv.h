@@ -1837,8 +1837,10 @@ class JsEmitter final : public ir::Emitter {
   }
 
   void memsetZero(cxx::SourceLocation loc, cxx::ir::ValueRef address,
-                  unsigned long long size) override {
-    delegate_.call<val>("memsetZero", toVal(loc), toVal(address), toVal(size));
+                  unsigned long long size,
+                  unsigned long long alignment) override {
+    delegate_.call<val>("memsetZero", toVal(loc), toVal(address), toVal(size),
+                        toVal(alignment));
   }
 
   void memcpy(cxx::SourceLocation loc, cxx::ir::ValueRef destination,

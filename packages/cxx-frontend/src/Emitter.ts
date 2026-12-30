@@ -796,7 +796,12 @@ export interface EmitterDelegate {
     address: ValueRef,
     access: Access,
   ): void;
-  memsetZero(loc: TokenIndex, address: ValueRef, size: number): void;
+  memsetZero(
+    loc: TokenIndex,
+    address: ValueRef,
+    size: number,
+    alignment: number,
+  ): void;
   memcpy(
     loc: TokenIndex,
     destination: ValueRef,

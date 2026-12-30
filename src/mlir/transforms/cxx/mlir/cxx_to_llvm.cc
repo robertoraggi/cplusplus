@@ -2308,10 +2308,20 @@ class MemSetZeroOpLowering : public OpConversionPattern<cxx::MemSetZeroOp> {
         LLVM::ConstantOp::create(rewriter, loc, rewriter.getI64Type(),
                                  rewriter.getI64IntegerAttr(op.getSize()));
 
-    rewriter.replaceOp(
-        op, LLVM::MemsetOp::create(rewriter, op.getLoc(), adaptor.getAddr(),
-                                   zeroVal, sizeVal,
-                                   /*isVolatile=*/false));
+    auto memset =
+        LLVM::MemsetOp::create(rewriter, loc, adaptor.getAddr(), zeroVal,
+                               sizeVal, /*isVolatile=*/false);
+
+    if (op.getAlignment() > 1) {
+      auto alignment =
+          rewriter.getNamedAttr(LLVM::LLVMDialect::getAlignAttrName(),
+                                rewriter.getI64IntegerAttr(op.getAlignment()));
+      auto none = rewriter.getDictionaryAttr({});
+      memset.setArgAttrsAttr(rewriter.getArrayAttr(
+          {rewriter.getDictionaryAttr(alignment), none, none, none}));
+    }
+
+    rewriter.replaceOp(op, memset);
 
     return success();
   }

@@ -268,9 +268,14 @@ struct AggregateInitializerPlan {
                                            ExpressionAST* initializer)
     -> std::vector<ExpressionAST*>;
 
-[[nodiscard]] auto extendedBackingArrays(const TypeTraits& traits,
-                                         ExpressionAST* initializer)
-    -> std::vector<List<ExpressionAST*>*>;
+struct LifetimeExtendedObjects {
+  std::vector<ExpressionAST*> temporaries;
+  std::vector<List<ExpressionAST*>*> backingArrays;
+};
+
+[[nodiscard]] auto lifetimeExtendedObjects(const TypeTraits& traits,
+                                           ExpressionAST* initializer)
+    -> LifetimeExtendedObjects;
 
 struct StringLiteralInitialization {
   StringLiteralExpressionAST* literal = nullptr;

@@ -4480,6 +4480,7 @@ auto TypeTraits::is_aggregate(const Type* type) -> bool {
   auto cls = classType->definition();
   require_complete_class(cls);
   if (!cls || !cls->isComplete()) return false;
+  if (initializer_list_element_type(type)) return false;
   if (cls->hasInheritedConstructors()) return false;
   if (cls->isPolymorphic()) return false;
   if (cls->hasVirtualBaseSubobjects()) return false;

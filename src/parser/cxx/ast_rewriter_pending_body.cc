@@ -592,6 +592,13 @@ struct RequireNamedDefinitions final : ASTVisitor {
 
   explicit RequireNamedDefinitions(TranslationUnit* unit) : unit(unit) {}
 
+  auto preVisit(AST* ast) -> bool override {
+    auto expression = ast_cast<ExpressionAST>(ast);
+    if (expression && is_prvalue(expression))
+      ASTRewriter::requireDestructorOfType(unit, expression->type);
+    return true;
+  }
+
   template <typename Initializer>
   void visitInitializers(Initializer* ast, const InitializerInfo& info) {
     if (!info.arguments) {

@@ -613,9 +613,10 @@ def Cxx_ControlBarrierOp : Cxx_Op<"control_barrier", [
 
 def Cxx_MemSetZeroOp : Cxx_Op<"memzero"> {
   let arguments = (ins Arg<Cxx_PointerType, "", [MemWrite]>:$addr,
-                       I64Prop:$size);
+                       I64Prop:$size,
+                       DefaultValuedProp<I64Prop, "1">:$alignment);
 
-  let assemblyFormat = "$addr attr-dict `:` type($addr) `size` $size";
+  let assemblyFormat = "$addr attr-dict `:` type($addr) `size` $size (`align` $alignment^)?";
 }
 
 def Cxx_MemCpyOp : Cxx_Op<"memcpy"> {

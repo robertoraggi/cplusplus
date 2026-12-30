@@ -825,9 +825,9 @@ auto Codegen::ExpressionVisitor::operator()(NestedStatementExpressionAST* ast)
 
 auto Codegen::ExpressionVisitor::operator()(
     DefaultInitializerExpressionAST* ast) -> ExpressionResult {
-  std::optional<ThisValueGuard> thisValue;
-  if (gen.defaultInitializerObject_)
-    thisValue.emplace(gen, gen.defaultInitializerObject_);
+  std::optional<CurrentObjectGuard> currentObject;
+  if (gen.defaultInitializerObject_.thisValue)
+    currentObject.emplace(gen, gen.defaultInitializerObject_);
 
   if (auto object = gen.emitIntoResultObject(ast, ast->expression))
     return {object};
@@ -1350,18 +1350,21 @@ auto Codegen::ExpressionVisitor::operator()(TypeConstructionAST* ast)
                                    ast->expressionList, ast->constructorSymbol);
     }
 
+    auto object = gen.takeResultObject(ast);
+    auto subobject = object ? gen.resultObjectSubobject() : nullptr;
+    const bool ownsTemporary = !object;
+    if (ownsTemporary) object = gen.newTemp(targetType, loc);
+
     if (auto prvalue =
             initializingPrvalue(gen.traits, targetType, ast->expressionList)) {
-      auto object = gen.takeResultObject(ast);
-      if (!object) object = gen.newTemp(targetType, loc);
-      (void)gen.emitPrvalueInto(object, targetType, prvalue, loc);
-      return {object};
+      (void)gen.emitPrvalueInto(object, targetType, prvalue, loc, subobject);
+    } else {
+      gen.emitAggregateInit(object, targetType, ast->expressionList, loc,
+                            subobject);
     }
 
-    auto temp = gen.newTemp(targetType, ast->firstSourceLocation());
-    gen.emitAggregateInit(temp, targetType, ast->expressionList,
-                          ast->firstSourceLocation());
-    return {temp};
+    if (ownsTemporary) gen.addTemporaryCleanup(object, targetType);
+    return {object};
   }
 
   auto resultType = gen.convertType(targetType);
@@ -2965,7 +2968,8 @@ void Codegen::emitZeroInitialization(SourceLocation loc, ir::ValueRef address,
     return;
   }
   if (auto storageSize = subobjectStorageSize(type, subobject))
-    emitter_.memsetZero(loc, address, storageSize);
+    emitter_.memsetZero(loc, address, storageSize,
+                        addressAlignment(address, type));
 }
 
 auto Codegen::arrayCookieSize() -> std::uint64_t {
@@ -3328,6 +3332,10 @@ auto Codegen::ExpressionVisitor::operator()(NewExpressionAST* ast)
     if (auto paren = ast_cast<NewParenInitializerAST>(ast->newInitalizer)) {
       if (paren->expressionList) {
         auto initExpr = paren->expressionList->value;
+        if (gen.holdsClassValue(objectType)) {
+          (void)gen.emitPrvalueInto(rawPtr, objectType, initExpr, loc);
+          return {rawPtr};
+        }
         auto initVal = gen.expression(initExpr);
         auto val = initVal.value;
         if (initExpr->valueCategory == ValueCategory::kLValue) {
@@ -3341,7 +3349,9 @@ auto Codegen::ExpressionVisitor::operator()(NewExpressionAST* ast)
       }
     } else if (auto braced =
                    ast_cast<NewBracedInitializerAST>(ast->newInitalizer)) {
-      if (braced->bracedInitList) {
+      if (braced->bracedInitList && gen.holdsClassValue(objectType)) {
+        gen.emitAggregateInit(rawPtr, objectType, braced->bracedInitList);
+      } else if (braced->bracedInitList) {
         auto initVal = gen.expression(braced->bracedInitList);
         gen.emitter_.store(loc, initVal.value, rawPtr,
                            gen.getAlignment(objectType));
@@ -4112,7 +4122,12 @@ auto Codegen::ExpressionVisitor::operator()(ImplicitCastExpressionAST* ast)
 void Codegen::emitConditionVariableInitialization(ExpressionAST* ast) {
   if (auto condition =
           ast_cast<ConditionExpressionAST>(stripImplicitCasts(ast)))
-    emitLocalVariableInit(condition->symbol, condition->initializer);
+    emitConditionVariable(condition);
+}
+
+void Codegen::emitConditionVariable(ConditionExpressionAST* ast) {
+  auto fullExpression = FullExpression{*this, lastTokenLocation(ast)};
+  emitLocalVariableInit(ast->symbol, ast->initializer);
 }
 
 auto Codegen::ExpressionVisitor::operator()(ConstExpressionAST* ast)
@@ -5165,7 +5180,7 @@ auto Codegen::ExpressionVisitor::operator()(ConditionExpressionAST* ast)
   auto var = ast->symbol;
   if (!var) return {};
 
-  gen.emitLocalVariableInit(var, ast->initializer);
+  gen.emitConditionVariable(ast);
 
   auto local = gen.findOrCreateLocal(var);
 
@@ -5196,11 +5211,6 @@ auto Codegen::ExpressionVisitor::operator()(BracedInitListAST* ast)
   if (auto element = listInitializedElement(gen.traits, ast)) {
     if (is_glvalue(ast) || !gen.traits.is_class_or_union(ast->type))
       return gen.expression(element);
-    auto object = gen.takeResultObject(ast);
-    auto subobject = object ? gen.resultObjectSubobject() : nullptr;
-    if (!object) object = gen.newTemp(ast->type, loc);
-    (void)gen.emitPrvalueInto(object, ast->type, element, loc, subobject);
-    return {object};
   }
 
   if (gen.traits.is_class_or_union(ast->type))
@@ -5260,7 +5270,11 @@ auto Codegen::arrayElementAddress(SourceLocation loc, ir::ValueRef address,
       emitter_.constantInt(loc, indexType, static_cast<std::int64_t>(index));
   auto elementPtrType = emitter_.rebindPointerType(emitter_.typeOf(address),
                                                    convertType(elementType));
-  return emitter_.pointerAdd(loc, elementPtrType, address, indexOp);
+  auto element = emitter_.pointerAdd(loc, elementPtrType, address, indexOp);
+  recordSubobjectAddress(
+      element, elementType, address, elementType,
+      index * control()->memoryLayout()->sizeOf(elementType).value_or(1));
+  return element;
 }
 
 void Codegen::emitArrayCopy(SourceLocation loc, ir::ValueRef destination,
@@ -5372,23 +5386,6 @@ auto Codegen::emitVectorInitializer(const Type* type, BracedInitListAST* ast)
   return emitter_.vectorFromElements(loc, convertType(type), elements);
 }
 
-auto Codegen::emitInPlaceConstruction(ir::ValueRef address, ExpressionAST* ast,
-                                      Symbol* subobject) -> bool {
-  auto construction = ast_cast<BracedTypeConstructionAST>(ast);
-  if (!construction || !construction->constructorSymbol) return false;
-
-  auto initializer = construction->initialization.expression;
-  if (!initializer) initializer = construction->bracedInitList;
-  auto args = constructorArguments(initializer);
-
-  (void)emitCtorCall(ast->firstSourceLocation(),
-                     construction->constructorSymbol, address, std::move(args),
-                     /*completeObject=*/true, {},
-                     is_potentially_overlapping_subobject(subobject));
-
-  return true;
-}
-
 auto Codegen::subobjectStorageSize(const Type* type, Symbol* subobject)
     -> std::uint64_t {
   if (!is_potentially_overlapping_subobject(subobject) ||
@@ -5411,16 +5408,16 @@ void Codegen::emitAggregateInit(ir::ValueRef address, const Type* type,
     return;
   }
   if (auto element = listInitializedElement(traits, ast)) {
-    if (traits.is_class_or_union(type))
+    if (holdsClassValue(type))
       (void)emitPrvalueInto(address, type, element, loc, subobject);
     else
       emitter_.store(loc, expression(element).value, address,
-                     getAlignment(type));
+                     addressAlignment(address, type));
     return;
   }
   if (traits.is_vector(type)) {
     emitter_.store(loc, emitVectorInitializer(type, ast), address,
-                   getAlignment(type));
+                   addressAlignment(address, type));
     return;
   }
   auto constructionScope = CleanupScopeGuard{*this, loc};
@@ -5473,13 +5470,14 @@ void Codegen::emitArrayElementInit(ir::ValueRef elementAddress,
     return;
   }
 
-  if (traits.is_class_or_union(traits.remove_cv(elementType))) {
+  if (holdsClassValue(elementType)) {
     (void)emitPrvalueInto(elementAddress, elementType, node, loc);
     return;
   }
 
   auto value = expression(node);
-  emitter_.store(loc, value.value, elementAddress, getAlignment(elementType));
+  emitter_.store(loc, value.value, elementAddress,
+                 addressAlignment(elementAddress, elementType));
 }
 
 void Codegen::emitImplicitArrayElements(ir::ValueRef address, const Type* type,
@@ -5516,6 +5514,9 @@ void Codegen::emitImplicitArrayElements(ir::ValueRef address, const Type* type,
         loc, first, elementType, count, /*reverse=*/false,
         [&](ir::ValueRef elementAddress) {
           auto fullExpression = FullExpression{*this, loc};
+          recordSubobjectAddress(
+              elementAddress, elementType, first, elementType,
+              control()->memoryLayout()->sizeOf(elementType).value_or(1));
           emitArrayElementInit(elementAddress, elementType, initializer);
           advanceArrayConstruction(loc, initializedCount, elementType);
         });
@@ -5552,13 +5553,16 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
       auto slot =
           emitter_.allocate(loc, slotType, getAlignment(objectPointerType));
       emitter_.store(loc, address, slot, getAlignment(objectPointerType));
-      defaultInitializerObject.emplace(*this, slot);
+      auto classSymbol = unqualified_cast<ClassType>(type)->symbol();
+      defaultInitializerObject.emplace(
+          *this, CurrentObject{slot, classSymbol->resolvedDefinition()});
     }
   }
 
   if (is_potentially_overlapping_subobject(subobject)) {
     if (auto storageSize = subobjectStorageSize(type, subobject))
-      emitter_.memsetZero(loc, address, storageSize);
+      emitter_.memsetZero(loc, address, storageSize,
+                          addressAlignment(address, type));
   } else if (auto size = control()->memoryLayout()->sizeOf(type);
              size && *size) {
     emitter_.zeroInitialize(loc, address, convertType(type));
@@ -5687,6 +5691,8 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
 
       auto memberAddr =
           memberAddress(elemLoc, address, targetField->type(), memberIndex);
+      recordSubobjectAddress(memberAddr, targetField->type(), address, type,
+                             /*offset=*/0);
 
       if (auto nested = ast_cast<BracedInitListAST>(expr)) {
         emitAggregateInit(memberAddr, targetField->type(), nested);
@@ -5699,7 +5705,7 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
       } else {
         auto val = expression(expr);
         emitter_.store(elemLoc, val.value, memberAddr,
-                       getAlignment(targetField->type()));
+                       addressAlignment(memberAddr, targetField->type()));
       }
       addSubobjectCleanup(elemLoc, memberAddr, targetField->type(), true);
     } else {
@@ -5747,16 +5753,15 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
                            symbol_cast<FieldSymbol>(element), node);
         } else if (auto nested = ast_cast<BracedInitListAST>(node)) {
           emitAggregateInit(elementAddress, elementType, nested, {}, element);
-        } else if (emitInPlaceConstruction(elementAddress, node, element)) {
         } else if (traits.is_array(elementType)) {
           arrayInit(elementAddress, elementType, node);
-        } else if (traits.is_class_or_union(traits.remove_cv(elementType))) {
+        } else if (holdsClassValue(elementType)) {
           (void)emitPrvalueInto(elementAddress, elementType, node,
                                 node->firstSourceLocation(), element);
         } else {
           auto val = expression(node);
           emitter_.store(elemLoc, val.value, elementAddress,
-                         getAlignment(elementType));
+                         addressAlignment(elementAddress, elementType));
         }
         addSubobjectCleanup(elemLoc, elementAddress, elementType,
                             symbol_cast<FieldSymbol>(element) != nullptr);
@@ -5767,7 +5772,7 @@ void Codegen::emitAggregateElements(ir::ValueRef address, const Type* type,
     if (!it) return;
 
     auto val = expression(it->value);
-    emitter_.store(loc, val.value, address, getAlignment(type));
+    emitter_.store(loc, val.value, address, addressAlignment(address, type));
   }
 }
 
@@ -5868,8 +5873,9 @@ void Codegen::emitDesignatedInit(ir::ValueRef address, const Type* type,
                           initExpr->firstSourceLocation());
   } else {
     auto val = expression(initExpr);
-    emitter_.store(elemLoc, val.value, currentAddr,
-                   objectAccess(currentType, getAlignment(currentType)));
+    emitter_.store(
+        elemLoc, val.value, currentAddr,
+        objectAccess(currentType, addressAlignment(currentAddr, currentType)));
   }
   for (std::size_t index = 1; index < addresses.size(); ++index) {
     if (currentBitField) {
@@ -5928,7 +5934,7 @@ auto Codegen::ExpressionVisitor::emitClassConstruction(
     ExpressionAST* ast, SourceLocation loc, const Type* classType,
     List<ExpressionAST*>* argList, FunctionSymbol* constructorSymbol)
     -> ExpressionResult {
-  classType = gen.traits.remove_cv(classType);
+  classType = gen.traits.remove_cv(gen.traits.remove_atomic(classType));
 
   auto classT = type_cast<ClassType>(classType);
   if (!classT || !classT->symbol())
@@ -6329,7 +6335,8 @@ void Codegen::emitInlinedConstructor(SourceLocation loc,
   auto thisValue = newTemp(thisType, loc);
   emitter_.store(loc, thisPtr, thisValue, getAlignment(thisType));
 
-  auto guard = ThisValueGuard{*this, thisValue};
+  auto currentObject = CurrentObjectGuard{*this, {thisValue, classSymbol}};
+  auto defaultInitializerObject = DefaultInitializerObjectGuard{*this, {}};
   auto enclosingFunction = std::exchange(currentFunctionSymbol_, constructor);
   auto enclosingConstructor = std::exchange(inlinedConstructor_, &inlined);
 

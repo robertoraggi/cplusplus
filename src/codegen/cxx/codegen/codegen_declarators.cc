@@ -520,8 +520,9 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
     return {};
   }
 
-  if (wholeObject && !is_potentially_overlapping_subobject(symbol)) {
-    (void)gen.emitPrvalueInto(fieldPtr, targetType, expressionList->value, loc);
+  if (wholeObject) {
+    (void)gen.emitPrvalueInto(fieldPtr, targetType, expressionList->value, loc,
+                              symbol);
     gen.addSubobjectCleanup(loc, fieldPtr, targetType, true);
     return {};
   }
@@ -549,12 +550,10 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
   auto args = evaluateArguments();
 
   if (aggregateInit) {
-    gen.emitAggregateInit(fieldPtr, targetType, bracedInitList);
+    gen.emitAggregateInit(fieldPtr, targetType, bracedInitList, {}, symbol);
     gen.addSubobjectCleanup(loc, fieldPtr, targetType, true);
     return {};
   }
-
-  if (gen.hasNoValueRepresentation(targetType)) return {};
 
   auto bitField = symbol_cast<FieldSymbol>(symbol);
   if (bitField && !bitField->isBitField()) bitField = nullptr;
@@ -575,9 +574,7 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
       return {};
     }
 
-    if (gen.control()->memoryLayout()->sizeOf(targetType))
-      gen.emitter_.zeroInitialize(loc, fieldPtr, gen.convertType(targetType));
-
+    gen.emitZeroInitialization(loc, fieldPtr, targetType, symbol);
     return {};
   }
 
@@ -601,7 +598,7 @@ auto Codegen::MemInitializerVisitor::emitSubobjectInit(
     }
   }
 
-  if (gen.traits.is_class_or_union(gen.traits.remove_cv(targetType)) &&
+  if (gen.holdsClassValue(targetType) &&
       (gen.emitter_.typeKind(gen.emitter_.typeOf(value)) ==
        ir::TypeKind::Pointer)) {
     value = gen.emitter_.load(loc, gen.convertType(targetType), value,

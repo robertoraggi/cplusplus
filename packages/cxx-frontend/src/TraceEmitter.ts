@@ -826,8 +826,13 @@ export class TraceEmitter implements EmitterDelegate {
     );
   }
 
-  memsetZero(loc: TokenIndex, address: ValueRef, size: number): void {
-    this.#emit(`memset.zero %${address} size ${size}`);
+  memsetZero(
+    loc: TokenIndex,
+    address: ValueRef,
+    size: number,
+    alignment: number,
+  ): void {
+    this.#emit(`memset.zero %${address} size ${size} align ${alignment}`);
   }
 
   memcpy(

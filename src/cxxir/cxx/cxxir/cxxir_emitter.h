@@ -205,8 +205,8 @@ class CxxIREmitter final : public Emitter {
                        std::string_view symbol) -> ValueRef override;
   void store(SourceLocation loc, ValueRef value, ValueRef address,
              const Access& access) override;
-  void memsetZero(SourceLocation loc, ValueRef address,
-                  std::uint64_t size) override;
+  void memsetZero(SourceLocation loc, ValueRef address, std::uint64_t size,
+                  std::uint64_t alignment) override;
   void memcpy(SourceLocation loc, ValueRef destination, ValueRef source,
               std::uint64_t size) override;
   void zeroInitialize(SourceLocation loc, ValueRef address,

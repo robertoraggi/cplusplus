@@ -1008,8 +1008,9 @@ void TypeChecker::checkTemporaryBoundToMember(FieldSymbol* field,
       !traits.initializer_list_element_type(field->type()))
     return;
   const auto bindsTemporary =
-      bindsReference ? !materializedTemporaries(traits, clause).empty()
-                     : !extendedBackingArrays(traits, clause).empty();
+      bindsReference
+          ? !materializedTemporaries(traits, clause).empty()
+          : !lifetimeExtendedObjects(traits, clause).backingArrays.empty();
   if (!bindsTemporary) return;
 
   unit_->error(location,
