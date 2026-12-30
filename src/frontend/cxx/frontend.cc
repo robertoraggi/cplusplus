@@ -933,16 +933,22 @@ void Frontend::Private::showSearchPaths(std::format_context::iterator& out) {
   collectExistingDirectories(out, preprocessor->systemIncludePaths(),
                              anglePaths);
 
-  std::vector<std::string> frameworkPaths;
+  std::vector<std::string> userFrameworkPaths;
+  collectExistingDirectories(out, preprocessor->userFrameworkPaths(),
+                             userFrameworkPaths);
+
+  std::vector<std::string> systemFrameworkPaths;
   collectExistingDirectories(out, preprocessor->systemFrameworkPaths(),
-                             frameworkPaths);
+                             systemFrameworkPaths);
 
   out = std::format_to(out, "#include \"...\" search starts here:\n");
   for (const auto& path : quotePaths) out = std::format_to(out, " {}\n", path);
 
   out = std::format_to(out, "#include <...> search starts here:\n");
+  for (const auto& path : userFrameworkPaths)
+    out = std::format_to(out, " {} (framework directory)\n", path);
   for (const auto& path : anglePaths) out = std::format_to(out, " {}\n", path);
-  for (const auto& path : frameworkPaths)
+  for (const auto& path : systemFrameworkPaths)
     out = std::format_to(out, " {} (framework directory)\n", path);
 
   out = std::format_to(out, "End of search list.\n");

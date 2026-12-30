@@ -391,6 +391,12 @@ auto createToolchain(const CLI& cli, Preprocessor* preprocessor,
   for (const auto& path : cli.get("-iquote")) {
     preprocessor->addQuoteIncludePath(path);
   }
+  for (const auto& path : cli.get("-F")) {
+    preprocessor->addUserFrameworkPath(path);
+  }
+  for (const auto& path : cli.get("-iframework")) {
+    preprocessor->addSystemFrameworkPath(path);
+  }
   for (const auto& path : cli.get("-I")) {
     preprocessor->addUserIncludePath(path);
   }

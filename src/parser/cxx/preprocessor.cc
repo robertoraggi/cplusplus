@@ -73,66 +73,93 @@ std::unordered_set<std::string_view> enabledBuiltins{
 };
 // clang-format on
 
-std::unordered_set<std::string_view> enabledExtensions{
-    "__cxx_binary_literals__",
-    "cxx_string_literal_templates",
+enum class FeatureCondition : std::uint8_t {
+  kNever,
+  kAlways,
+  kC,
+  kCxx,
+  kCxxExceptions,
+  kCxxRtti,
+  kAttribute,
 };
 
-std::unordered_set<std::string_view> enabledFeatures{
-    "__cxx_aggregate_nsdmi__",
-    "__cxx_alias_templates__",
-    "__cxx_binary_literals__",
-    "__cxx_constexpr__",
-    "__cxx_decltype__",
-    "__cxx_decltype_auto__",
-    "__cxx_deleted_functions__",
-    "__cxx_generic_lambdas__",
-    "__cxx_init_captures__",
-    "__cxx_noexcept__",
-    "__cxx_nullptr__",
-    "__cxx_reference_qualified_functions__",
-    "__cxx_relaxed_constexpr__",
-    "__cxx_return_type_deduction__",
-    "__cxx_rvalue_references__",
-    "__cxx_static_assert__",
-    "__cxx_variable_templates__",
-    "__cxx_variadic_templates__",
-    "cxx_alias_templates",
-    "cxx_alignas",
-    "cxx_alignof",
-    "cxx_atomic",
-    "cxx_attributes",
-    "cxx_auto_type",
-    "cxx_constexpr_string_builtins",
-    "cxx_constexpr",
-    "cxx_decltype_incomplete_return_types",
-    "cxx_decltype",
-    "cxx_default_function_template_args",
-    "cxx_defaulted_functions",
-    "cxx_delegating_constructors",
-    "cxx_deleted_functions",
-    "cxx_exceptions",
-    "cxx_explicit_conversions",
-    "cxx_generalized_initializers",
-    "cxx_inline_namespaces",
-    "cxx_lambdas",
-    "cxx_local_type_template_args",
-    "cxx_noexcept",
-    "cxx_nullptr",
-    "cxx_override_control",
-    "cxx_range_for",
-    "cxx_raw_string_literals",
-    "cxx_reference_qualified_functions",
-    "cxx_rtti",
-    "cxx_rvalue_references",
-    "cxx_static_assert",
-    "cxx_strong_enums",
-    "cxx_thread_local",
-    "cxx_trailing_return",
-    "cxx_unicode_literals",
-    "cxx_unrestricted_unions",
-    "cxx_user_literals",
-    "cxx_variadic_templates",
+struct FeatureTest {
+  std::string_view name;
+  FeatureCondition feature = FeatureCondition::kNever;
+  FeatureCondition extension = FeatureCondition::kNever;
+  std::string_view attribute;
+};
+
+constexpr FeatureTest featureTests[] = {
+    {"attribute_deprecated_with_message", FeatureCondition::kAttribute,
+     FeatureCondition::kNever, "deprecated"},
+    {"attribute_deprecated_with_replacement", FeatureCondition::kAttribute,
+     FeatureCondition::kNever, "deprecated"},
+    {"attribute_ext_vector_type", FeatureCondition::kAttribute,
+     FeatureCondition::kNever, "ext_vector_type"},
+    {"c_alignas", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_alignof", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_atomic", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_attributes", FeatureCondition::kNever, FeatureCondition::kAlways},
+    {"c_fixed_enum", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_generic_selections", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_static_assert", FeatureCondition::kC, FeatureCondition::kAlways},
+    {"c_thread_local", FeatureCondition::kC},
+    {"cxx_access_control_sfinae", FeatureCondition::kCxx},
+    {"cxx_aggregate_nsdmi", FeatureCondition::kCxx},
+    {"cxx_alias_templates", FeatureCondition::kCxx},
+    {"cxx_alignas", FeatureCondition::kCxx},
+    {"cxx_alignof", FeatureCondition::kCxx},
+    {"cxx_atomic", FeatureCondition::kCxx},
+    {"cxx_attributes", FeatureCondition::kCxx},
+    {"cxx_attributes_on_using_declarations", FeatureCondition::kNever,
+     FeatureCondition::kCxx},
+    {"cxx_auto_type", FeatureCondition::kCxx},
+    {"cxx_binary_literals", FeatureCondition::kCxx, FeatureCondition::kAlways},
+    {"cxx_constexpr", FeatureCondition::kCxx},
+    {"cxx_contextual_conversions", FeatureCondition::kCxx},
+    {"cxx_constexpr_string_builtins", FeatureCondition::kCxx},
+    {"cxx_decltype", FeatureCondition::kCxx},
+    {"cxx_decltype_auto", FeatureCondition::kCxx},
+    {"cxx_decltype_incomplete_return_types", FeatureCondition::kCxx},
+    {"cxx_default_function_template_args", FeatureCondition::kCxx},
+    {"cxx_defaulted_functions", FeatureCondition::kCxx},
+    {"cxx_delegating_constructors", FeatureCondition::kCxx},
+    {"cxx_deleted_functions", FeatureCondition::kCxx},
+    {"cxx_exceptions", FeatureCondition::kCxxExceptions},
+    {"cxx_explicit_conversions", FeatureCondition::kCxx},
+    {"cxx_explicit_this_parameter", FeatureCondition::kNever,
+     FeatureCondition::kCxx},
+    {"cxx_fixed_enum", FeatureCondition::kNever, FeatureCondition::kAlways},
+    {"cxx_generalized_initializers", FeatureCondition::kCxx},
+    {"cxx_generalized_nttp", FeatureCondition::kNever, FeatureCondition::kCxx},
+    {"cxx_generic_lambdas", FeatureCondition::kCxx},
+    {"cxx_implicit_moves", FeatureCondition::kCxx},
+    {"cxx_inheriting_constructors", FeatureCondition::kCxx},
+    {"cxx_init_captures", FeatureCondition::kCxx},
+    {"cxx_inline_namespaces", FeatureCondition::kCxx},
+    {"cxx_lambdas", FeatureCondition::kCxx},
+    {"cxx_local_type_template_args", FeatureCondition::kCxx},
+    {"cxx_noexcept", FeatureCondition::kCxx},
+    {"cxx_nonstatic_member_init", FeatureCondition::kCxx},
+    {"cxx_nullptr", FeatureCondition::kCxx},
+    {"cxx_override_control", FeatureCondition::kCxx},
+    {"cxx_range_for", FeatureCondition::kCxx},
+    {"cxx_raw_string_literals", FeatureCondition::kCxx},
+    {"cxx_reference_qualified_functions", FeatureCondition::kCxx},
+    {"cxx_relaxed_constexpr", FeatureCondition::kCxx},
+    {"cxx_return_type_deduction", FeatureCondition::kCxx},
+    {"cxx_rtti", FeatureCondition::kCxxRtti},
+    {"cxx_rvalue_references", FeatureCondition::kCxx},
+    {"cxx_static_assert", FeatureCondition::kCxx},
+    {"cxx_strong_enums", FeatureCondition::kCxx},
+    {"cxx_thread_local", FeatureCondition::kCxx},
+    {"cxx_trailing_return", FeatureCondition::kCxx},
+    {"cxx_unicode_literals", FeatureCondition::kCxx},
+    {"cxx_unrestricted_unions", FeatureCondition::kCxx},
+    {"cxx_user_literals", FeatureCondition::kCxx},
+    {"cxx_variable_templates", FeatureCondition::kCxx},
+    {"cxx_variadic_templates", FeatureCondition::kCxx},
 };
 
 inline auto getHeaderName(const cxx::Include& include) -> std::string {
@@ -419,11 +446,6 @@ struct TransparentStringEqual {
     }
   };
   return std::visit(Visitor{}, macro);
-}
-
-[[nodiscard]] inline auto isObjectLikeMacro(const Macro& macro) -> bool {
-  return std::holds_alternative<ObjectMacro>(macro) ||
-         std::holds_alternative<BuiltinObjectMacro>(macro);
 }
 
 [[nodiscard]] inline auto isFunctionLikeMacro(const Macro& macro) -> bool {
@@ -777,6 +799,8 @@ struct Preprocessor::Private {
   long cplusplusVersion_ = 202400L;
   long stdcVersion_ = 202311L;
   TripleArch targetArch_ = TripleArch::kUnknown;
+  bool exceptionsEnabled_ = true;
+  bool rttiEnabled_ = true;
   bool disableCurrentDirSearch_ = false;
   struct PendingConcatenation {
     std::string spelling;
@@ -786,6 +810,7 @@ struct Preprocessor::Private {
   std::optional<PendingConcatenation> pendingConcatenation_;
   std::vector<std::string> systemIncludePaths_;
   std::vector<std::string> systemFrameworkPaths_;
+  std::vector<std::string> userFrameworkPaths_;
   std::vector<std::string> quoteIncludePaths_;
   std::vector<std::string> userIncludePaths_;
   std::vector<std::pair<std::string, bool>> includedFiles_;
@@ -916,6 +941,56 @@ struct Preprocessor::Private {
   }
 
   [[nodiscard]] auto copyTok(const Tok& src) -> Tok { return src; }
+
+  [[nodiscard]] auto satisfies(FeatureCondition condition,
+                               const FeatureTest& test) const -> bool {
+    switch (condition) {
+      case FeatureCondition::kNever:
+        return false;
+      case FeatureCondition::kAlways:
+        return true;
+      case FeatureCondition::kC:
+        return language_ == LanguageKind::kC;
+      case FeatureCondition::kCxx:
+        return language_ == LanguageKind::kCXX;
+      case FeatureCondition::kCxxExceptions:
+        return language_ == LanguageKind::kCXX && exceptionsEnabled_;
+      case FeatureCondition::kCxxRtti:
+        return language_ == LanguageKind::kCXX && rttiEnabled_;
+      case FeatureCondition::kAttribute:
+        return supportsGnuAttribute(test.attribute, *control_->memoryLayout());
+    }
+    return false;
+  }
+
+  [[nodiscard]] static auto featureName(std::string_view id)
+      -> std::string_view {
+    if (!id.starts_with("__")) return id;
+    auto spelled = id.substr(2);
+    if (!spelled.ends_with("__")) return id;
+    spelled.remove_suffix(2);
+    return spelled;
+  }
+
+  [[nodiscard]] static auto featureTest(std::string_view id)
+      -> const FeatureTest* {
+    auto it =
+        std::ranges::find(featureTests, featureName(id), &FeatureTest::name);
+    if (it == std::ranges::end(featureTests)) return nullptr;
+    return &*it;
+  }
+
+  [[nodiscard]] auto hasFeature(std::string_view id) const -> bool {
+    auto test = featureTest(id);
+    return test && satisfies(test->feature, *test);
+  }
+
+  [[nodiscard]] auto hasExtension(std::string_view id) const -> bool {
+    auto test = featureTest(id);
+    if (!test) return false;
+    if (satisfies(test->feature, *test)) return true;
+    return satisfies(test->extension, *test);
+  }
 
   [[nodiscard]] auto tokenForDiagnostic(const Tok& tk) const -> Token {
     Token token(tk.kind, tk.offset, tk.length);
@@ -1219,10 +1294,18 @@ struct Preprocessor::Private {
       -> std::optional<ResolveResult>;
 
   struct SearchDirectory {
-    const std::string* path = nullptr;
+    std::string path;
     bool isSystem = false;
     bool isFramework = false;
   };
+
+  [[nodiscard]] auto currentFileIsSystem() const -> bool;
+
+  [[nodiscard]] static auto enclosingFramework(std::string_view directory)
+      -> std::string_view;
+
+  static void appendSubframeworkDirs(std::vector<SearchDirectory>& dirs,
+                                     std::string_view curDir, bool isSystem);
 
   [[nodiscard]] auto buildSearchDirs(const std::string& curDir,
                                      bool isQuoted) const
@@ -1553,8 +1636,7 @@ void Preprocessor::Private::initialize() {
           ++pos;
         }
         if (pos < end && pos->is(TokenKind::T_RPAREN)) ++pos;
-        result.push_back(
-            replaceWithBoolLiteral(macroId, enabledFeatures.contains(id)));
+        result.push_back(replaceWithBoolLiteral(macroId, hasFeature(id)));
         return result;
       });
 
@@ -1594,8 +1676,7 @@ void Preprocessor::Private::initialize() {
           ++pos;
         }
         if (pos < end && pos->is(TokenKind::T_RPAREN)) ++pos;
-        result.push_back(
-            replaceWithBoolLiteral(macroId, enabledExtensions.contains(id)));
+        result.push_back(replaceWithBoolLiteral(macroId, hasExtension(id)));
         return result;
       });
 
@@ -1626,6 +1707,17 @@ void Preprocessor::Private::initialize() {
         return {replaceWithIntegerLiteral(
             *context.tok,
             std::format("{}L", hasCppAttributeExpression(context)))};
+      });
+
+  adddBuiltinFunctionMacro(
+      "__building_module",
+      [this, replaceWithBoolLiteral](
+          const MacroExpansionContext& context) -> TokVector {
+        const auto count = context.end - context.pos;
+        if (count != 3 || context.pos[1].isNot(TokenKind::T_IDENTIFIER))
+          error(context.tok,
+                "'__building_module' requires one module identifier");
+        return {replaceWithBoolLiteral(*context.tok, false)};
       });
 
   auto hasInclude =
@@ -4131,12 +4223,15 @@ auto Preprocessor::Private::resolve(const Include& include,
   const auto headerName = getHeaderName(include);
   const bool isQuoted = std::holds_alternative<QuoteInclude>(include);
 
-  const auto searchDependsOnCurrentPath = isQuoted || isIncludeNext;
+  auto currentPath = currentPath_.string();
+  const auto searchDependsOnCurrentPath =
+      isQuoted || isIncludeNext || !enclosingFramework(currentPath).empty();
+  if (!searchDependsOnCurrentPath) currentPath.clear();
 
   auto cacheKey = IncludeCacheKey{
       .isQuoted = isQuoted,
       .isIncludeNext = isIncludeNext,
-      .currentPath = searchDependsOnCurrentPath ? currentPath_.string() : "",
+      .currentPath = std::move(currentPath),
       .headerName = headerName,
   };
 
@@ -4174,33 +4269,66 @@ auto Preprocessor::Private::resolveUncached(const Include& include,
   return std::nullopt;
 }
 
+auto Preprocessor::Private::currentFileIsSystem() const -> bool {
+  for (auto it = cursors_.rbegin(); it != cursors_.rend(); ++it) {
+    if (it->sourceFile) return it->sourceFile->isSystemHeader;
+  }
+  return false;
+}
+
+auto Preprocessor::Private::enclosingFramework(std::string_view directory)
+    -> std::string_view {
+  while (!directory.ends_with(".framework")) {
+    const auto separator = directory.rfind('/');
+    if (separator == std::string_view::npos) return {};
+    directory = directory.substr(0, separator);
+  }
+  return directory;
+}
+
+void Preprocessor::Private::appendSubframeworkDirs(
+    std::vector<SearchDirectory>& dirs, std::string_view curDir,
+    bool isSystem) {
+  for (auto framework = enclosingFramework(curDir); !framework.empty();) {
+    dirs.push_back({.path = std::format("{}/Frameworks", framework),
+                    .isSystem = isSystem,
+                    .isFramework = true});
+    const auto separator = framework.rfind('/');
+    if (separator == std::string_view::npos) return;
+    framework = enclosingFramework(framework.substr(0, separator));
+  }
+}
+
 auto Preprocessor::Private::buildSearchDirs(const std::string& curDir,
                                             bool isQuoted) const
     -> std::vector<SearchDirectory> {
   std::vector<SearchDirectory> dirs;
   if (isQuoted) {
     if (!disableCurrentDirSearch_ && !curDir.empty())
-      dirs.push_back({.path = &curDir});
-    for (const auto& path : quoteIncludePaths_) dirs.push_back({.path = &path});
+      dirs.push_back({.path = curDir});
+    for (const auto& path : quoteIncludePaths_) dirs.push_back({.path = path});
   }
-  for (const auto& path : userIncludePaths_) dirs.push_back({.path = &path});
+  for (const auto& path : userFrameworkPaths_)
+    dirs.push_back({.path = path, .isFramework = true});
+  for (const auto& path : userIncludePaths_) dirs.push_back({.path = path});
   for (const auto& path : systemIncludePaths_)
-    dirs.push_back({.path = &path, .isSystem = true});
+    dirs.push_back({.path = path, .isSystem = true});
   for (const auto& path : systemFrameworkPaths_)
-    dirs.push_back({.path = &path, .isSystem = true, .isFramework = true});
+    dirs.push_back({.path = path, .isSystem = true, .isFramework = true});
+  appendSubframeworkDirs(dirs, curDir, currentFileIsSystem());
   return dirs;
 }
 
 auto Preprocessor::Private::candidateFileNames(const SearchDirectory& directory,
                                                std::string_view headerName)
     -> std::vector<fs::path> {
-  if (!directory.isFramework) return {fs::path(*directory.path) / headerName};
+  if (!directory.isFramework) return {fs::path(directory.path) / headerName};
 
   const auto slash = headerName.find('/');
   if (slash == std::string_view::npos || slash == 0) return {};
 
   const auto framework =
-      fs::path(*directory.path) /
+      fs::path(directory.path) /
       std::format("{}.framework", headerName.substr(0, slash));
   const auto file = headerName.substr(slash + 1);
   return {framework / "Headers" / file, framework / "PrivateHeaders" / file};
@@ -4218,7 +4346,7 @@ auto Preprocessor::Private::buildCandidates(const Include& include,
 
   if (isIncludeNext) {
     for (std::size_t i = 0; i < dirs.size(); ++i) {
-      if (*dirs[i].path == curDir) {
+      if (dirs[i].path == curDir) {
         startIndex = i + 1;
         break;
       }
@@ -4263,7 +4391,7 @@ auto Preprocessor::Private::resolveNext(const TryCandidate& tryCandidate,
 
   std::size_t startIndex = 0;
   for (std::size_t i = 0; i < dirs.size(); ++i) {
-    if (*dirs[i].path == curDir) {
+    if (dirs[i].path == curDir) {
       startIndex = i + 1;
       break;
     }
@@ -4522,6 +4650,14 @@ void Preprocessor::setTargetArch(TripleArch arch) {
     d->targetArch_ = arch;
     ++d->keywordEpoch_;
   }
+}
+
+void Preprocessor::setExceptionsEnabled(bool exceptionsEnabled) {
+  d->exceptionsEnabled_ = exceptionsEnabled;
+}
+
+void Preprocessor::setRttiEnabled(bool rttiEnabled) {
+  d->rttiEnabled_ = rttiEnabled;
 }
 
 auto Preprocessor::preprocessorDelegate() const -> PreprocessorDelegate* {
@@ -4852,6 +4988,16 @@ auto Preprocessor::systemFrameworkPaths() const
 void Preprocessor::addSystemFrameworkPath(std::string path) {
   stripTrailingSep(path);
   d->systemFrameworkPaths_.push_back(std::move(path));
+}
+
+auto Preprocessor::userFrameworkPaths() const
+    -> const std::vector<std::string>& {
+  return d->userFrameworkPaths_;
+}
+
+void Preprocessor::addUserFrameworkPath(std::string path) {
+  stripTrailingSep(path);
+  d->userFrameworkPaths_.push_back(std::move(path));
 }
 
 void Preprocessor::addQuoteIncludePath(std::string path) {

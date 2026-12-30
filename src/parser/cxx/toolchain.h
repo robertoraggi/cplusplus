@@ -73,11 +73,9 @@ class Toolchain {
 
   [[nodiscard]] auto rttiEnabled() const -> bool { return rttiEnabled_; }
 
-  void setRttiEnabled(bool rttiEnabled) { rttiEnabled_ = rttiEnabled; }
+  void setRttiEnabled(bool rttiEnabled);
 
-  void setExceptionsEnabled(bool exceptionsEnabled) {
-    exceptionsEnabled_ = exceptionsEnabled;
-  }
+  void setExceptionsEnabled(bool exceptionsEnabled);
 
   [[nodiscard]] auto supportsPositionIndependence() const -> bool;
 
@@ -162,6 +160,9 @@ class Toolchain {
   void addWASICxx26Macros();
 
  protected:
+  [[nodiscard]] auto hasResourceDirOverride() const -> bool {
+    return !resourceDir_.empty();
+  }
   [[nodiscard]] virtual auto defaultResourceDir() const -> std::string;
   [[nodiscard]] virtual auto defaultSysroot() const -> std::string;
 

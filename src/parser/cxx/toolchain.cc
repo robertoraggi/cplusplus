@@ -149,7 +149,10 @@ auto findLanguageStandard(std::string_view name) -> const LanguageStandard* {
 Toolchain::Toolchain(Preprocessor* preprocessor, Triple triple)
     : preprocessor_(preprocessor), triple_(std::move(triple)) {
   setMemoryLayout(std::make_unique<MemoryLayout>(64));
-  if (preprocessor_) preprocessor_->setTargetArch(triple_.arch());
+  if (!preprocessor_) return;
+  preprocessor_->setTargetArch(triple_.arch());
+  preprocessor_->setExceptionsEnabled(exceptionsEnabled_);
+  preprocessor_->setRttiEnabled(rttiEnabled_);
 }
 
 Toolchain::~Toolchain() = default;
@@ -178,6 +181,16 @@ auto Toolchain::defaultPositionIndependence() const -> PositionIndependence {
 void Toolchain::setLanguage(LanguageKind language) {
   language_ = language;
   if (preprocessor_) preprocessor_->setLanguage(language);
+}
+
+void Toolchain::setExceptionsEnabled(bool exceptionsEnabled) {
+  exceptionsEnabled_ = exceptionsEnabled;
+  if (preprocessor_) preprocessor_->setExceptionsEnabled(exceptionsEnabled);
+}
+
+void Toolchain::setRttiEnabled(bool rttiEnabled) {
+  rttiEnabled_ = rttiEnabled;
+  if (preprocessor_) preprocessor_->setRttiEnabled(rttiEnabled);
 }
 
 void Toolchain::setLanguageStandard(const LanguageStandard* languageStandard) {

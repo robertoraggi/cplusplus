@@ -116,6 +116,9 @@ std::vector<CLIOptionDescr> options{
     {"-F", "<dir>", "Add <dir> to the framework search path",
      CLIOptionDescrKind::kSeparated},
 
+    {"-iframework", "<dir>", "Add <dir> to the system framework search path",
+     CLIOptionDescrKind::kSeparated},
+
     {"-framework", "<name>", "Link the named framework",
      CLIOptionDescrKind::kSeparated},
 
