@@ -1571,6 +1571,7 @@ auto Parser::parse_primary_expression(ExpressionAST*& yyast,
   if (parse_this_expression(yyast)) return true;
   if (parse_literal(yyast)) return true;
   if (parse_lambda_expression(yyast)) return true;
+  if (parse_block_literal_expression(yyast)) return true;
   if (parse_requires_expression(yyast)) return true;
   if (lookat(TokenKind::T_LPAREN, TokenKind::T_RPAREN)) return false;
   if (parse_fold_expression(yyast, ctx)) return true;
@@ -2339,6 +2340,68 @@ auto Parser::parse_lambda_expression(ExpressionAST*& yyast) -> bool {
   binder_.completeLambdaBody(ast);
 
   return true;
+}
+
+auto Parser::parse_block_literal_expression(ExpressionAST*& yyast) -> bool {
+  if (!config().blocksEnabled) return false;
+
+  SourceLocation caretLoc;
+  if (!match(TokenKind::T_CARET, caretLoc)) return false;
+
+  auto _ = CombinedScopeGuard{this};
+
+  auto ast = BlockLiteralExpressionAST::create(pool_);
+  yyast = ast;
+  ast->caretLoc = caretLoc;
+
+  binder_.bind(ast);
+  pushScope(ast->symbol);
+
+  DeclSpecs specs{unit_};
+  parse_block_declarator(ast, specs);
+
+  parse_optional_attribute_specifier_seq(ast->attributeList,
+                                         AllowedAttributes::kGnuAttribute);
+
+  binder_.complete(ast, specs);
+  if (auto parameters = ast->symbol->functionParameters())
+    pushScope(parameters);
+
+  TranslationUnit::ImmediateEscalationScope immediateEscalation{unit_};
+  EnclosingStatementGuard enclosing{this};
+  if (!parse_compound_statement(ast->statement, nullptr, false, false, true))
+    parse_error("expected a compound statement");
+
+  binder_.completeBlockLiteralBody(ast);
+
+  return true;
+}
+
+void Parser::parse_block_declarator(BlockLiteralExpressionAST* ast,
+                                    DeclSpecs& specs) {
+  if (lookat(TokenKind::T_LBRACE)) return;
+
+  if (lookat(TokenKind::T_LPAREN)) {
+    FunctionDeclaratorChunkAST* parameters = nullptr;
+    if (!parse_function_declarator(parameters, Decl{specs},
+                                   DeclaratorKind::kAbstractDeclarator,
+                                   false)) {
+      parse_error("expected a parameter declaration clause");
+      return;
+    }
+    ast->declarator = DeclaratorAST::create(pool_);
+    ast->declarator->declaratorChunkList =
+        make_list_node<DeclaratorChunkAST>(pool_, parameters);
+    return;
+  }
+
+  if (!parse_type_specifier_seq(ast->typeSpecifierList, specs)) {
+    parse_error("expected a type specifier");
+    return;
+  }
+
+  Decl decl{specs};
+  parse_optional_abstract_declarator(ast->declarator, decl);
 }
 
 void Parser::parse_lambda_body(LambdaExpressionAST* ast,
@@ -4041,11 +4104,15 @@ auto Parser::parse_unary_operator(SourceLocation& opLoc) -> bool {
 }
 
 void Parser::check_coroutine_suitability(SourceLocation location) {
-  if (binder_.inTemplate()) return;
   for (auto current = scope(); current; current = current->parent()) {
     if (symbol_cast<LambdaSymbol>(current)) return;
+    if (symbol_cast<BlockLiteralSymbol>(current)) {
+      parse_error(location, "a block literal shall not be a coroutine");
+      return;
+    }
     auto function = symbol_cast<FunctionSymbol>(current);
     if (!function) continue;
+    if (binder_.inTemplate()) return;
     if (function->isConstexpr() && !function->isDefaulted())
       parse_error(location,
                   "a constexpr or consteval function shall not be a coroutine");
@@ -8625,6 +8692,16 @@ auto Parser::parse_ptr_operator(PtrOperatorAST*& yyast) -> bool {
     yyast = ast;
 
     ast->starLoc = starLoc;
+
+    parse_ptr_operator_qualifiers(ast->attributeList, ast->cvQualifierList);
+
+    return true;
+  } else if (SourceLocation caretLoc;
+             config().blocksEnabled && match(TokenKind::T_CARET, caretLoc)) {
+    auto ast = BlockPointerOperatorAST::create(pool_);
+    yyast = ast;
+
+    ast->caretLoc = caretLoc;
 
     parse_ptr_operator_qualifiers(ast->attributeList, ast->cvQualifierList);
 

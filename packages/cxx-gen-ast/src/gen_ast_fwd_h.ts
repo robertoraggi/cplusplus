@@ -94,6 +94,7 @@ enum class ImplicitCastKind {
   kTemporaryMaterializationConversion,
   kUserDefinedConversion,
   kAddressSpaceConversion,
+  kBlockPointerConversion,
 };
 
 ${code.join("\n").trimEnd()}

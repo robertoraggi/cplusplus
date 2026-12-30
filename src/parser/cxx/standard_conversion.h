@@ -319,6 +319,13 @@ class StandardConversion {
   [[nodiscard]] auto memberPointerConversionSequence(
       ImplicitConversionSequence sequence, const Type* sourceType,
       const Type* targetType) -> std::optional<ImplicitConversionSequence>;
+  [[nodiscard]] auto hasBooleanConversion(
+      const Type* sourceType, InitializationKind initializationKind) const
+      -> bool;
+  [[nodiscard]] auto blockPointerConversionSequence(
+      ImplicitConversionSequence sequence, ExpressionAST* expr,
+      const Type* sourceType, const Type* targetType)
+      -> std::optional<ImplicitConversionSequence>;
 
   void warnPointerConversion(ExpressionAST* expr, const Type* targetType);
 
@@ -457,6 +464,9 @@ class StandardConversion {
   [[nodiscard]] auto hasUniqueNonVirtualBase(const ClassType* derived,
                                              const ClassType* base) -> bool;
 
+  [[nodiscard]] auto compositeBlockPointerType(const Type* left,
+                                               const Type* right)
+      -> const Type*;
   [[nodiscard]] auto compositeVoidPointerType(const Type* left,
                                               const Type* right) -> const Type*;
 

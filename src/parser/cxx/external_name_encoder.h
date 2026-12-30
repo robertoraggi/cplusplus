@@ -108,6 +108,8 @@ class ExternalNameEncoder {
       -> std::string_view;
 
   void encodeType(const Type* type);
+  void encodeMemberFunctionType(const Type* classType,
+                                const FunctionType* functionType);
   [[nodiscard]] auto encodeDependentName(NestedNameSpecifierAST* nns,
                                          UnqualifiedIdAST* id) -> bool;
   [[nodiscard]] auto encodeDependentTemplateId(UnqualifiedIdAST* id) -> bool;
@@ -213,9 +215,25 @@ class ExternalNameEncoder {
       const TemplateParameterSubstitution& parameter) -> bool;
   void enterSubstitution(const TemplateParameterSubstitution& parameter);
 
+  struct MemberFunctionTypeSubstitution {
+    const Type* classType = nullptr;
+    const FunctionType* functionType = nullptr;
+  };
+
   using Substitution =
       std::variant<const Type*, Symbol*, TemplatePrefixSubstitution,
-                   TemplateParameterSubstitution>;
+                   TemplateParameterSubstitution,
+                   MemberFunctionTypeSubstitution>;
+
+  [[nodiscard]] auto isSameType(const Type* left, const Type* right) const
+      -> bool;
+  [[nodiscard]] auto isSameMemberFunctionType(
+      const Substitution& substitution,
+      const MemberFunctionTypeSubstitution& member) const -> bool;
+  [[nodiscard]] auto encodeSubstitution(
+      const MemberFunctionTypeSubstitution& member) -> bool;
+  void enterSubstitution(const MemberFunctionTypeSubstitution& member);
+
   std::vector<Substitution> substs_;
   std::string out_;
   StructorVariant structorVariant_ = StructorVariant::Complete;

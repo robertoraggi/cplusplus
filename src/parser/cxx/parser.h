@@ -308,6 +308,9 @@ class Parser final {
       NestedNameSpecifierAST*& yyast, NestedNameSpecifierContext ctx, int depth,
       MemberAccess memberAccess) -> bool;
   [[nodiscard]] auto parse_lambda_expression(ExpressionAST*& yyast) -> bool;
+  [[nodiscard]] auto parse_block_literal_expression(ExpressionAST*& yyast)
+      -> bool;
+  void parse_block_declarator(BlockLiteralExpressionAST* ast, DeclSpecs& specs);
   void parse_lambda_body(LambdaExpressionAST* ast,
                          CompoundStatementAST*& yyast);
   [[nodiscard]] auto parse_lambda_specifier_seq(

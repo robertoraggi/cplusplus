@@ -3520,6 +3520,47 @@ class LambdaExpressionAST final : public ExpressionAST {
   LambdaExpressionAST() : ExpressionAST(Kind) {}
 };
 
+class BlockLiteralExpressionAST final : public ExpressionAST {
+ public:
+  static constexpr ASTKind Kind = ASTKind::BlockLiteralExpression;
+
+  SourceLocation caretLoc;
+  List<SpecifierAST*>* typeSpecifierList = nullptr;
+  DeclaratorAST* declarator = nullptr;
+  List<AttributeSpecifierAST*>* attributeList = nullptr;
+  CompoundStatementAST* statement = nullptr;
+  BlockLiteralSymbol* symbol = nullptr;
+
+  void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+
+  [[nodiscard]] auto clone(Arena* arena) -> BlockLiteralExpressionAST* override;
+
+  [[nodiscard]] auto firstSourceLocation() -> SourceLocation override;
+  [[nodiscard]] auto lastSourceLocation() -> SourceLocation override;
+
+  [[nodiscard]] static auto create(Arena* arena) -> BlockLiteralExpressionAST*;
+
+  [[nodiscard]] static auto create(Arena* arena, SourceLocation caretLoc,
+                                   List<SpecifierAST*>* typeSpecifierList,
+                                   DeclaratorAST* declarator,
+                                   List<AttributeSpecifierAST*>* attributeList,
+                                   CompoundStatementAST* statement,
+                                   BlockLiteralSymbol* symbol,
+                                   ValueCategory valueCategory,
+                                   const Type* type)
+      -> BlockLiteralExpressionAST*;
+
+  [[nodiscard]] static auto create(
+      Arena* arena, List<SpecifierAST*>* typeSpecifierList,
+      DeclaratorAST* declarator, List<AttributeSpecifierAST*>* attributeList,
+      CompoundStatementAST* statement, BlockLiteralSymbol* symbol,
+      ValueCategory valueCategory, const Type* type)
+      -> BlockLiteralExpressionAST*;
+
+ protected:
+  BlockLiteralExpressionAST() : ExpressionAST(Kind) {}
+};
+
 class FoldExpressionAST final : public ExpressionAST {
  public:
   static constexpr ASTKind Kind = ASTKind::FoldExpression;
@@ -6936,6 +6977,37 @@ class PtrToMemberOperatorAST final : public PtrOperatorAST {
   PtrToMemberOperatorAST() : PtrOperatorAST(Kind) {}
 };
 
+class BlockPointerOperatorAST final : public PtrOperatorAST {
+ public:
+  static constexpr ASTKind Kind = ASTKind::BlockPointerOperator;
+
+  SourceLocation caretLoc;
+  List<AttributeSpecifierAST*>* attributeList = nullptr;
+  List<SpecifierAST*>* cvQualifierList = nullptr;
+
+  void accept(ASTVisitor* visitor) override { visitor->visit(this); }
+
+  [[nodiscard]] auto clone(Arena* arena) -> BlockPointerOperatorAST* override;
+
+  [[nodiscard]] auto firstSourceLocation() -> SourceLocation override;
+  [[nodiscard]] auto lastSourceLocation() -> SourceLocation override;
+
+  [[nodiscard]] static auto create(Arena* arena) -> BlockPointerOperatorAST*;
+
+  [[nodiscard]] static auto create(Arena* arena, SourceLocation caretLoc,
+                                   List<AttributeSpecifierAST*>* attributeList,
+                                   List<SpecifierAST*>* cvQualifierList)
+      -> BlockPointerOperatorAST*;
+
+  [[nodiscard]] static auto create(Arena* arena,
+                                   List<AttributeSpecifierAST*>* attributeList,
+                                   List<SpecifierAST*>* cvQualifierList)
+      -> BlockPointerOperatorAST*;
+
+ protected:
+  BlockPointerOperatorAST() : PtrOperatorAST(Kind) {}
+};
+
 class BitfieldDeclaratorAST final : public CoreDeclaratorAST {
  public:
   static constexpr ASTKind Kind = ASTKind::BitfieldDeclarator;
@@ -8889,6 +8961,9 @@ auto visit(Visitor&& visitor, ExpressionAST* ast) {
     case LambdaExpressionAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<LambdaExpressionAST*>(ast));
+    case BlockLiteralExpressionAST::Kind:
+      return std::invoke(std::forward<Visitor>(visitor),
+                         static_cast<BlockLiteralExpressionAST*>(ast));
     case FoldExpressionAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<FoldExpressionAST*>(ast));
@@ -9073,6 +9148,7 @@ template <>
     case NestedExpressionAST::Kind:
     case IdExpressionAST::Kind:
     case LambdaExpressionAST::Kind:
+    case BlockLiteralExpressionAST::Kind:
     case FoldExpressionAST::Kind:
     case RightFoldExpressionAST::Kind:
     case LeftFoldExpressionAST::Kind:
@@ -9426,6 +9502,9 @@ auto visit(Visitor&& visitor, PtrOperatorAST* ast) {
     case PtrToMemberOperatorAST::Kind:
       return std::invoke(std::forward<Visitor>(visitor),
                          static_cast<PtrToMemberOperatorAST*>(ast));
+    case BlockPointerOperatorAST::Kind:
+      return std::invoke(std::forward<Visitor>(visitor),
+                         static_cast<BlockPointerOperatorAST*>(ast));
     default:
       cxx_runtime_error("unexpected PtrOperator");
   }  // switch
@@ -9439,6 +9518,7 @@ template <>
     case PointerOperatorAST::Kind:
     case ReferenceOperatorAST::Kind:
     case PtrToMemberOperatorAST::Kind:
+    case BlockPointerOperatorAST::Kind:
       return static_cast<PtrOperatorAST*>(ast);
     default:
       return nullptr;

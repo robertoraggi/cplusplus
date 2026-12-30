@@ -167,6 +167,8 @@ class Control {
   [[nodiscard]] auto getMemberFunctionPointerType(
       const Type* classType, const FunctionType* functionType)
       -> const MemberFunctionPointerType*;
+  [[nodiscard]] auto getBlockPointerType(const FunctionType* functionType)
+      -> const BlockPointerType*;
   [[nodiscard]] auto getDependentType() -> const TypeParameterType*;
 
   [[nodiscard]] auto getTypeParameterType(int index, int depth,
@@ -271,6 +273,9 @@ class Control {
   [[nodiscard]] auto newFunctionSymbol(ScopeSymbol* enclosingScope,
                                        SourceLocation sourceLocation)
       -> FunctionSymbol*;
+  [[nodiscard]] auto newBlockLiteralSymbol(ScopeSymbol* enclosingScope,
+                                           SourceLocation sourceLocation)
+      -> BlockLiteralSymbol*;
   [[nodiscard]] auto newLambdaSymbol(ScopeSymbol* enclosingScope,
                                      SourceLocation sourceLocation)
       -> LambdaSymbol*;

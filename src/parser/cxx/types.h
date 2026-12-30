@@ -486,6 +486,19 @@ class MemberFunctionPointerType final
   }
 };
 
+class BlockPointerType final : public Type,
+                               public std::tuple<const FunctionType*> {
+ public:
+  static constexpr TypeKind Kind = TypeKind::kBlockPointer;
+
+  explicit BlockPointerType(const FunctionType* functionType)
+      : Type(Kind), tuple(functionType) {}
+
+  [[nodiscard]] auto functionType() const -> const FunctionType* {
+    return std::get<0>(*this);
+  }
+};
+
 class NamespaceType final : public Type, public std::tuple<NamespaceSymbol*> {
  public:
   static constexpr TypeKind Kind = TypeKind::kNamespace;

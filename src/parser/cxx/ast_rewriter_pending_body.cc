@@ -391,18 +391,28 @@ void ASTRewriter::requireCompleteDefinitionTypes(TranslationUnit* unit,
   auto functionType = type_cast<FunctionType>(function->type());
   if (!functionType) return;
   requireCompleteDefinitionType(unit, "return", functionType->returnType(),
-                                function->location());
+                                function->location(), "a function definition");
   auto parameters = function->functionParameters();
   if (!parameters) return;
   for (auto parameter : parameters->members() | views::parameters)
     requireCompleteDefinitionType(unit, "parameter", parameter->type(),
-                                  parameter->location());
+                                  parameter->location(),
+                                  "a function definition");
 }
 
-void ASTRewriter::requireCompleteDefinitionType(TranslationUnit* unit,
-                                                std::string_view role,
-                                                const Type* type,
-                                                SourceLocation location) {
+void ASTRewriter::requireCompleteDefinitionTypes(TranslationUnit* unit,
+                                                 BlockLiteralSymbol* block) {
+  if (!unit || !block) return;
+  auto parameters = block->functionParameters();
+  if (!parameters) return;
+  for (auto parameter : parameters->members() | views::parameters)
+    requireCompleteDefinitionType(unit, "parameter", parameter->type(),
+                                  parameter->location(), "a block literal");
+}
+
+void ASTRewriter::requireCompleteDefinitionType(
+    TranslationUnit* unit, std::string_view role, const Type* type,
+    SourceLocation location, std::string_view definitionKind) {
   if (!unit->config().checkTypes) return;
   if (!unqualified_cast<ClassType>(type)) return;
   TypeTraits traits{unit};
@@ -414,8 +424,8 @@ void ASTRewriter::requireCompleteDefinitionType(TranslationUnit* unit,
   else
     return;
   unit->error(location,
-              std::format("{} type '{}' of a function definition is {}", role,
-                          to_diag_string(type), problem));
+              std::format("{} type '{}' of {} is {}", role,
+                          to_diag_string(type), definitionKind, problem));
 }
 
 void ASTRewriter::requireDestructorOfType(TranslationUnit* unit,

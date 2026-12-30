@@ -416,6 +416,10 @@ struct TypeDeduction::CollectSlots {
     collect(type->functionType());
   }
 
+  void operator()(const BlockPointerType* type) {
+    collect(type->functionType());
+  }
+
   void operator()(const ClassType* type) {
     auto classSymbol = type->symbol();
     if (!class_template_of(classSymbol)) return;
@@ -576,6 +580,12 @@ struct TypeDeduction::DeduceType {
     if (!pointer) return false;
     if (!deduction.deduce(P->classType(), pointer->classType())) return false;
     return deduceNextLevel(P->functionType(), pointer->functionType());
+  }
+
+  [[nodiscard]] auto operator()(const BlockPointerType* P) -> bool {
+    auto block = type_cast<BlockPointerType>(A);
+    if (!block) return false;
+    return deduceNextLevel(P->functionType(), block->functionType());
   }
 
   [[nodiscard]] auto operator()(const ClassType* P) -> bool {

@@ -941,6 +941,11 @@ struct IsSameVisitor {
     return true;
   }
 
+  auto operator()(const BlockPointerType* type,
+                  const BlockPointerType* otherType) const -> bool {
+    return typeTraits.is_same(type->functionType(), otherType->functionType());
+  }
+
   auto operator()(const NamespaceType* type,
                   const NamespaceType* otherType) const -> bool {
     return type->symbol() == otherType->symbol();
@@ -1750,6 +1755,32 @@ auto TypeTraits::is_object_pointer(const Type* type) const -> bool {
   return pointer && !is_function(pointer->elementType());
 }
 
+auto TypeTraits::is_block_pointer(const Type* type) const -> bool {
+  return unqualified_cast<BlockPointerType>(type) != nullptr;
+}
+
+auto TypeTraits::is_block_pointer_convertible(const Type* from,
+                                              const Type* to) const -> bool {
+  auto source = unqualified_cast<BlockPointerType>(from);
+  auto target = unqualified_cast<BlockPointerType>(to);
+  if (!source || !target) return false;
+  auto sourceFunction = source->functionType();
+  auto targetFunction = target->functionType();
+  if (unit_->language() == LanguageKind::kC)
+    return is_compatible(sourceFunction, targetFunction);
+  if (sourceFunction->isVariadic() != targetFunction->isVariadic())
+    return false;
+  auto sourceReturn = sourceFunction->returnType();
+  auto targetReturn = targetFunction->returnType();
+  if (!is_class_or_union(sourceReturn) &&
+      is_same(sourceReturn, remove_cv(sourceReturn)))
+    targetReturn = remove_cv(targetReturn);
+  if (!is_same(sourceReturn, targetReturn)) return false;
+  return std::ranges::equal(
+      sourceFunction->parameterTypes(), targetFunction->parameterTypes(),
+      [this](const Type* a, const Type* b) { return is_same(a, b); });
+}
+
 auto TypeTraits::is_vector(const Type* type) const -> bool {
   return type && visit(IsVector{}, type);
 }
@@ -1844,7 +1875,7 @@ auto TypeTraits::is_floating(const Type* type) const -> bool {
 auto TypeTraits::is_scalar(const Type* type) const -> bool {
   return is_arithmetic(type) || is_enum(type) || is_pointer(type) ||
          is_member_pointer(type) || is_null_pointer(type) ||
-         unqualified_cast<BuiltinMetaInfoType>(type);
+         is_block_pointer(type) || unqualified_cast<BuiltinMetaInfoType>(type);
 }
 
 auto TypeTraits::is_object(const Type* type) const -> bool {
@@ -1868,6 +1899,7 @@ auto TypeTraits::is_member_pointer(const Type* type) const -> bool {
 
 auto TypeTraits::can_have_nullability(const Type* type) const -> bool {
   if (is_pointer(type) || is_member_pointer(type)) return true;
+  if (is_block_pointer(type)) return true;
   if (unqualified_cast<AutoType>(type)) return true;
   if (unqualified_cast<DecltypeAutoType>(type)) return true;
   return isDependent(unit_, type);
@@ -2243,6 +2275,12 @@ struct CompatibleTypes {
     auto pointer = type_cast<PointerType>(other);
     if (!pointer) return false;
     return traits.is_compatible(type->elementType(), pointer->elementType());
+  }
+
+  [[nodiscard]] auto operator()(const BlockPointerType* type) const -> bool {
+    auto block = type_cast<BlockPointerType>(other);
+    if (!block) return false;
+    return traits.is_compatible(type->functionType(), block->functionType());
   }
 
   [[nodiscard]] auto operator()(const BoundedArrayType* type) const -> bool {
@@ -3005,6 +3043,13 @@ auto TypeTraits::replace_placeholder_types(const Type* type,
     auto elementType =
         replace_placeholder_types(pointerType->elementType(), replacement);
     return control()->getPointerType(elementType);
+  }
+
+  if (auto blockType = type_cast<BlockPointerType>(type)) {
+    auto functionType =
+        replace_placeholder_types(blockType->functionType(), replacement);
+    return control()->getBlockPointerType(
+        type_cast<FunctionType>(functionType));
   }
 
   if (auto referenceType = type_cast<LvalueReferenceType>(type)) {
@@ -4414,6 +4459,7 @@ auto TypeTraits::is_structural(const Type* type) -> bool {
 
 auto TypeTraits::is_permitted_constant_template_parameter_type(const Type* type)
     -> bool {
+  if (is_block_pointer(type)) return false;
   return is_structural(type);
 }
 

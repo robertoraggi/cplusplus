@@ -82,6 +82,7 @@ enum class ConversionRank {
     case ImplicitCastKind::kComplexToRealConversion:
     case ImplicitCastKind::kComplexConversion:
     case ImplicitCastKind::kUserDefinedConversion:
+    case ImplicitCastKind::kBlockPointerConversion:
       return ConversionRank::kConversion;
     default:
       return ConversionRank::kNone;

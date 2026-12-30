@@ -1549,6 +1549,24 @@ auto LambdaExpressionAST::lastSourceLocation() -> SourceLocation {
   return {};
 }
 
+auto BlockLiteralExpressionAST::firstSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::firstSourceLocation(caretLoc)) return loc;
+  if (auto loc = cxx::firstSourceLocation(typeSpecifierList)) return loc;
+  if (auto loc = cxx::firstSourceLocation(declarator)) return loc;
+  if (auto loc = cxx::firstSourceLocation(attributeList)) return loc;
+  if (auto loc = cxx::firstSourceLocation(statement)) return loc;
+  return {};
+}
+
+auto BlockLiteralExpressionAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(statement)) return loc;
+  if (auto loc = cxx::lastSourceLocation(attributeList)) return loc;
+  if (auto loc = cxx::lastSourceLocation(declarator)) return loc;
+  if (auto loc = cxx::lastSourceLocation(typeSpecifierList)) return loc;
+  if (auto loc = cxx::lastSourceLocation(caretLoc)) return loc;
+  return {};
+}
+
 auto FoldExpressionAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(lparenLoc)) return loc;
   if (auto loc = cxx::firstSourceLocation(leftExpression)) return loc;
@@ -3078,6 +3096,20 @@ auto PtrToMemberOperatorAST::lastSourceLocation() -> SourceLocation {
   return {};
 }
 
+auto BlockPointerOperatorAST::firstSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::firstSourceLocation(caretLoc)) return loc;
+  if (auto loc = cxx::firstSourceLocation(attributeList)) return loc;
+  if (auto loc = cxx::firstSourceLocation(cvQualifierList)) return loc;
+  return {};
+}
+
+auto BlockPointerOperatorAST::lastSourceLocation() -> SourceLocation {
+  if (auto loc = cxx::lastSourceLocation(cvQualifierList)) return loc;
+  if (auto loc = cxx::lastSourceLocation(attributeList)) return loc;
+  if (auto loc = cxx::lastSourceLocation(caretLoc)) return loc;
+  return {};
+}
+
 auto BitfieldDeclaratorAST::firstSourceLocation() -> SourceLocation {
   if (auto loc = cxx::firstSourceLocation(unqualifiedId)) return loc;
   if (auto loc = cxx::firstSourceLocation(attributeList)) return loc;
@@ -3940,6 +3972,7 @@ std::string_view kASTKindNames[] = {
     "nested-expression",
     "id-expression",
     "lambda-expression",
+    "block-literal-expression",
     "fold-expression",
     "right-fold-expression",
     "left-fold-expression",
@@ -4058,6 +4091,7 @@ std::string_view kASTKindNames[] = {
     "pointer-operator",
     "reference-operator",
     "ptr-to-member-operator",
+    "block-pointer-operator",
 
     // CoreDeclaratorAST
     "bitfield-declarator",
@@ -8803,6 +8837,81 @@ auto LambdaExpressionAST::create(
   return node;
 }
 
+auto BlockLiteralExpressionAST::clone(Arena* arena)
+    -> BlockLiteralExpressionAST* {
+  auto node = create(arena);
+
+  node->caretLoc = caretLoc;
+
+  if (typeSpecifierList) {
+    auto it = &node->typeSpecifierList;
+    for (auto node : ListView{typeSpecifierList}) {
+      *it = make_list_node<SpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
+  if (declarator) node->declarator = declarator->clone(arena);
+
+  if (attributeList) {
+    auto it = &node->attributeList;
+    for (auto node : ListView{attributeList}) {
+      *it = make_list_node<AttributeSpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
+  if (statement) node->statement = statement->clone(arena);
+
+  node->symbol = cloneAttribute(arena, symbol);
+  node->valueCategory = cloneAttribute(arena, valueCategory);
+  node->type = cloneAttribute(arena, type);
+
+  return node;
+}
+
+auto BlockLiteralExpressionAST::create(Arena* arena)
+    -> BlockLiteralExpressionAST* {
+  auto node = new (arena) BlockLiteralExpressionAST();
+  return node;
+}
+
+auto BlockLiteralExpressionAST::create(
+    Arena* arena, SourceLocation caretLoc,
+    List<SpecifierAST*>* typeSpecifierList, DeclaratorAST* declarator,
+    List<AttributeSpecifierAST*>* attributeList,
+    CompoundStatementAST* statement, BlockLiteralSymbol* symbol,
+    ValueCategory valueCategory, const Type* type)
+    -> BlockLiteralExpressionAST* {
+  auto node = new (arena) BlockLiteralExpressionAST();
+  node->caretLoc = caretLoc;
+  node->typeSpecifierList = typeSpecifierList;
+  node->declarator = declarator;
+  node->attributeList = attributeList;
+  node->statement = statement;
+  node->symbol = symbol;
+  node->valueCategory = valueCategory;
+  node->type = type;
+  return node;
+}
+
+auto BlockLiteralExpressionAST::create(
+    Arena* arena, List<SpecifierAST*>* typeSpecifierList,
+    DeclaratorAST* declarator, List<AttributeSpecifierAST*>* attributeList,
+    CompoundStatementAST* statement, BlockLiteralSymbol* symbol,
+    ValueCategory valueCategory, const Type* type)
+    -> BlockLiteralExpressionAST* {
+  auto node = new (arena) BlockLiteralExpressionAST();
+  node->typeSpecifierList = typeSpecifierList;
+  node->declarator = declarator;
+  node->attributeList = attributeList;
+  node->statement = statement;
+  node->symbol = symbol;
+  node->valueCategory = valueCategory;
+  node->type = type;
+  return node;
+}
+
 auto FoldExpressionAST::clone(Arena* arena) -> FoldExpressionAST* {
   auto node = create(arena);
 
@@ -13482,6 +13591,55 @@ auto PtrToMemberOperatorAST::create(Arena* arena,
   return node;
 }
 
+auto BlockPointerOperatorAST::clone(Arena* arena) -> BlockPointerOperatorAST* {
+  auto node = create(arena);
+
+  node->caretLoc = caretLoc;
+
+  if (attributeList) {
+    auto it = &node->attributeList;
+    for (auto node : ListView{attributeList}) {
+      *it = make_list_node<AttributeSpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
+  if (cvQualifierList) {
+    auto it = &node->cvQualifierList;
+    for (auto node : ListView{cvQualifierList}) {
+      *it = make_list_node<SpecifierAST>(arena, node->clone(arena));
+      it = &(*it)->next;
+    }
+  }
+
+  return node;
+}
+
+auto BlockPointerOperatorAST::create(Arena* arena) -> BlockPointerOperatorAST* {
+  auto node = new (arena) BlockPointerOperatorAST();
+  return node;
+}
+
+auto BlockPointerOperatorAST::create(
+    Arena* arena, SourceLocation caretLoc,
+    List<AttributeSpecifierAST*>* attributeList,
+    List<SpecifierAST*>* cvQualifierList) -> BlockPointerOperatorAST* {
+  auto node = new (arena) BlockPointerOperatorAST();
+  node->caretLoc = caretLoc;
+  node->attributeList = attributeList;
+  node->cvQualifierList = cvQualifierList;
+  return node;
+}
+
+auto BlockPointerOperatorAST::create(
+    Arena* arena, List<AttributeSpecifierAST*>* attributeList,
+    List<SpecifierAST*>* cvQualifierList) -> BlockPointerOperatorAST* {
+  auto node = new (arena) BlockPointerOperatorAST();
+  node->attributeList = attributeList;
+  node->cvQualifierList = cvQualifierList;
+  return node;
+}
+
 auto BitfieldDeclaratorAST::clone(Arena* arena) -> BitfieldDeclaratorAST* {
   auto node = create(arena);
 
@@ -15717,6 +15875,8 @@ auto to_string(ImplicitCastKind implicitCastKind) -> std::string_view {
       return "temporary-materialization-conversion";
     case ImplicitCastKind::kUserDefinedConversion:
       return "user-defined-conversion";
+    case ImplicitCastKind::kBlockPointerConversion:
+      return "block-pointer-conversion";
     default:
       cxx_runtime_error("Invalid implicit cast kind");
   }  // switch

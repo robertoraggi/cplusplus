@@ -210,6 +210,13 @@ static auto deduceAutoReplacement(InitContext& ctx, const Type* P,
     return deduceAutoReplacement(ctx, ptr->elementType(), aPtr->elementType());
   }
 
+  if (auto block = type_cast<BlockPointerType>(P)) {
+    auto aBlock = type_cast<BlockPointerType>(A);
+    if (!aBlock) return nullptr;
+    return deduceAutoReplacement(ctx, block->functionType(),
+                                 aBlock->functionType());
+  }
+
   if (auto ref = type_cast<LvalueReferenceType>(P)) {
     return deduceAutoReplacement(ctx, ref->elementType(),
                                  ctx.traits.remove_reference(A));

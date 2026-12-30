@@ -42,6 +42,7 @@ struct Codegen::DeclarationVisitor {
 
   void allocateLocals(ScopeSymbol* block);
   void emitFunctionBody(FunctionBodyAST* body);
+  void emitFunctionBody(CompoundStatementAST* body);
 
   auto operator()(SimpleDeclarationAST* ast) -> DeclarationResult;
   auto operator()(AsmDeclarationAST* ast) -> DeclarationResult;
@@ -54,8 +55,8 @@ struct Codegen::DeclarationVisitor {
   auto operator()(AliasDeclarationAST* ast) -> DeclarationResult;
   auto operator()(OpaqueEnumDeclarationAST* ast) -> DeclarationResult;
   auto operator()(FunctionDefinitionAST* ast) -> DeclarationResult;
-  auto emitFunctionDefinition(FunctionDefinitionAST* ast, ir::FunctionRef func)
-      -> DeclarationResult;
+  auto emitFunctionDefinition(ScopeSymbol* definition, AST* ast, AST* body,
+                              ir::FunctionRef func) -> DeclarationResult;
   auto operator()(TemplateDeclarationAST* ast) -> DeclarationResult;
   auto operator()(ConceptDefinitionAST* ast) -> DeclarationResult;
   auto operator()(DeductionGuideAST* ast) -> DeclarationResult;
@@ -491,22 +492,40 @@ auto Codegen::DeclarationVisitor::operator()(FunctionDefinitionAST* ast)
   if (!gen.hasDiscardableLinkage(gen.emittedFunctionSymbol(functionSymbol)))
     gen.emitBaseObjectStructor(functionSymbol, func);
 
-  auto result = emitFunctionDefinition(ast, func);
+  auto naming =
+      BlockNamingContext{gen, gen.blockNamingFunction(functionSymbol, func)};
+  if (gen.debugInfo_) {
+    gen.buildSubprogramAttr(functionSymbol, ast, func,
+                            ast->firstSourceLocation());
+  }
+  auto result =
+      emitFunctionDefinition(functionSymbol, ast, ast->functionBody, func);
 
   if (gen.completeObjectStructor(functionSymbol) ==
       Codegen::CompleteObjectStructor::kDuplicatedBody) {
     auto baseObjectFunc = gen.findOrCreateBaseObjectStructor(functionSymbol);
-    if (baseObjectFunc && !gen.emitter_.functionHasBody(baseObjectFunc))
-      (void)emitFunctionDefinition(ast, baseObjectFunc);
+    if (baseObjectFunc && !gen.emitter_.functionHasBody(baseObjectFunc)) {
+      auto baseObjectNaming = BlockNamingContext{
+          gen, gen.blockNamingFunction(functionSymbol, baseObjectFunc)};
+      if (gen.debugInfo_) {
+        gen.buildSubprogramAttr(functionSymbol, ast, baseObjectFunc,
+                                ast->firstSourceLocation());
+      }
+      (void)emitFunctionDefinition(functionSymbol, ast, ast->functionBody,
+                                   baseObjectFunc);
+    }
   }
 
   return result;
 }
 
 auto Codegen::DeclarationVisitor::emitFunctionDefinition(
-    FunctionDefinitionAST* ast, ir::FunctionRef func) -> DeclarationResult {
-  auto functionSymbol = ast->symbol;
-  const auto functionType = gen.loweredFunctionType(functionSymbol);
+    ScopeSymbol* definition, AST* ast, AST* body, ir::FunctionRef func)
+    -> DeclarationResult {
+  auto functionSymbol = symbol_cast<FunctionSymbol>(definition);
+  const auto functionType = functionSymbol
+                                ? gen.loweredFunctionType(functionSymbol)
+                                : type_cast<FunctionType>(definition->type());
   const auto returnType = functionType->returnType();
 
   const auto needsExitValue = !gen.traits.is_void(returnType);
@@ -516,10 +535,6 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   const bool sretReturn = returnAbi.kind == ClassValueAbi::Kind::Indirect;
 
   auto loc = ast->firstSourceLocation();
-
-  if (gen.debugInfo_) {
-    gen.buildSubprogramAttr(functionSymbol, ast, func, loc);
-  }
 
   auto scope = FunctionEmissionScope{gen, func};
 
@@ -539,17 +554,15 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   if (sretReturn) {
     gen.exitValue_ = gen.emitter_.blockParameter(gen.entryBlock_, 0);
   } else if (needsExitValue) {
-    auto exitValueLoc = ast->functionBody
-                            ? ast->functionBody->firstSourceLocation()
-                            : ast->firstSourceLocation();
+    auto exitValueLoc = body ? body->firstSourceLocation() : loc;
     auto exitValueType = gen.convertType(returnType);
     auto ptrType = gen.emitter_.pointerType(exitValueType);
     gen.exitValue_ = gen.emitter_.allocate(exitValueLoc, ptrType,
                                            gen.getAlignment(returnType));
 
-    auto id = name_cast<Identifier>(functionSymbol->name());
+    auto id = name_cast<Identifier>(definition->name());
     if (id && id->name() == "main" &&
-        is_global_namespace(functionSymbol->parent())) {
+        is_global_namespace(definition->parent())) {
       auto intTy = gen.convertType(gen.control()->getIntType());
       auto zeroOp = gen.emitter_.constantInt(loc, intTy, 0);
 
@@ -562,7 +575,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
 
   ir::ValueRef thisValue;
 
-  if (functionSymbol->isImplicitObjectMemberFunction()) {
+  if (functionSymbol && functionSymbol->isImplicitObjectMemberFunction()) {
     auto classSymbol = symbol_cast<ClassSymbol>(functionSymbol->parent());
     auto thisType = gen.convertType(classSymbol->type());
     auto ptrType = gen.emitter_.pointerType(thisType);
@@ -584,10 +597,13 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
         gen.getAlignment(gen.traits.add_pointer(classSymbol->type())));
   }
 
-  const auto functionAbi = gen.computeFunctionAbi(functionType, functionSymbol);
+  const auto implicitObjectArgumentType =
+      gen.implicitObjectArgumentType(definition);
+  const auto functionAbi = gen.computeFunctionAbi(functionType, functionSymbol,
+                                                  implicitObjectArgumentType);
 
   FunctionParametersSymbol* params = nullptr;
-  for (auto member : views::members(ast->symbol)) {
+  for (auto member : views::members(definition)) {
     params = symbol_cast<FunctionParametersSymbol>(member);
     if (!params) continue;
 
@@ -595,7 +611,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
         gen.emitter_.blockParameterCount(gen.entryBlock_);
     unsigned argc = sretReturn ? 1 : 0;
     unsigned debugArgc = 0;
-    if (thisValue) {
+    if (implicitObjectArgumentType) {
       ++argc;
       ++debugArgc;
     }
@@ -616,7 +632,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
         if (argc >= argumentCount) {
           gen.unit_->error(arg->location(),
                            std::format("unexpected argument for function '{}'",
-                                       to_string(functionSymbol->name())));
+                                       to_string(definition->name())));
           break;
         }
         gen.locals_.emplace(arg,
@@ -641,7 +657,7 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
       if (argc >= argumentCount) {
         gen.unit_->error(arg->location(),
                          std::format("unexpected argument for function '{}'",
-                                     to_string(functionSymbol->name())));
+                                     to_string(definition->name())));
         break;
       }
 
@@ -684,8 +700,9 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
     }
   }
 
-  if (auto principal = functionSymbol->structorPrincipal();
-      principal && params) {
+  auto principal =
+      functionSymbol ? functionSymbol->structorPrincipal() : nullptr;
+  if (principal && params) {
     std::vector<ir::ValueRef> paramStorage;
     for (auto param : views::members(params)) {
       if (symbol_cast<ParameterSymbol>(param))
@@ -712,21 +729,26 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
 
   gen.thisValue_ = thisValue;
 
-  allocateLocals(functionSymbol);
-  auto body = ast->functionBody;
-  if (auto principal = functionSymbol->structorPrincipal();
-      principal && principal->isDestructor() &&
-      principal->completeObjectVariant() == functionSymbol) {
-    auto definition =
-        gen.emittedFunctionSymbol(principal)->resolvedDefinition();
-    allocateLocals(definition);
-    body = definition->declaration()->functionBody;
-  }
+  allocateLocals(definition);
 
-  if (gen.traits.is_nothrow_function(functionSymbol)) {
-    gen.emitTerminateOnException([&] { emitFunctionBody(body); }, loc);
+  if (auto statement = ast_cast<CompoundStatementAST>(body)) {
+    emitFunctionBody(statement);
   } else {
-    emitFunctionBody(body);
+    auto functionBody = functionSymbol->declaration()->functionBody;
+    if (principal && principal->isDestructor() &&
+        principal->completeObjectVariant() == functionSymbol) {
+      auto principalDefinition =
+          gen.emittedFunctionSymbol(principal)->resolvedDefinition();
+      allocateLocals(principalDefinition);
+      functionBody = principalDefinition->declaration()->functionBody;
+    }
+
+    if (gen.traits.is_nothrow_function(functionSymbol)) {
+      gen.emitTerminateOnException([&] { emitFunctionBody(functionBody); },
+                                   loc);
+    } else {
+      emitFunctionBody(functionBody);
+    }
   }
 
   const auto endLoc = lastTokenLocation(ast);
@@ -766,6 +788,32 @@ auto Codegen::DeclarationVisitor::emitFunctionDefinition(
   gen.emitter_.resolveFunctionControlFlow(gen.function_);
 
   return {};
+}
+
+auto Codegen::defineBlockInvoke(BlockLiteralSymbol* block,
+                                std::string_view name) -> ir::FunctionRef {
+  auto ast = block->declaration();
+  auto functionType = type_cast<FunctionType>(block->type());
+  const auto abi = computeFunctionAbi(functionType, nullptr,
+                                      implicitObjectArgumentType(block));
+
+  auto insertion = ir::InsertionGuard(emitter_);
+  emitter_.setModuleInsertionPoint(true);
+
+  auto function = declareFunction(
+      ast->caretLoc, ir::FunctionInfo{.name = name,
+                                      .type = abi.signature,
+                                      .linkage = ir::Linkage::Internal,
+                                      .inlineKind = ir::InlineKind::Default,
+                                      .parameters = abi.parameters,
+                                      .resultAbi = abi.resultAbi});
+
+  if (debugInfo_) buildBlockSubprogram(block, function);
+
+  (void)DeclarationVisitor{*this}.emitFunctionDefinition(
+      block, ast, ast->statement, function);
+
+  return function;
 }
 
 Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
@@ -837,6 +885,11 @@ Codegen::FunctionEmissionScope::~FunctionEmissionScope() {
 
 void Codegen::DeclarationVisitor::emitFunctionBody(FunctionBodyAST* body) {
   (void)gen.functionBody(body);
+  gen.emitBranchWithCleanups(lastTokenLocation(body), gen.exitBlock_, 0);
+}
+
+void Codegen::DeclarationVisitor::emitFunctionBody(CompoundStatementAST* body) {
+  gen.statement(body);
   gen.emitBranchWithCleanups(lastTokenLocation(body), gen.exitBlock_, 0);
 }
 

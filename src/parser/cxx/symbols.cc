@@ -235,6 +235,10 @@ struct HoldsAST {
     return visit(*this, type->functionType());
   }
 
+  [[nodiscard]] auto operator()(const BlockPointerType* type) const -> bool {
+    return visit(*this, type->functionType());
+  }
+
   [[nodiscard]] auto operator()(const PackExpansionType* type) const -> bool {
     return visit(*this, type->pattern());
   }
@@ -1470,7 +1474,8 @@ auto is_threadgroup_variable(Symbol* symbol) -> bool {
 auto is_block_variable(Symbol* symbol) -> bool {
   if (!symbol_cast<VariableSymbol>(symbol)) return false;
   for (auto scope = symbol->parent(); scope; scope = scope->parent()) {
-    if (scope->isFunction() || scope->isLambda()) return true;
+    if (scope->isFunction() || scope->isLambda() || scope->isBlockLiteral())
+      return true;
     if (scope->isClassOrNamespace()) return false;
   }
   return false;
@@ -3710,6 +3715,29 @@ auto LambdaSymbol::isInTemplate() const -> bool { return isInTemplate_; }
 
 void LambdaSymbol::setInTemplate(bool isInTemplate) {
   isInTemplate_ = isInTemplate;
+}
+
+BlockLiteralSymbol::BlockLiteralSymbol(ScopeSymbol* enclosingScope)
+    : ScopeSymbol(Kind, enclosingScope) {}
+
+BlockLiteralSymbol::~BlockLiteralSymbol() {}
+
+auto BlockLiteralSymbol::functionParameters() const
+    -> FunctionParametersSymbol* {
+  for (auto member : members()) {
+    if (auto params = symbol_cast<FunctionParametersSymbol>(member))
+      return params;
+  }
+  return nullptr;
+}
+
+auto BlockLiteralSymbol::captures(Symbol* entity) const -> bool {
+  return std::ranges::contains(capturedEntities_, entity);
+}
+
+void BlockLiteralSymbol::addCapturedEntity(Symbol* entity) {
+  if (captures(entity)) return;
+  capturedEntities_.push_back(entity);
 }
 
 auto LambdaSymbol::isThisOdrUsable() const -> bool { return isThisOdrUsable_; }

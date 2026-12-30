@@ -57,6 +57,7 @@ enum class TryBlockScope : unsigned {
   V(TemplateParameters)        \
   V(Block)                     \
   V(Lambda)                    \
+  V(BlockLiteral)              \
   V(TypeParameter)             \
   V(NonTypeParameter)          \
   V(TemplateTypeParameter)     \

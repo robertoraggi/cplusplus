@@ -603,6 +603,17 @@ void ASTVisitor::visit(LambdaExpressionAST* ast) {
   accept(ast->statement);
 }
 
+void ASTVisitor::visit(BlockLiteralExpressionAST* ast) {
+  for (auto node : ListView{ast->typeSpecifierList}) {
+    accept(node);
+  }
+  accept(ast->declarator);
+  for (auto node : ListView{ast->attributeList}) {
+    accept(node);
+  }
+  accept(ast->statement);
+}
+
 void ASTVisitor::visit(FoldExpressionAST* ast) {
   accept(ast->leftExpression);
   accept(ast->rightExpression);
@@ -1012,6 +1023,15 @@ void ASTVisitor::visit(ReferenceOperatorAST* ast) {
 
 void ASTVisitor::visit(PtrToMemberOperatorAST* ast) {
   accept(ast->nestedNameSpecifier);
+  for (auto node : ListView{ast->attributeList}) {
+    accept(node);
+  }
+  for (auto node : ListView{ast->cvQualifierList}) {
+    accept(node);
+  }
+}
+
+void ASTVisitor::visit(BlockPointerOperatorAST* ast) {
   for (auto node : ListView{ast->attributeList}) {
     accept(node);
   }

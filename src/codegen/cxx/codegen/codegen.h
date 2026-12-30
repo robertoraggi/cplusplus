@@ -78,6 +78,14 @@ class Codegen {
 
   enum class AtomicResult { kOld, kUpdated };
 
+  enum class BlockLiteralField : std::uint32_t {
+    kIsa,
+    kFlags,
+    kReserved,
+    kInvoke,
+    kDescriptor,
+  };
+
   struct ExpressionResult {
     ir::ValueRef value;
     ValueCategory category = ValueCategory::kNone;
@@ -649,6 +657,11 @@ class Codegen {
   [[nodiscard]] auto isPassedWidenedToInt(const Type* integerType) const
       -> bool;
 
+  struct ImplicitObjectArgumentType;
+
+  [[nodiscard]] auto implicitObjectArgumentType(ScopeSymbol* definition)
+      -> ir::TypeRef;
+
   [[nodiscard]] auto loweredFunctionType(FunctionSymbol* function) const
       -> const FunctionType*;
   [[nodiscard]] auto computeFunctionAbi(const FunctionType* functionType,
@@ -657,7 +670,7 @@ class Codegen {
 
   [[nodiscard]] auto computeFunctionAbi(const FunctionType* functionType,
                                         FunctionSymbol* functionSymbol,
-                                        const Type* implicitObjectType)
+                                        ir::TypeRef implicitObjectArgumentType)
       -> FunctionAbi;
 
   [[nodiscard]] auto calleeAbi(const FunctionType* functionType,
@@ -1714,6 +1727,44 @@ class Codegen {
     ir::ValueRef resultObjectAddress_;
   };
 
+  class BlockNamingContext {
+   public:
+    BlockNamingContext(Codegen& gen, std::optional<std::string> function);
+    ~BlockNamingContext();
+
+    BlockNamingContext(const BlockNamingContext&) = delete;
+    auto operator=(const BlockNamingContext&) -> BlockNamingContext& = delete;
+
+   private:
+    Codegen& gen_;
+    std::optional<std::string> enclosing_;
+  };
+
+  [[nodiscard]] auto blockNamingFunction(FunctionSymbol* function,
+                                         ir::FunctionRef emitted)
+      -> std::string;
+  [[nodiscard]] auto namesBlocksAfterBaseObjectVariant(
+      FunctionSymbol* function) const -> bool;
+
+  struct BlockTypeEncoder;
+
+  [[nodiscard]] auto constantBlockLiteralAddress(SourceLocation loc,
+                                                 BlockLiteralSymbol* block,
+                                                 ir::TypeRef pointerType)
+      -> ir::ValueRef;
+  [[nodiscard]] auto globalBlockLiteral(BlockLiteralSymbol* block)
+      -> std::string;
+  [[nodiscard]] auto blockInvokeName(BlockLiteralSymbol* block) -> std::string;
+  [[nodiscard]] auto defineBlockInvoke(BlockLiteralSymbol* block,
+                                       std::string_view name)
+      -> ir::FunctionRef;
+  [[nodiscard]] auto blockSignature(BlockLiteralSymbol* block) -> std::string;
+  [[nodiscard]] auto blockDescriptor(SourceLocation loc,
+                                     std::uint64_t literalSize,
+                                     std::string_view signature) -> std::string;
+  [[nodiscard]] auto blockInvokeUsesStret(const Type* returnType) -> bool;
+  [[nodiscard]] auto availableSymbolName(std::string_view name) -> std::string;
+
   struct UnitVisitor;
   struct DeclarationVisitor;
   struct StatementVisitor;
@@ -1758,6 +1809,8 @@ class Codegen {
   void attachDebugInfo(ir::ValueRef address, const Type* type,
                        std::string_view name, unsigned arg);
 
+  void buildBlockSubprogram(BlockLiteralSymbol* block,
+                            ir::FunctionRef function);
   void buildSubprogramAttr(FunctionSymbol* functionSymbol,
                            FunctionDefinitionAST* ast, ir::FunctionRef func,
                            SourceLocation loc);
@@ -1845,6 +1898,11 @@ class Codegen {
   Symbol* resultObjectSubobject_ = nullptr;
   int conditionalEvaluationDepth_ = 0;
   ir::ValueRef resultObjectAddress_;
+  std::optional<std::string> blockNamingFunction_;
+  std::vector<BlockLiteralSymbol*> numberedLocalBlocks_;
+  std::vector<BlockLiteralSymbol*> numberedGlobalBlocks_;
+  std::unordered_map<BlockLiteralSymbol*, std::string> globalBlocks_;
+  VariableSymbol* initializedGlobal_ = nullptr;
   int count_ = 0;
   int globalVarInitCount_ = 0;
   int globalVarDtorCount_ = 0;

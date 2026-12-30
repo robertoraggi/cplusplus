@@ -51,6 +51,13 @@
     "documentation": "Lets the implementation assume that the expression evaluates to true at this point."
   },
   {
+    "name": "blocks",
+    "spellings": ["GNU", "CXX:clang"],
+    "arguments": ["type"],
+    "subjects": "local variables",
+    "documentation": "Gives a local variable __block storage: blocks capture it by reference and copy it to the heap with them."
+  },
+  {
     "name": "buffer",
     "spellings": ["CXX:cxx"],
     "arguments": ["index"],
@@ -200,6 +207,12 @@
     "optionalArguments": true,
     "subjects": "functions, classes and enumerations",
     "documentation": "Warns when the result of a call is discarded."
+  },
+  {
+    "name": "noescape",
+    "spellings": ["GNU", "CXX:clang"],
+    "subjects": "parameters of pointer, reference and block pointer type",
+    "documentation": "Promises that the argument does not escape the call."
   },
   {
     "name": "noinline",

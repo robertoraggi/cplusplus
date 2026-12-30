@@ -630,6 +630,10 @@ struct TemplateEquivalence::SameExpression {
     return false;
   }
 
+  [[nodiscard]] auto operator()(BlockLiteralExpressionAST*) const -> bool {
+    return false;
+  }
+
   [[nodiscard]] auto operator()(FoldExpressionAST* ast) const -> bool {
     auto b = counterpart(ast);
     if (ast->op != b->op || ast->foldOp != b->foldOp) return false;

@@ -326,6 +326,10 @@ void SemanticEncoder::writeType(ByteWriter& out, const cxx::Type* type) {
       writeTypeMemberFunctionPointerType(
           out, static_cast<const cxx::MemberFunctionPointerType*>(type));
       break;
+    case cxx::TypeKind::kBlockPointer:
+      writeTypeBlockPointerType(
+          out, static_cast<const cxx::BlockPointerType*>(type));
+      break;
     case cxx::TypeKind::kNamespace:
       writeTypeNamespaceType(out, static_cast<const cxx::NamespaceType*>(type));
       break;
@@ -477,6 +481,10 @@ void SemanticEncoder::writeSymbol(ByteWriter& out, cxx::Symbol* symbol) {
       break;
     case cxx::SymbolKind::kLambda:
       writeSymbolLambdaSymbol(out, static_cast<cxx::LambdaSymbol*>(symbol));
+      break;
+    case cxx::SymbolKind::kBlockLiteral:
+      writeSymbolBlockLiteralSymbol(
+          out, static_cast<cxx::BlockLiteralSymbol*>(symbol));
       break;
     case cxx::SymbolKind::kTypeParameter:
       writeSymbolTypeParameterSymbol(
@@ -857,6 +865,10 @@ void SemanticEncoder::writeAst(ByteWriter& out, cxx::AST* ast) {
     case cxx::ASTKind::LambdaExpression:
       writeAstLambdaExpressionAST(out,
                                   static_cast<cxx::LambdaExpressionAST*>(ast));
+      break;
+    case cxx::ASTKind::BlockLiteralExpression:
+      writeAstBlockLiteralExpressionAST(
+          out, static_cast<cxx::BlockLiteralExpressionAST*>(ast));
       break;
     case cxx::ASTKind::FoldExpression:
       writeAstFoldExpressionAST(out, static_cast<cxx::FoldExpressionAST*>(ast));
@@ -1280,6 +1292,10 @@ void SemanticEncoder::writeAst(ByteWriter& out, cxx::AST* ast) {
     case cxx::ASTKind::PtrToMemberOperator:
       writeAstPtrToMemberOperatorAST(
           out, static_cast<cxx::PtrToMemberOperatorAST*>(ast));
+      break;
+    case cxx::ASTKind::BlockPointerOperator:
+      writeAstBlockPointerOperatorAST(
+          out, static_cast<cxx::BlockPointerOperatorAST*>(ast));
       break;
     case cxx::ASTKind::BitfieldDeclarator:
       writeAstBitfieldDeclaratorAST(
@@ -1909,6 +1925,12 @@ void SemanticEncoder::writeTypeMemberFunctionPointerType(
     [[maybe_unused]] const cxx::MemberFunctionPointerType* self) {
   // classType
   out.varU32(static_cast<std::uint32_t>(typeRef(self->classType())));
+  // functionType
+  out.varU32(static_cast<std::uint32_t>(typeRef(self->functionType())));
+}
+
+void SemanticEncoder::writeTypeBlockPointerType(
+    ByteWriter& out, [[maybe_unused]] const cxx::BlockPointerType* self) {
   // functionType
   out.varU32(static_cast<std::uint32_t>(typeRef(self->functionType())));
 }
@@ -2877,8 +2899,6 @@ void SemanticEncoder::writeSymbolLambdaSymbol(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->closureType())));
   // ::cxx::LambdaSymbol::declaration_
   out.varU32(static_cast<std::uint32_t>(astRef(self->declaration())));
-  // ::cxx::LambdaSymbol::enclosingLambda_
-  out.varU32(static_cast<std::uint32_t>(symbolRef(self->enclosingLambda())));
   // ::cxx::LambdaSymbol::containingFunction_
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->containingFunction())));
   // ::cxx::LambdaSymbol::thisType_
@@ -2899,6 +2919,21 @@ void SemanticEncoder::writeSymbolLambdaSymbol(
   out.varU32(static_cast<std::uint32_t>(self->isInTemplate()));
   // ::cxx::LambdaSymbol::isThisOdrUsable_
   out.varU32(static_cast<std::uint32_t>(self->isThisOdrUsable()));
+}
+
+void SemanticEncoder::writeSymbolBlockLiteralSymbol(
+    ByteWriter& out, [[maybe_unused]] cxx::BlockLiteralSymbol* self) {
+  writeSymbolScopeSymbol(out, self);
+  // ::cxx::BlockLiteralSymbol::declaration_
+  out.varU32(static_cast<std::uint32_t>(astRef(self->declaration())));
+  // ::cxx::BlockLiteralSymbol::capturedEntities_
+  out.varU32(
+      static_cast<std::uint32_t>(std::ranges::size(self->capturedEntities())));
+  for (const auto& element1 : self->capturedEntities()) {
+    out.varU32(static_cast<std::uint32_t>(symbolRef(element1)));
+  }
+  // ::cxx::BlockLiteralSymbol::capturesThis_
+  out.boolean(self->capturesThis());
 }
 
 void SemanticEncoder::writeSymbolTypeParameterSymbol(
@@ -4572,6 +4607,23 @@ void SemanticEncoder::writeAstLambdaExpressionAST(
   out.varU32(static_cast<std::uint32_t>(symbolRef(self->constructorSymbol)));
 }
 
+void SemanticEncoder::writeAstBlockLiteralExpressionAST(
+    ByteWriter& out, [[maybe_unused]] cxx::BlockLiteralExpressionAST* self) {
+  writeAstExpressionAST(out, self);
+  // ::cxx::BlockLiteralExpressionAST::caretLoc
+  out.varU32(static_cast<std::uint32_t>(locationRef(self->caretLoc)));
+  // ::cxx::BlockLiteralExpressionAST::typeSpecifierList
+  writeAstList(out, self->typeSpecifierList);
+  // ::cxx::BlockLiteralExpressionAST::declarator
+  out.varU32(static_cast<std::uint32_t>(astRef(self->declarator)));
+  // ::cxx::BlockLiteralExpressionAST::attributeList
+  writeAstList(out, self->attributeList);
+  // ::cxx::BlockLiteralExpressionAST::statement
+  out.varU32(static_cast<std::uint32_t>(astRef(self->statement)));
+  // ::cxx::BlockLiteralExpressionAST::symbol
+  out.varU32(static_cast<std::uint32_t>(symbolRef(self->symbol)));
+}
+
 void SemanticEncoder::writeAstFoldExpressionAST(
     ByteWriter& out, [[maybe_unused]] cxx::FoldExpressionAST* self) {
   writeAstExpressionAST(out, self);
@@ -6014,6 +6066,17 @@ void SemanticEncoder::writeAstPtrToMemberOperatorAST(
   writeAstList(out, self->cvQualifierList);
 }
 
+void SemanticEncoder::writeAstBlockPointerOperatorAST(
+    ByteWriter& out, [[maybe_unused]] cxx::BlockPointerOperatorAST* self) {
+  writeAstPtrOperatorAST(out, self);
+  // ::cxx::BlockPointerOperatorAST::caretLoc
+  out.varU32(static_cast<std::uint32_t>(locationRef(self->caretLoc)));
+  // ::cxx::BlockPointerOperatorAST::attributeList
+  writeAstList(out, self->attributeList);
+  // ::cxx::BlockPointerOperatorAST::cvQualifierList
+  writeAstList(out, self->cvQualifierList);
+}
+
 void SemanticEncoder::writeAstBitfieldDeclaratorAST(
     ByteWriter& out, [[maybe_unused]] cxx::BitfieldDeclaratorAST* self) {
   writeAstCoreDeclaratorAST(out, self);
@@ -7349,7 +7412,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
     symbols_.reserve(symbolRecords_.size());
     for (const auto& record : symbolRecords_) {
       ByteReader in{record.bytes};
-      const auto kind = static_cast<cxx::SymbolKind>(readEnum(in, 27));
+      const auto kind = static_cast<cxx::SymbolKind>(readEnum(in, 28));
       if (!ok()) return false;
       auto symbol = allocateSymbol(kind);
       if (!symbol) {
@@ -7366,7 +7429,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
     nodes_.reserve(nodeRecords_.size());
     for (const auto& record : nodeRecords_) {
       ByteReader in{record.bytes};
-      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 252));
+      const auto kind = static_cast<cxx::ASTKind>(readEnum(in, 254));
       if (!ok()) return false;
       auto node = allocateAst(kind);
       if (!node) {
@@ -7382,7 +7445,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
                            countDetail(symbolRecords_.size())};
     for (std::size_t i = 0; ok() && i < symbolRecords_.size(); ++i) {
       ByteReader in{symbolRecords_[i].bytes};
-      const auto kind = readEnum(in, 27);
+      const auto kind = readEnum(in, 28);
       decodeSymbolFields(in, symbols_[i]);
       if (ok() && !in.atEnd()) {
         fail(std::format("symbol record {} of kind {} has {} trailing bytes", i,
@@ -7396,7 +7459,7 @@ auto SemanticDecoder::operator()(const ArchiveReader& archive,
                            countDetail(nodeRecords_.size())};
     for (std::size_t i = 0; ok() && i < nodeRecords_.size(); ++i) {
       ByteReader in{nodeRecords_[i].bytes};
-      const auto kind = readEnum(in, 252);
+      const auto kind = readEnum(in, 254);
       decodeAstFields(in, nodes_[i]);
       if (ok() && !in.atEnd()) {
         fail(std::format("AST record {} of kind {} has {} trailing bytes", i,
@@ -7550,6 +7613,8 @@ auto SemanticDecoder::allocateSymbol(cxx::SymbolKind kind) -> cxx::Symbol* {
       return control()->newBlockSymbol(nullptr, {});
     case cxx::SymbolKind::kLambda:
       return control()->newLambdaSymbol(nullptr, {});
+    case cxx::SymbolKind::kBlockLiteral:
+      return control()->newBlockLiteralSymbol(nullptr, {});
     case cxx::SymbolKind::kTypeParameter:
       return control()->newTypeParameterSymbol(nullptr, {}, {}, {}, {});
     case cxx::SymbolKind::kNonTypeParameter:
@@ -7760,6 +7825,8 @@ auto SemanticDecoder::allocateAst(cxx::ASTKind kind) -> cxx::AST* {
       return cxx::IdExpressionAST::create(arena());
     case cxx::ASTKind::LambdaExpression:
       return cxx::LambdaExpressionAST::create(arena());
+    case cxx::ASTKind::BlockLiteralExpression:
+      return cxx::BlockLiteralExpressionAST::create(arena());
     case cxx::ASTKind::FoldExpression:
       return cxx::FoldExpressionAST::create(arena());
     case cxx::ASTKind::RightFoldExpression:
@@ -7976,6 +8043,8 @@ auto SemanticDecoder::allocateAst(cxx::ASTKind kind) -> cxx::AST* {
       return cxx::ReferenceOperatorAST::create(arena());
     case cxx::ASTKind::PtrToMemberOperator:
       return cxx::PtrToMemberOperatorAST::create(arena());
+    case cxx::ASTKind::BlockPointerOperator:
+      return cxx::BlockPointerOperatorAST::create(arena());
     case cxx::ASTKind::BitfieldDeclarator:
       return cxx::BitfieldDeclaratorAST::create(arena());
     case cxx::ASTKind::ParameterPack:
@@ -8130,7 +8199,7 @@ auto SemanticDecoder::typeAt(TypeRef ref) -> const cxx::Type* {
   if (typeDecoded_[index - 1]) return types_[index - 1];
   typeDecoded_[index - 1] = true;
   ByteReader in{typeRecords_[index - 1].bytes};
-  const auto kind = static_cast<cxx::TypeKind>(readEnum(in, 62));
+  const auto kind = static_cast<cxx::TypeKind>(readEnum(in, 63));
   const cxx::Type* type = nullptr;
   switch (kind) {
     case cxx::TypeKind::kVoid:
@@ -8252,6 +8321,9 @@ auto SemanticDecoder::typeAt(TypeRef ref) -> const cxx::Type* {
       break;
     case cxx::TypeKind::kMemberFunctionPointer:
       type = readTypeMemberFunctionPointerType(in);
+      break;
+    case cxx::TypeKind::kBlockPointer:
+      type = readTypeBlockPointerType(in);
       break;
     case cxx::TypeKind::kNamespace:
       type = readTypeNamespaceType(in);
@@ -8406,6 +8478,10 @@ void SemanticDecoder::decodeSymbolFields(ByteReader& in, cxx::Symbol* symbol) {
       break;
     case cxx::SymbolKind::kLambda:
       readSymbolLambdaSymbol(in, static_cast<cxx::LambdaSymbol*>(symbol));
+      break;
+    case cxx::SymbolKind::kBlockLiteral:
+      readSymbolBlockLiteralSymbol(
+          in, static_cast<cxx::BlockLiteralSymbol*>(symbol));
       break;
     case cxx::SymbolKind::kTypeParameter:
       readSymbolTypeParameterSymbol(
@@ -8777,6 +8853,10 @@ void SemanticDecoder::decodeAstFields(ByteReader& in, cxx::AST* ast) {
     case cxx::ASTKind::LambdaExpression:
       readAstLambdaExpressionAST(in,
                                  static_cast<cxx::LambdaExpressionAST*>(ast));
+      break;
+    case cxx::ASTKind::BlockLiteralExpression:
+      readAstBlockLiteralExpressionAST(
+          in, static_cast<cxx::BlockLiteralExpressionAST*>(ast));
       break;
     case cxx::ASTKind::FoldExpression:
       readAstFoldExpressionAST(in, static_cast<cxx::FoldExpressionAST*>(ast));
@@ -9186,6 +9266,10 @@ void SemanticDecoder::decodeAstFields(ByteReader& in, cxx::AST* ast) {
     case cxx::ASTKind::PtrToMemberOperator:
       readAstPtrToMemberOperatorAST(
           in, static_cast<cxx::PtrToMemberOperatorAST*>(ast));
+      break;
+    case cxx::ASTKind::BlockPointerOperator:
+      readAstBlockPointerOperatorAST(
+          in, static_cast<cxx::BlockPointerOperatorAST*>(ast));
       break;
     case cxx::ASTKind::BitfieldDeclarator:
       readAstBitfieldDeclaratorAST(
@@ -9891,6 +9975,13 @@ auto SemanticDecoder::readTypeMemberFunctionPointerType(ByteReader& in)
       type_cast<FunctionType>(typeAt(TypeRef{in.varU32()}));
   return control()->getMemberFunctionPointerType(std::move(argument1),
                                                  std::move(argument2));
+}
+
+auto SemanticDecoder::readTypeBlockPointerType(ByteReader& in)
+    -> const cxx::Type* {
+  const cxx::FunctionType* argument1 =
+      type_cast<FunctionType>(typeAt(TypeRef{in.varU32()}));
+  return control()->getBlockPointerType(std::move(argument1));
 }
 
 auto SemanticDecoder::readTypeNamespaceType(ByteReader& in)
@@ -11431,41 +11522,60 @@ void SemanticDecoder::readSymbolLambdaSymbol(
   cxx::LambdaExpressionAST* value2 =
       ast_cast<LambdaExpressionAST>(astAt(AstRef{in.varU32()}));
   self->setDeclaration(std::move(value2));
-  // ::cxx::LambdaSymbol::enclosingLambda_
-  cxx::LambdaSymbol* value3 =
-      symbol_cast<LambdaSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setEnclosingLambda(std::move(value3));
   // ::cxx::LambdaSymbol::containingFunction_
-  cxx::FunctionSymbol* value4 =
+  cxx::FunctionSymbol* value3 =
       symbol_cast<FunctionSymbol>(symbolAt(SymbolRef{in.varU32()}));
-  self->setContainingFunction(std::move(value4));
+  self->setContainingFunction(std::move(value3));
   // ::cxx::LambdaSymbol::thisType_
-  const cxx::Type* value5 = typeAt(TypeRef{in.varU32()});
-  self->setThisType(std::move(value5));
+  const cxx::Type* value4 = typeAt(TypeRef{in.varU32()});
+  self->setThisType(std::move(value4));
   // ::cxx::LambdaSymbol::initializerOwner_
-  cxx::Symbol* value6 = symbolAt(SymbolRef{in.varU32()});
-  self->setInitializerOwner(std::move(value6));
+  cxx::Symbol* value5 = symbolAt(SymbolRef{in.varU32()});
+  self->setInitializerOwner(std::move(value5));
   // ::cxx::LambdaSymbol::isConstexpr_
-  unsigned int value7 = static_cast<unsigned int>(in.varU32());
-  self->setConstexpr(std::move(value7));
+  unsigned int value6 = static_cast<unsigned int>(in.varU32());
+  self->setConstexpr(std::move(value6));
   // ::cxx::LambdaSymbol::isConsteval_
-  unsigned int value8 = static_cast<unsigned int>(in.varU32());
-  self->setConsteval(std::move(value8));
+  unsigned int value7 = static_cast<unsigned int>(in.varU32());
+  self->setConsteval(std::move(value7));
   // ::cxx::LambdaSymbol::isMutable_
-  unsigned int value9 = static_cast<unsigned int>(in.varU32());
-  self->setMutable(std::move(value9));
+  unsigned int value8 = static_cast<unsigned int>(in.varU32());
+  self->setMutable(std::move(value8));
   // ::cxx::LambdaSymbol::isStatic_
-  unsigned int value10 = static_cast<unsigned int>(in.varU32());
-  self->setStatic(std::move(value10));
+  unsigned int value9 = static_cast<unsigned int>(in.varU32());
+  self->setStatic(std::move(value9));
   // ::cxx::LambdaSymbol::isTemplate_
-  unsigned int value11 = static_cast<unsigned int>(in.varU32());
-  self->setTemplate(std::move(value11));
+  unsigned int value10 = static_cast<unsigned int>(in.varU32());
+  self->setTemplate(std::move(value10));
   // ::cxx::LambdaSymbol::isInTemplate_
-  unsigned int value12 = static_cast<unsigned int>(in.varU32());
-  self->setInTemplate(std::move(value12));
+  unsigned int value11 = static_cast<unsigned int>(in.varU32());
+  self->setInTemplate(std::move(value11));
   // ::cxx::LambdaSymbol::isThisOdrUsable_
-  unsigned int value13 = static_cast<unsigned int>(in.varU32());
-  self->setThisOdrUsable(std::move(value13));
+  unsigned int value12 = static_cast<unsigned int>(in.varU32());
+  self->setThisOdrUsable(std::move(value12));
+}
+
+void SemanticDecoder::readSymbolBlockLiteralSymbol(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::BlockLiteralSymbol* self) {
+  readSymbolScopeSymbol(in, self);
+  // ::cxx::BlockLiteralSymbol::declaration_
+  cxx::BlockLiteralExpressionAST* value1 =
+      ast_cast<BlockLiteralExpressionAST>(astAt(AstRef{in.varU32()}));
+  self->setDeclaration(std::move(value1));
+  // ::cxx::BlockLiteralSymbol::capturedEntities_
+  std::vector<cxx::Symbol*> value2;
+  {
+    const auto count3 = in.varCount(1);
+    for (std::uint32_t i4 = 0; ok() && i4 < count3; ++i4) {
+      cxx::Symbol* element5 = symbolAt(SymbolRef{in.varU32()});
+      value2.push_back(std::move(element5));
+    }
+  }
+  self->setCapturedEntities(std::move(value2));
+  // ::cxx::BlockLiteralSymbol::capturesThis_
+  bool value6 = in.boolean();
+  self->setCapturesThis(std::move(value6));
 }
 
 void SemanticDecoder::readSymbolTypeParameterSymbol(
@@ -13973,6 +14083,34 @@ void SemanticDecoder::readAstLambdaExpressionAST(
   self->constructorSymbol = std::move(value22);
 }
 
+void SemanticDecoder::readAstBlockLiteralExpressionAST(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::BlockLiteralExpressionAST* self) {
+  readAstExpressionAST(in, self);
+  // ::cxx::BlockLiteralExpressionAST::caretLoc
+  cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
+  self->caretLoc = std::move(value1);
+  // ::cxx::BlockLiteralExpressionAST::typeSpecifierList
+  cxx::List<cxx::SpecifierAST*>* value2 = readAstList<cxx::SpecifierAST>(in);
+  self->typeSpecifierList = std::move(value2);
+  // ::cxx::BlockLiteralExpressionAST::declarator
+  cxx::DeclaratorAST* value3 =
+      ast_cast<DeclaratorAST>(astAt(AstRef{in.varU32()}));
+  self->declarator = std::move(value3);
+  // ::cxx::BlockLiteralExpressionAST::attributeList
+  cxx::List<cxx::AttributeSpecifierAST*>* value4 =
+      readAstList<cxx::AttributeSpecifierAST>(in);
+  self->attributeList = std::move(value4);
+  // ::cxx::BlockLiteralExpressionAST::statement
+  cxx::CompoundStatementAST* value5 =
+      ast_cast<CompoundStatementAST>(astAt(AstRef{in.varU32()}));
+  self->statement = std::move(value5);
+  // ::cxx::BlockLiteralExpressionAST::symbol
+  cxx::BlockLiteralSymbol* value6 =
+      symbol_cast<BlockLiteralSymbol>(symbolAt(SymbolRef{in.varU32()}));
+  self->symbol = std::move(value6);
+}
+
 void SemanticDecoder::readAstFoldExpressionAST(
     [[maybe_unused]] ByteReader& in,
     [[maybe_unused]] cxx::FoldExpressionAST* self) {
@@ -14814,11 +14952,11 @@ void SemanticDecoder::readAstImplicitCastExpressionAST(
   self->expression = std::move(value1);
   // ::cxx::ImplicitCastExpressionAST::castKind
   static_assert(static_cast<std::uint32_t>(
-                    ::cxx::ImplicitCastKind::kAddressSpaceConversion) +
+                    ::cxx::ImplicitCastKind::kBlockPointerConversion) +
                     1 ==
-                26);
+                27);
   ::cxx::ImplicitCastKind value2 =
-      static_cast<::cxx::ImplicitCastKind>(readEnum(in, 26));
+      static_cast<::cxx::ImplicitCastKind>(readEnum(in, 27));
   self->castKind = std::move(value2);
   // ::cxx::ImplicitCastExpressionAST::conversionFunction
   cxx::FunctionSymbol* value3 =
@@ -16100,6 +16238,22 @@ void SemanticDecoder::readAstPtrToMemberOperatorAST(
   // ::cxx::PtrToMemberOperatorAST::cvQualifierList
   cxx::List<cxx::SpecifierAST*>* value4 = readAstList<cxx::SpecifierAST>(in);
   self->cvQualifierList = std::move(value4);
+}
+
+void SemanticDecoder::readAstBlockPointerOperatorAST(
+    [[maybe_unused]] ByteReader& in,
+    [[maybe_unused]] cxx::BlockPointerOperatorAST* self) {
+  readAstPtrOperatorAST(in, self);
+  // ::cxx::BlockPointerOperatorAST::caretLoc
+  cxx::SourceLocation value1 = locationAt(LocationRef{in.varU32()});
+  self->caretLoc = std::move(value1);
+  // ::cxx::BlockPointerOperatorAST::attributeList
+  cxx::List<cxx::AttributeSpecifierAST*>* value2 =
+      readAstList<cxx::AttributeSpecifierAST>(in);
+  self->attributeList = std::move(value2);
+  // ::cxx::BlockPointerOperatorAST::cvQualifierList
+  cxx::List<cxx::SpecifierAST*>* value3 = readAstList<cxx::SpecifierAST>(in);
+  self->cvQualifierList = std::move(value3);
 }
 
 void SemanticDecoder::readAstBitfieldDeclaratorAST(

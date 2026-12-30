@@ -59,6 +59,11 @@ class ReachabilityAnalysis {
   [[nodiscard]] auto completesNormally(StatementAST* stmt) -> bool;
   [[nodiscard]] auto completesNormally(CompoundStatementAST* stmt) -> bool;
 
+  [[nodiscard]] static auto fallsOffTheEnd(TranslationUnit* unit,
+                                           const Type* returnType, AST* body,
+                                           CompoundStatementAST* statement)
+      -> bool;
+
  private:
   [[nodiscard]] auto isDivergentExpression(ExpressionAST* expr) -> bool;
   [[nodiscard]] auto foldsToTrue(ExpressionAST* expr) -> bool;
@@ -100,6 +105,7 @@ class DefaultLabelFinder final : ASTVisitor {
 
   void visit(SwitchStatementAST*) override {}
   void visit(LambdaExpressionAST*) override {}
+  void visit(BlockLiteralExpressionAST*) override {}
 
   bool found_ = false;
 };
@@ -280,6 +286,7 @@ class CoroutineFinder final : ASTVisitor {
   void visit(YieldExpressionAST*) override { found_ = true; }
 
   void visit(LambdaExpressionAST*) override {}
+  void visit(BlockLiteralExpressionAST*) override {}
 
   bool found_ = false;
 };
@@ -308,6 +315,7 @@ class DiscardedValueChecker final : ASTVisitor {
   }
 
   void visit(LambdaExpressionAST*) override {}
+  void visit(BlockLiteralExpressionAST*) override {}
 
   [[nodiscard]] auto nodiscardTypeSymbol(const Type* type) -> Symbol* {
     auto traits = unit_->typeTraits();
@@ -466,6 +474,7 @@ class LabelChecker final : ASTVisitor {
   }
 
   void visit(LambdaExpressionAST*) override {}
+  void visit(BlockLiteralExpressionAST*) override {}
   void visit(FunctionDefinitionAST*) override {}
   void visit(ClassSpecifierAST*) override {}
 
@@ -541,18 +550,25 @@ class LabelChecker final : ASTVisitor {
   return statements;
 }
 
+auto ReachabilityAnalysis::fallsOffTheEnd(TranslationUnit* unit,
+                                          const Type* returnType, AST* body,
+                                          CompoundStatementAST* statement)
+    -> bool {
+  if (!statement || !returnType) return false;
+  if (containsPlaceholderType(returnType)) return false;
+  if (isDependent(unit, returnType)) return false;
+  if (unit->typeTraits().is_void(returnType)) return false;
+  if (CoroutineFinder::isCoroutine(body)) return false;
+
+  ReachabilityAnalysis analysis{unit};
+  return analysis.completesNormally(statement);
+}
+
 void checkFallingOffTheEnd(TranslationUnit* unit, const Type* returnType,
                            AST* body, CompoundStatementAST* statement,
                            SourceLocation location) {
-  if (!statement || !returnType) return;
-  if (containsPlaceholderType(returnType)) return;
-  if (isDependent(unit, returnType)) return;
-  if (unit->typeTraits().is_void(returnType)) return;
-  if (CoroutineFinder::isCoroutine(body)) return;
-
-  ReachabilityAnalysis analysis{unit};
-  if (!analysis.completesNormally(statement)) return;
-
+  if (!ReachabilityAnalysis::fallsOffTheEnd(unit, returnType, body, statement))
+    return;
   unit->warning(location,
                 std::format("non-void function does not return a value of "
                             "type '{}' on every path",
@@ -593,18 +609,33 @@ void checkReturnPathWarnings(TranslationUnit* unit, FunctionSymbol* function,
   }
 }
 
-void checkLambdaBodyWarnings(TranslationUnit* unit, LambdaExpressionAST* ast) {
-  if (!reportsBodyWarnings(unit) || !ast || !ast->statement || !ast->symbol)
+void checkExpressionBody(TranslationUnit* unit, ExpressionAST* expression) {
+  if (!reportsBodyWarnings(unit)) return;
+
+  if (auto lambda = ast_cast<LambdaExpressionAST>(expression)) {
+    if (!lambda->statement || !lambda->symbol) return;
+    DiscardedValueChecker{unit}.check(lambda->statement);
+    LabelChecker{unit}.check(lambda->statement);
+    auto functionType = type_cast<FunctionType>(lambda->symbol->type());
+    if (!functionType) return;
+    checkFallingOffTheEnd(unit, functionType->returnType(), lambda->statement,
+                          lambda->statement, lambda->statement->rbraceLoc);
     return;
+  }
 
-  DiscardedValueChecker{unit}.check(ast->statement);
-  LabelChecker{unit}.check(ast->statement);
-
-  auto functionType = type_cast<FunctionType>(ast->symbol->type());
-  if (!functionType) return;
-
-  checkFallingOffTheEnd(unit, functionType->returnType(), ast->statement,
-                        ast->statement, ast->statement->rbraceLoc);
+  auto block = ast_cast<BlockLiteralExpressionAST>(expression);
+  if (!block || !block->statement || !block->symbol) return;
+  DiscardedValueChecker{unit}.check(block->statement);
+  LabelChecker{unit}.check(block->statement);
+  auto functionType = type_cast<FunctionType>(block->symbol->type());
+  if (!functionType ||
+      !ReachabilityAnalysis::fallsOffTheEnd(unit, functionType->returnType(),
+                                            block->statement, block->statement))
+    return;
+  unit->error(block->statement->rbraceLoc,
+              std::format("non-void block literal does not return a value of "
+                          "type '{}' on every path",
+                          to_diag_string(functionType->returnType())));
 }
 
 }  // namespace cxx

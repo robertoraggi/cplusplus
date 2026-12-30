@@ -287,7 +287,10 @@ constexpr int IdExpressionASTSlotBase = NestedExpressionASTSlotBase + 3;
 
 constexpr int LambdaExpressionASTSlotBase = IdExpressionASTSlotBase + 5;
 
-constexpr int FoldExpressionASTSlotBase = LambdaExpressionASTSlotBase + 22;
+constexpr int BlockLiteralExpressionASTSlotBase =
+    LambdaExpressionASTSlotBase + 22;
+
+constexpr int FoldExpressionASTSlotBase = BlockLiteralExpressionASTSlotBase + 6;
 
 constexpr int RightFoldExpressionASTSlotBase = FoldExpressionASTSlotBase + 9;
 
@@ -553,8 +556,11 @@ constexpr int ReferenceOperatorASTSlotBase = PointerOperatorASTSlotBase + 3;
 
 constexpr int PtrToMemberOperatorASTSlotBase = ReferenceOperatorASTSlotBase + 5;
 
-constexpr int BitfieldDeclaratorASTSlotBase =
+constexpr int BlockPointerOperatorASTSlotBase =
     PtrToMemberOperatorASTSlotBase + 4;
+
+constexpr int BitfieldDeclaratorASTSlotBase =
+    BlockPointerOperatorASTSlotBase + 3;
 
 constexpr int ParameterPackASTSlotBase = BitfieldDeclaratorASTSlotBase + 5;
 
@@ -712,7 +718,7 @@ constexpr int TemplateIdSlotBase = ConversionFunctionIdSlotBase + 1;
 
 constexpr int SymbolSlotBase = 0;
 
-constexpr int ScopeSymbolSlotBase = SymbolSlotBase + 59;
+constexpr int ScopeSymbolSlotBase = SymbolSlotBase + 60;
 
 constexpr int NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 5;
 
@@ -736,7 +742,9 @@ constexpr int OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 84;
 
 constexpr int LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 
-constexpr int FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
+constexpr int BlockLiteralSymbolSlotBase = LambdaSymbolSlotBase + 13;
+
+constexpr int FunctionParametersSymbolSlotBase = BlockLiteralSymbolSlotBase + 4;
 
 constexpr int TemplateParametersSymbolSlotBase =
     FunctionParametersSymbolSlotBase + 2;
@@ -799,7 +807,9 @@ constexpr int MemberObjectPointerTypeSlotBase = ScopedEnumTypeSlotBase + 2;
 constexpr int MemberFunctionPointerTypeSlotBase =
     MemberObjectPointerTypeSlotBase + 2;
 
-constexpr int NamespaceTypeSlotBase = MemberFunctionPointerTypeSlotBase + 2;
+constexpr int BlockPointerTypeSlotBase = MemberFunctionPointerTypeSlotBase + 2;
+
+constexpr int NamespaceTypeSlotBase = BlockPointerTypeSlotBase + 1;
 
 constexpr int TypeParameterTypeSlotBase = NamespaceTypeSlotBase + 1;
 
@@ -3514,6 +3524,41 @@ auto readAST(std::intptr_t handle, int slot) -> double {
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(self->constructorSymbol)));
     }
+    case BlockLiteralExpressionASTSlotBase + 0: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(self->caretLoc.index());
+    }
+    case BlockLiteralExpressionASTSlotBase + 1: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->typeSpecifierList));
+    }
+    case BlockLiteralExpressionASTSlotBase + 2: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::AST*>(self->declarator)));
+    }
+    case BlockLiteralExpressionASTSlotBase + 3: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->attributeList));
+    }
+    case BlockLiteralExpressionASTSlotBase + 4: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::AST*>(self->statement)));
+    }
+    case BlockLiteralExpressionASTSlotBase + 5: {
+      auto self = static_cast<const ::cxx::BlockLiteralExpressionAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->symbol)));
+    }
     case FoldExpressionASTSlotBase + 0: {
       auto self = static_cast<const ::cxx::FoldExpressionAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
@@ -5835,6 +5880,23 @@ auto readAST(std::intptr_t handle, int slot) -> double {
       return static_cast<double>(
           reinterpret_cast<std::intptr_t>(self->cvQualifierList));
     }
+    case BlockPointerOperatorASTSlotBase + 0: {
+      auto self = static_cast<const ::cxx::BlockPointerOperatorAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(self->caretLoc.index());
+    }
+    case BlockPointerOperatorASTSlotBase + 1: {
+      auto self = static_cast<const ::cxx::BlockPointerOperatorAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->attributeList));
+    }
+    case BlockPointerOperatorASTSlotBase + 2: {
+      auto self = static_cast<const ::cxx::BlockPointerOperatorAST*>(
+          reinterpret_cast<const ::cxx::AST*>(handle));
+      return static_cast<double>(
+          reinterpret_cast<std::intptr_t>(self->cvQualifierList));
+    }
     case BitfieldDeclaratorASTSlotBase + 0: {
       auto self = static_cast<const ::cxx::BitfieldDeclaratorAST*>(
           reinterpret_cast<const ::cxx::AST*>(handle));
@@ -7406,57 +7468,61 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
     }
     case SymbolSlotBase + 44: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isTypeParameter());
+      return static_cast<double>(self->isBlockLiteral());
     }
     case SymbolSlotBase + 45: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isNonTypeParameter());
+      return static_cast<double>(self->isTypeParameter());
     }
     case SymbolSlotBase + 46: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isTemplateTypeParameter());
+      return static_cast<double>(self->isNonTypeParameter());
     }
     case SymbolSlotBase + 47: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isConstraintTypeParameter());
+      return static_cast<double>(self->isTemplateTypeParameter());
     }
     case SymbolSlotBase + 48: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isOverloadSet());
+      return static_cast<double>(self->isConstraintTypeParameter());
     }
     case SymbolSlotBase + 49: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isBaseClass());
+      return static_cast<double>(self->isOverloadSet());
     }
     case SymbolSlotBase + 50: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isInjectedClassName());
+      return static_cast<double>(self->isBaseClass());
     }
     case SymbolSlotBase + 51: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isUnresolved());
+      return static_cast<double>(self->isInjectedClassName());
     }
     case SymbolSlotBase + 52: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isUsingDeclaration());
+      return static_cast<double>(self->isUnresolved());
     }
     case SymbolSlotBase + 53: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isClassOrNamespace());
+      return static_cast<double>(self->isUsingDeclaration());
     }
     case SymbolSlotBase + 54: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isNamespaceName());
+      return static_cast<double>(self->isClassOrNamespace());
     }
     case SymbolSlotBase + 55: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
-      return static_cast<double>(self->isEnumOrScopedEnum());
+      return static_cast<double>(self->isNamespaceName());
     }
     case SymbolSlotBase + 56: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
+      return static_cast<double>(self->isEnumOrScopedEnum());
+    }
+    case SymbolSlotBase + 57: {
+      auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
       return static_cast<double>(self->internalId());
     }
-    case SymbolSlotBase + 58: {
+    case SymbolSlotBase + 59: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
       return static_cast<double>(
           is_type(const_cast<Symbol*>(static_cast<const Symbol*>(self))));
@@ -8430,36 +8496,47 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->enclosingLambda())));
+          static_cast<const ::cxx::Symbol*>(self->containingFunction())));
     }
     case LambdaSymbolSlotBase + 9: {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->containingFunction())));
+          static_cast<const ::cxx::Type*>(self->thisType())));
     }
     case LambdaSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Type*>(self->thisType())));
+          static_cast<const ::cxx::Symbol*>(self->initializerOwner())));
     }
     case LambdaSymbolSlotBase + 11: {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->initializerOwner())));
+          static_cast<const ::cxx::Symbol*>(self->manglingContext())));
     }
     case LambdaSymbolSlotBase + 12: {
       auto self = static_cast<const ::cxx::LambdaSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
-      return static_cast<double>(reinterpret_cast<std::intptr_t>(
-          static_cast<const ::cxx::Symbol*>(self->manglingContext())));
-    }
-    case LambdaSymbolSlotBase + 13: {
-      auto self = static_cast<const ::cxx::LambdaSymbol*>(
-          reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<double>(self->isThisOdrUsable());
+    }
+    case BlockLiteralSymbolSlotBase + 0: {
+      auto self = static_cast<const ::cxx::BlockLiteralSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::AST*>(self->declaration())));
+    }
+    case BlockLiteralSymbolSlotBase + 1: {
+      auto self = static_cast<const ::cxx::BlockLiteralSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(self->functionParameters())));
+    }
+    case BlockLiteralSymbolSlotBase + 3: {
+      auto self = static_cast<const ::cxx::BlockLiteralSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<double>(self->capturesThis());
     }
     case FunctionParametersSymbolSlotBase + 0: {
       auto self = static_cast<const ::cxx::FunctionParametersSymbol*>(
@@ -9018,7 +9095,7 @@ auto readSymbol(std::intptr_t handle, int slot) -> double {
 
 auto readSymbolString(std::intptr_t handle, int slot) -> std::string {
   switch (slot) {
-    case SymbolSlotBase + 57: {
+    case SymbolSlotBase + 58: {
       auto self = reinterpret_cast<const ::cxx::Symbol*>(handle);
       return std::string(to_string(self->name()));
     }
@@ -10330,6 +10407,11 @@ auto readSymbolSize(std::intptr_t handle, std::intptr_t unit, int slot) -> int {
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       return static_cast<int>(std::size(self->usingDeclarations()));
     }
+    case BlockLiteralSymbolSlotBase + 2: {
+      auto self = static_cast<const ::cxx::BlockLiteralSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      return static_cast<int>(std::size(self->capturedEntities()));
+    }
     case TypeAliasSymbolSlotBase + 10: {
       auto self = static_cast<const ::cxx::TypeAliasSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
@@ -10562,6 +10644,14 @@ auto readSymbolItem(std::intptr_t handle, std::intptr_t unit, int slot,
       auto self = static_cast<const ::cxx::OverloadSetSymbol*>(
           reinterpret_cast<const ::cxx::Symbol*>(handle));
       const auto& container = self->usingDeclarations();
+      const auto& item = *std::next(std::begin(container), index);
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Symbol*>(item)));
+    }
+    case BlockLiteralSymbolSlotBase + 2: {
+      auto self = static_cast<const ::cxx::BlockLiteralSymbol*>(
+          reinterpret_cast<const ::cxx::Symbol*>(handle));
+      const auto& container = self->capturedEntities();
       const auto& item = *std::next(std::begin(container), index);
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Symbol*>(item)));
@@ -13794,6 +13884,12 @@ auto readType(std::intptr_t handle, int slot) -> double {
     }
     case MemberFunctionPointerTypeSlotBase + 1: {
       auto self = static_cast<const ::cxx::MemberFunctionPointerType*>(
+          reinterpret_cast<const ::cxx::Type*>(handle));
+      return static_cast<double>(reinterpret_cast<std::intptr_t>(
+          static_cast<const ::cxx::Type*>(self->functionType())));
+    }
+    case BlockPointerTypeSlotBase + 0: {
+      auto self = static_cast<const ::cxx::BlockPointerType*>(
           reinterpret_cast<const ::cxx::Type*>(handle));
       return static_cast<double>(reinterpret_cast<std::intptr_t>(
           static_cast<const ::cxx::Type*>(self->functionType())));

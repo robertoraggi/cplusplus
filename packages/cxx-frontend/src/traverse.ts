@@ -120,6 +120,7 @@ import type {
   NestedExpressionAST,
   IdExpressionAST,
   LambdaExpressionAST,
+  BlockLiteralExpressionAST,
   FoldExpressionAST,
   RightFoldExpressionAST,
   LeftFoldExpressionAST,
@@ -228,6 +229,7 @@ import type {
   PointerOperatorAST,
   ReferenceOperatorAST,
   PtrToMemberOperatorAST,
+  BlockPointerOperatorAST,
   BitfieldDeclaratorAST,
   ParameterPackAST,
   IdDeclaratorAST,
@@ -398,6 +400,7 @@ interface ASTNodes {
   NestedExpression: NestedExpressionAST;
   IdExpression: IdExpressionAST;
   LambdaExpression: LambdaExpressionAST;
+  BlockLiteralExpression: BlockLiteralExpressionAST;
   FoldExpression: FoldExpressionAST;
   RightFoldExpression: RightFoldExpressionAST;
   LeftFoldExpression: LeftFoldExpressionAST;
@@ -506,6 +509,7 @@ interface ASTNodes {
   PointerOperator: PointerOperatorAST;
   ReferenceOperator: ReferenceOperatorAST;
   PtrToMemberOperator: PtrToMemberOperatorAST;
+  BlockPointerOperator: BlockPointerOperatorAST;
   BitfieldDeclarator: BitfieldDeclaratorAST;
   ParameterPack: ParameterPackAST;
   IdDeclarator: IdDeclaratorAST;
@@ -660,6 +664,7 @@ for (const [category, kinds] of Object.entries({
     "NestedExpression",
     "IdExpression",
     "LambdaExpression",
+    "BlockLiteralExpression",
     "FoldExpression",
     "RightFoldExpression",
     "LeftFoldExpression",
@@ -768,7 +773,12 @@ for (const [category, kinds] of Object.entries({
     "TypenameSpecifier",
     "SplicerTypeSpecifier",
   ],
-  PtrOperator: ["PointerOperator", "ReferenceOperator", "PtrToMemberOperator"],
+  PtrOperator: [
+    "PointerOperator",
+    "ReferenceOperator",
+    "PtrToMemberOperator",
+    "BlockPointerOperator",
+  ],
   CoreDeclarator: [
     "BitfieldDeclarator",
     "ParameterPack",
@@ -1359,6 +1369,12 @@ export class NodePath<T extends AST = AST> {
     return this.node.kind === "LambdaExpression";
   }
 
+  isBlockLiteralExpression(
+    this: NodePath,
+  ): this is NodePath<BlockLiteralExpressionAST> {
+    return this.node.kind === "BlockLiteralExpression";
+  }
+
   isFoldExpression(this: NodePath): this is NodePath<FoldExpressionAST> {
     return this.node.kind === "FoldExpression";
   }
@@ -1903,6 +1919,12 @@ export class NodePath<T extends AST = AST> {
     this: NodePath,
   ): this is NodePath<PtrToMemberOperatorAST> {
     return this.node.kind === "PtrToMemberOperator";
+  }
+
+  isBlockPointerOperator(
+    this: NodePath,
+  ): this is NodePath<BlockPointerOperatorAST> {
+    return this.node.kind === "BlockPointerOperator";
   }
 
   isBitfieldDeclarator(

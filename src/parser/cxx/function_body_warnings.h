@@ -32,6 +32,6 @@ void checkFunctionBody(TranslationUnit* unit, FunctionBodyAST* functionBody);
 void checkReturnPathWarnings(TranslationUnit* unit, FunctionSymbol* function,
                              FunctionBodyAST* functionBody);
 
-void checkLambdaBodyWarnings(TranslationUnit* unit, LambdaExpressionAST* ast);
+void checkExpressionBody(TranslationUnit* unit, ExpressionAST* expression);
 
 }  // namespace cxx

@@ -765,6 +765,12 @@ struct ExternalNameEncoder::EncodeType {
   auto operator()(const MemberFunctionPointerType* type) -> bool {
     encoder.out("M");
     encoder.encodeType(type->classType());
+    encoder.encodeMemberFunctionType(type->classType(), type->functionType());
+    return true;
+  }
+
+  auto operator()(const BlockPointerType* type) -> bool {
+    encoder.out("U13block_pointer");
     encoder.encodeType(type->functionType());
     return true;
   }
@@ -2078,6 +2084,15 @@ void ExternalNameEncoder::encodeType(const Type* type) {
   enterSubstitution(type);
 }
 
+void ExternalNameEncoder::encodeMemberFunctionType(
+    const Type* classType, const FunctionType* functionType) {
+  const MemberFunctionTypeSubstitution member{.classType = classType,
+                                              .functionType = functionType};
+  if (encodeSubstitution(member)) return;
+  if (!visit(EncodeType{*this}, functionType)) return;
+  enterSubstitution(member);
+}
+
 struct ExternalNameEncoder::EncodeSimpleId {
   ExternalNameEncoder& encoder;
 
@@ -2761,6 +2776,10 @@ struct ExternalNameEncoder::EncodeExpression {
     return false;
   }
 
+  [[nodiscard]] auto operator()(BlockLiteralExpressionAST*) const -> bool {
+    return false;
+  }
+
   [[nodiscard]] auto operator()(SubscriptExpressionAST* ast) const -> bool {
     encoder.out("ix");
     if (!encode(ast->baseExpression)) return false;
@@ -3372,6 +3391,20 @@ struct CollectAbiTags {
   void operator()(const PackExpansionType* type) { collect(type->pattern()); }
   void operator()(const PointerType* type) { collect(type->elementType()); }
 
+  void operator()(const BlockPointerType* type) {
+    collect(type->functionType());
+  }
+
+  void operator()(const MemberObjectPointerType* type) {
+    collect(type->classType());
+    collect(type->elementType());
+  }
+
+  void operator()(const MemberFunctionPointerType* type) {
+    collect(type->classType());
+    collect(type->functionType());
+  }
+
   void operator()(const LvalueReferenceType* type) {
     collect(type->elementType());
   }
@@ -3535,9 +3568,7 @@ auto ExternalNameEncoder::encodeTemplateNameSubstitution(Symbol* symbol)
 auto ExternalNameEncoder::encodeSubstitution(const Type* type) -> bool {
   auto sameType = [&](const Substitution& substitution) {
     auto candidate = std::get_if<const Type*>(&substitution);
-    if (!candidate) return false;
-    if (*candidate == type) return true;
-    return unit_ && TypeTraits{unit_}.is_same(*candidate, type);
+    return candidate && isSameType(*candidate, type);
   };
   return encodeSubstitutionAt(static_cast<std::size_t>(
       std::ranges::find_if(substs_, sameType) - substs_.begin()));
@@ -3560,6 +3591,39 @@ auto ExternalNameEncoder::encodeSubstitution(
   };
   return encodeSubstitutionAt(static_cast<std::size_t>(
       std::ranges::find_if(substs_, matches) - substs_.begin()));
+}
+
+auto ExternalNameEncoder::isSameMemberFunctionType(
+    const Substitution& substitution,
+    const MemberFunctionTypeSubstitution& member) const -> bool {
+  auto candidate = std::get_if<MemberFunctionTypeSubstitution>(&substitution);
+  if (!candidate) return false;
+  if (!isSameType(candidate->classType, member.classType)) return false;
+  return isSameType(candidate->functionType, member.functionType);
+}
+
+auto ExternalNameEncoder::isSameType(const Type* left, const Type* right) const
+    -> bool {
+  if (left == right) return true;
+  return unit_ && TypeTraits{unit_}.is_same(left, right);
+}
+
+auto ExternalNameEncoder::encodeSubstitution(
+    const MemberFunctionTypeSubstitution& member) -> bool {
+  auto matches = [&](const Substitution& substitution) {
+    return isSameMemberFunctionType(substitution, member);
+  };
+  return encodeSubstitutionAt(static_cast<std::size_t>(
+      std::ranges::find_if(substs_, matches) - substs_.begin()));
+}
+
+void ExternalNameEncoder::enterSubstitution(
+    const MemberFunctionTypeSubstitution& member) {
+  auto matches = [&](const Substitution& substitution) {
+    return isSameMemberFunctionType(substitution, member);
+  };
+  if (std::ranges::any_of(substs_, matches)) return;
+  substs_.emplace_back(member);
 }
 
 auto ExternalNameEncoder::encodeSubstitutionAt(std::size_t index) -> bool {
@@ -3622,9 +3686,7 @@ auto ExternalNameEncoder::encodeSeqId(int id) -> std::string {
 void ExternalNameEncoder::enterSubstitution(const Type* type) {
   auto sameType = [&](const Substitution& substitution) {
     auto candidate = std::get_if<const Type*>(&substitution);
-    if (!candidate) return false;
-    if (*candidate == type) return true;
-    return unit_ && TypeTraits{unit_}.is_same(*candidate, type);
+    return candidate && isSameType(*candidate, type);
   };
   if (std::ranges::any_of(substs_, sameType)) return;
   substs_.emplace_back(type);

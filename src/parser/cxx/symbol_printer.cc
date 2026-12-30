@@ -344,6 +344,13 @@ struct DumpSymbols {
     dumpRedeclarations(symbol);
   }
 
+  void operator()(BlockLiteralSymbol* symbol) {
+    indent();
+    out = std::format_to(out, "block literal {}\n",
+                         to_string(symbol->type(), symbol->name()));
+    dumpScope(symbol);
+  }
+
   void operator()(LambdaSymbol* symbol) {
     indent();
 

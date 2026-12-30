@@ -89,6 +89,7 @@ struct Codegen::ConvertType {
   auto operator()(const ScopedEnumType* type) -> ir::TypeRef;
   auto operator()(const MemberObjectPointerType* type) -> ir::TypeRef;
   auto operator()(const MemberFunctionPointerType* type) -> ir::TypeRef;
+  auto operator()(const BlockPointerType* type) -> ir::TypeRef;
   auto getMemberPointerIntType() -> ir::TypeRef;
   auto operator()(const NamespaceType* type) -> ir::TypeRef;
   auto operator()(const TypeParameterType* type) -> ir::TypeRef;
@@ -814,6 +815,23 @@ auto Codegen::ConvertType::operator()(const MemberFunctionPointerType* type)
   }
 
   return classType;
+}
+
+auto Codegen::ConvertType::operator()(const BlockPointerType* type)
+    -> ir::TypeRef {
+  auto literalType =
+      gen.declareClassType("__block_literal_generic", /*isUnion=*/false);
+
+  if (!gen.isClassTypeDefined(literalType)) {
+    auto voidPointer = gen.emitter_.pointerType(gen.emitter_.voidType());
+    auto flagsType = gen.emitter_.integerType(32);
+    const ir::TypeRef members[] = {voidPointer, flagsType, flagsType,
+                                   voidPointer, voidPointer};
+    gen.defineClassType(literalType, members, /*isPacked=*/false,
+                        *memoryLayout()->alignmentOf(type));
+  }
+
+  return gen.emitter_.pointerType(literalType);
 }
 
 auto Codegen::ConvertType::operator()(const NamespaceType* type)

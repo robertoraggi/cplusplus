@@ -40,6 +40,9 @@ struct ASTInterpreter::PtrOperatorVisitor {
 
   [[nodiscard]] auto operator()(PtrToMemberOperatorAST* ast)
       -> PtrOperatorResult;
+
+  [[nodiscard]] auto operator()(BlockPointerOperatorAST* ast)
+      -> PtrOperatorResult;
 };
 
 struct ASTInterpreter::CoreDeclaratorVisitor {
@@ -244,6 +247,19 @@ auto ASTInterpreter::PtrOperatorVisitor::operator()(PtrToMemberOperatorAST* ast)
   auto nestedNameSpecifierResult =
       interp.nestedNameSpecifier(ast->nestedNameSpecifier);
 
+  for (auto node : ListView{ast->attributeList}) {
+    auto value = interp.attributeSpecifier(node);
+  }
+
+  for (auto node : ListView{ast->cvQualifierList}) {
+    auto value = interp.specifier(node);
+  }
+
+  return {};
+}
+
+auto ASTInterpreter::PtrOperatorVisitor::operator()(
+    BlockPointerOperatorAST* ast) -> PtrOperatorResult {
   for (auto node : ListView{ast->attributeList}) {
     auto value = interp.attributeSpecifier(node);
   }

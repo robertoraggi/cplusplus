@@ -135,6 +135,7 @@ class ASTVisitor {
   virtual void visit(NestedExpressionAST* ast);
   virtual void visit(IdExpressionAST* ast);
   virtual void visit(LambdaExpressionAST* ast);
+  virtual void visit(BlockLiteralExpressionAST* ast);
   virtual void visit(FoldExpressionAST* ast);
   virtual void visit(RightFoldExpressionAST* ast);
   virtual void visit(LeftFoldExpressionAST* ast);
@@ -253,6 +254,7 @@ class ASTVisitor {
   virtual void visit(PointerOperatorAST* ast);
   virtual void visit(ReferenceOperatorAST* ast);
   virtual void visit(PtrToMemberOperatorAST* ast);
+  virtual void visit(BlockPointerOperatorAST* ast);
 
   // CoreDeclaratorAST
   virtual void visit(BitfieldDeclaratorAST* ast);

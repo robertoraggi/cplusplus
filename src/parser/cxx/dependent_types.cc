@@ -671,6 +671,10 @@ struct IsDependent {
     return false;
   }
 
+  auto operator()(const BlockPointerType* type) -> bool {
+    return isDependent(type->functionType());
+  }
+
   auto operator()(const NamespaceType* type) -> bool { return false; }
 
   auto operator()(const TypeParameterType* type) -> bool {
@@ -805,6 +809,7 @@ struct IsDependent {
   auto operator()(NestedExpressionAST* ast) -> bool;
   auto operator()(IdExpressionAST* ast) -> bool;
   auto operator()(LambdaExpressionAST* ast) -> bool;
+  auto operator()(BlockLiteralExpressionAST* ast) -> bool;
   auto operator()(FoldExpressionAST* ast) -> bool;
   auto operator()(RightFoldExpressionAST* ast) -> bool;
   auto operator()(LeftFoldExpressionAST* ast) -> bool;
@@ -1166,9 +1171,7 @@ auto IsDependent::operator()(IdExpressionAST* ast) -> bool {
 }
 
 auto IsDependent::operator()(LambdaExpressionAST* ast) -> bool {
-  if (ast->symbol &&
-      enclosedInDependentTemplate(ast->symbol->parent(),
-                                  /*stopAtConcreteSpecialization=*/true))
+  if (ast->symbol && enclosedInDependentTemplate(ast->symbol->parent(), true))
     return true;
 
   for (auto node : ListView{ast->captureList}) {
@@ -1207,6 +1210,23 @@ auto IsDependent::operator()(LambdaExpressionAST* ast) -> bool {
   if (isDependent(ast->statement)) return true;
 
   return false;
+}
+
+auto IsDependent::operator()(BlockLiteralExpressionAST* ast) -> bool {
+  if (ast->symbol && enclosedInDependentTemplate(ast->symbol->parent(), true))
+    return true;
+
+  for (auto node : ListView{ast->typeSpecifierList}) {
+    if (isDependent(node)) return true;
+  }
+
+  if (isDependent(ast->declarator)) return true;
+
+  for (auto node : ListView{ast->attributeList}) {
+    if (isDependent(node)) return true;
+  }
+
+  return isDependent(ast->statement);
 }
 
 auto IsDependent::operator()(FoldExpressionAST* ast) -> bool {

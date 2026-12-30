@@ -169,6 +169,8 @@ auto makeToolchain(const CLI& cli, Preprocessor* preprocessor)
 
   toolchain->setExceptionsEnabled(cli.exceptionsEnabled(
       !toolchain->triple().isWebAssembly() && !toolchain->triple().isSPIRV()));
+  toolchain->setBlocksEnabled(
+      cli.blocksEnabled(toolchain->triple().isDarwin()));
   toolchain->setAppdir(applicationDirectory(cli).string());
 
   if (auto paths = cli.get("-resource-dir"); !paths.empty()) {

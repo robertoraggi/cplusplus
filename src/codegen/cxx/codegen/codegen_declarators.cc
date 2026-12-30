@@ -41,6 +41,9 @@ struct Codegen::PtrOperatorVisitor {
 
   [[nodiscard]] auto operator()(PtrToMemberOperatorAST* ast)
       -> PtrOperatorResult;
+
+  [[nodiscard]] auto operator()(BlockPointerOperatorAST* ast)
+      -> PtrOperatorResult;
 };
 
 struct Codegen::CoreDeclaratorVisitor {
@@ -259,6 +262,19 @@ auto Codegen::PtrOperatorVisitor::operator()(PtrToMemberOperatorAST* ast)
   auto nestedNameSpecifierResult =
       gen.nestedNameSpecifier(ast->nestedNameSpecifier);
 
+  for (auto node : ListView{ast->attributeList}) {
+    auto value = gen.attributeSpecifier(node);
+  }
+
+  for (auto node : ListView{ast->cvQualifierList}) {
+    auto value = gen.specifier(node);
+  }
+
+  return {};
+}
+
+auto Codegen::PtrOperatorVisitor::operator()(BlockPointerOperatorAST* ast)
+    -> PtrOperatorResult {
   for (auto node : ListView{ast->attributeList}) {
     auto value = gen.attributeSpecifier(node);
   }

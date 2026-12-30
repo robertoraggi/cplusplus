@@ -2687,22 +2687,12 @@ auto Binder::enclosingLambda(ScopeSymbol* scope) -> LambdaSymbol* {
 
 void Binder::recordLambdaContext(LambdaSymbol* lambda) {
   auto context = lambda->parent();
-  auto functionScope = enclosingFunctionScope(context);
-  if (functionScope)
-    lambda->setEnclosingLambda(visit(LambdaOfScope{}, functionScope));
   lambda->setContainingFunction(functionWhoseBodyContains(context));
   if (initializerOwner_ &&
       closure_declaring_scope(context) == initializerScope_)
     lambda->setInitializerOwner(initializerOwner_);
   lambda->setThisType(enclosingThisType(context));
   lambda->setThisOdrUsable(isThisOdrUsable(context));
-}
-
-auto Binder::introducingFunctionScope(Symbol* entity) -> Symbol* {
-  auto functionScope = enclosingFunctionScope(entity->parent());
-  if (!functionScope) return nullptr;
-  if (auto lambda = visit(LambdaOfScope{}, functionScope)) return lambda;
-  return functionScope;
 }
 
 auto Binder::isThisOdrUsable(ScopeSymbol* scope) -> bool {
@@ -2880,10 +2870,10 @@ struct ThisUseFinder : ASTVisitor {
 };
 
 struct OdrUsedLocalFinder : ASTVisitor {
-  OdrUsedLocalFinder(TranslationUnit* unit, FunctionSymbol* callOperator,
+  OdrUsedLocalFinder(TranslationUnit* unit, ScopeSymbol* point,
                      bool defersDependentUses, bool entersNestedLambdaBodies)
       : unit_(unit),
-        point_(callOperator ? callOperator : unit->globalScope()),
+        point_(point ? point : unit->globalScope()),
         defersDependentUses_(defersDependentUses),
         entersNestedLambdaBodies_(entersNestedLambdaBodies),
         nonOdrUses_(unit->control()->scratchMemory()),
@@ -3857,6 +3847,104 @@ void Binder::bind(LambdaExpressionAST* ast) {
   setScope(symbol);
 }
 
+void Binder::bind(BlockLiteralExpressionAST* ast) {
+  auto symbol =
+      control()->newBlockLiteralSymbol(declaringScope(), ast->caretLoc);
+  ast->symbol = symbol;
+  symbol->setDeclaration(ast);
+  setScope(symbol);
+}
+
+void Binder::complete(BlockLiteralExpressionAST* ast, const DeclSpecs& specs) {
+  auto symbol = ast->symbol;
+  symbol->parent()->addSymbol(symbol);
+
+  auto functionType = blockLiteralType(ast, specs);
+  checkFunctionType(unit_, functionType, ast->caretLoc);
+  symbol->setType(functionType);
+
+  auto prototype = getFunctionPrototype(ast->declarator);
+  if (!prototype || !prototype->parameterDeclarationClause) return;
+  auto parameters =
+      prototype->parameterDeclarationClause->functionParametersSymbol;
+  symbol->addSymbol(parameters);
+  setScope(parameters);
+}
+
+auto Binder::blockLiteralType(BlockLiteralExpressionAST* ast,
+                              const DeclSpecs& specs) -> const FunctionType* {
+  auto prototype = getFunctionPrototype(ast->declarator);
+
+  if (!ast->typeSpecifierList) {
+    if (prototype && prototype->trailingReturnType)
+      error(prototype->trailingReturnType->firstSourceLocation(),
+            "a block literal with a trailing return type shall have the "
+            "type-specifier 'auto'");
+    auto type =
+        getDeclaratorType(unit_, ast->declarator, control()->getAutoType());
+    if (auto functionType = type_cast<FunctionType>(type)) return functionType;
+    return control()->getFunctionType(control()->getAutoType(), {});
+  }
+
+  auto type = getDeclaratorType(unit_, ast->declarator, specs.type());
+  auto functionType = type_cast<FunctionType>(type);
+  if (!functionType) functionType = control()->getFunctionType(type, {});
+
+  if (containsPlaceholderType(functionType->returnType()))
+    error(ast->typeSpecifierList->value->firstSourceLocation(),
+          "a placeholder type is not allowed in the return type of a block "
+          "literal");
+
+  return functionType;
+}
+
+void Binder::completeBlockLiteralBody(BlockLiteralExpressionAST* ast) {
+  auto symbol = ast->symbol;
+  if (ast->statement) {
+    TypeChecker check{unit_};
+    check.setScope(symbol);
+    check.setReportErrors(reportErrors_);
+    check.check_closing_brace(symbol, ast->statement->rbraceLoc);
+    captureBlockLiteralEntities(ast);
+  }
+
+  ast->valueCategory = ValueCategory::kPrValue;
+
+  auto functionType = type_cast<FunctionType>(symbol->type());
+  if (!functionType) return;
+
+  if (containsPlaceholderType(functionType->returnType())) {
+    if (inTemplate()) ast->type = control()->getDependentType();
+    return;
+  }
+
+  ast->type = control()->getBlockPointerType(functionType);
+
+  if (inTemplate() || !reportErrors_) return;
+  ASTRewriter::requireCompleteDefinitionTypes(unit_, symbol);
+  checkExpressionBody(unit_, ast);
+}
+
+void Binder::captureBlockLiteralEntities(BlockLiteralExpressionAST* ast) {
+  auto symbol = ast->symbol;
+  OdrUsedLocalFinder finder{unit_, symbol, false, true};
+  finder.accept(ast->statement);
+  std::vector<Symbol*> rejected;
+  for (auto use : finder.uses) {
+    auto entity = captured_entity(use->symbol);
+    if (!isCapturableLocalEntity(entity)) continue;
+    if (entity->hasEnclosingSymbol(symbol)) continue;
+    if (std::ranges::contains(rejected, entity)) continue;
+    if (!checkBlockCapture(symbol, entity, use->firstSourceLocation())) {
+      rejected.push_back(entity);
+      continue;
+    }
+    symbol->addCapturedEntity(entity);
+  }
+  if (enclosingThisType(symbol->parent()) && usesImplicitThis(ast->statement))
+    symbol->setCapturesThis(true);
+}
+
 auto Binder::lambdaTemplateParameters(LambdaExpressionAST* ast)
     -> TemplateParametersSymbol* {
   for (auto parameter : ListView{ast->templateParameterList}) {
@@ -4103,29 +4191,46 @@ enum class CaptureMode { kNone, kCopy, kReference };
 
 }  // namespace
 
-auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
-    -> CopyCapture {
-  FunctionParametersSymbol* parameters = nullptr;
-  bool passedTemplateParameters = false;
-  auto functionScope = scope;
-  for (; functionScope && !delimitsFunctionScope(functionScope);
-       functionScope = functionScope->parent()) {
-    if (functionScope == entity->parent()) return {};
-    if (symbol_cast<TemplateParametersSymbol>(functionScope)) {
-      passedTemplateParameters = true;
-    } else if (auto functionParameters =
-                   symbol_cast<FunctionParametersSymbol>(functionScope)) {
-      parameters = functionParameters;
+auto Binder::captureSegment(Symbol* entity, ScopeSymbol* scope)
+    -> CaptureSegment {
+  CaptureSegment segment;
+  for (auto current = scope; current; current = current->parent()) {
+    if (delimitsFunctionScope(current)) {
+      segment.functionScope = current;
+      return segment;
+    }
+    if (current == entity->parent()) {
+      segment.introducesEntity = true;
+      return segment;
+    }
+    if (auto block = symbol_cast<BlockLiteralSymbol>(current)) {
+      if (!segment.blockLiteral) segment.blockLiteral = block;
+    } else if (symbol_cast<TemplateParametersSymbol>(current)) {
+      segment.passedTemplateParameters = true;
+    } else if (auto parameters =
+                   symbol_cast<FunctionParametersSymbol>(current)) {
+      segment.parameters = parameters;
     }
   }
-  if (!functionScope) return {};
+  return segment;
+}
 
-  auto introducer = introducingFunctionScope(entity);
+auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
+    -> CopyCapture {
   CopyCapture innermost;
-  auto callOperator = symbol_cast<FunctionSymbol>(functionScope);
-  auto lambda = visit(LambdaOfScope{}, functionScope);
-  for (; lambda; lambda = lambda->enclosingLambda()) {
-    if (lambda == introducer && entity->parent() != lambda) return innermost;
+  auto noteBlockLiteral = [&](BlockLiteralSymbol* block) {
+    if (!block || innermost.lambda || innermost.block) return;
+    if (unit_->isPotentiallyEvaluated()) innermost.block = block;
+  };
+
+  auto segment = captureSegment(entity, scope);
+  auto callOperator = symbol_cast<FunctionSymbol>(segment.functionScope);
+  for (;;) {
+    noteBlockLiteral(segment.blockLiteral);
+    if (segment.introducesEntity) return innermost;
+    if (!segment.functionScope) return {};
+    auto lambda = visit(LambdaOfScope{}, segment.functionScope);
+    if (!lambda) return {};
     auto expression = lambda->declaration();
     auto mode = captureMode(expression, entity);
     if (mode == CaptureMode::kNone) return {};
@@ -4133,18 +4238,45 @@ auto Binder::innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
       innermost.lambda = expression;
       innermost.callOperator = callOperator;
       innermost.inTemplateHead =
-          passedTemplateParameters &&
-          (!parameters || parameters != clauseParameters(expression));
+          segment.passedTemplateParameters &&
+          (!segment.parameters ||
+           segment.parameters != clauseParameters(expression));
     }
     if (entity->parent() == lambda) return innermost;
-    if (!lambda->enclosingLambda() &&
-        lambda->containingFunction() == introducer)
-      return innermost;
     callOperator = lambda->containingFunction();
-    parameters = nullptr;
-    passedTemplateParameters = false;
+    segment = captureSegment(entity, lambda->parent());
   }
-  return {};
+}
+
+auto Binder::blockCapturesByReference(BlockLiteralSymbol* block, Symbol* entity)
+    -> bool {
+  if (traits.is_reference(entity->type())) return true;
+  auto segment = captureSegment(entity, block->parent());
+  if (segment.introducesEntity || segment.blockLiteral) return false;
+  if (!segment.functionScope) return false;
+  auto lambda = visit(LambdaOfScope{}, segment.functionScope);
+  if (!lambda) return false;
+  return captureMode(lambda->declaration(), entity) == CaptureMode::kReference;
+}
+
+auto Binder::checkBlockCapture(BlockLiteralSymbol* block, Symbol* entity,
+                               SourceLocation location) -> bool {
+  if (traits.is_structured_binding(entity)) {
+    error(location,
+          std::format("structured binding '{}' cannot be captured by a block "
+                      "literal",
+                      to_diag_string(entity->name())));
+    return false;
+  }
+  if (!entity->type() || isDependent(unit_, entity->type())) return true;
+  if (!traits.is_array(entity->type())) return true;
+  if (blockCapturesByReference(block, entity)) return true;
+  error(location,
+        std::format("'{}' of array type '{}' cannot be captured by copy in a "
+                    "block literal",
+                    to_diag_string(entity->name()),
+                    to_diag_string(entity->type())));
+  return false;
 }
 
 auto Binder::copyCaptureAccessType(Symbol* symbol, ScopeSymbol* scope,
@@ -4155,6 +4287,10 @@ auto Binder::copyCaptureAccessType(Symbol* symbol, ScopeSymbol* scope,
   if (!entity->type()) return nullptr;
 
   auto capture = innermostCopyCapture(entity, scope);
+  if (capture.block) {
+    if (traits.is_reference(entity->type())) return nullptr;
+    return traits.add_const(entity->type());
+  }
   if (!capture.lambda || !capture.followsParameterDeclarationClause(point))
     return nullptr;
 
@@ -4775,7 +4911,7 @@ void Binder::completeLambdaBody(LambdaExpressionAST* ast) {
 
   if (!inTemplate() && !ast->symbol->isTemplate()) {
     ASTRewriter::requireCompleteDefinitionTypes(unit_, operatorFunc);
-    checkLambdaBodyWarnings(unit_, ast);
+    checkExpressionBody(unit_, ast);
   }
 
   if (auto opFuncType = type_cast<FunctionType>(operatorFunc->type());
@@ -7068,6 +7204,13 @@ struct Binder::MemberOfCurrentInstantiationType {
     if (classType == type->classType() && functionType == type->functionType())
       return type;
     return control()->getMemberPointerType(classType, functionType);
+  }
+
+  [[nodiscard]] auto operator()(const BlockPointerType* type) const
+      -> const Type* {
+    auto functionType = type_cast<FunctionType>(resolve(type->functionType()));
+    if (!functionType || functionType == type->functionType()) return type;
+    return control()->getBlockPointerType(functionType);
   }
 
   [[nodiscard]] auto operator()(const BoundedArrayType* type) const

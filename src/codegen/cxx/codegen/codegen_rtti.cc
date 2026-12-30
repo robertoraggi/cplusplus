@@ -182,6 +182,10 @@ struct Codegen::TypeInfoInternalLinkageVisitor {
            gen.typeInfoHasInternalLinkage(type->classType());
   }
 
+  auto operator()(const BlockPointerType* type) const -> bool {
+    return gen.typeInfoHasInternalLinkage(type->functionType());
+  }
+
   auto operator()(const FunctionType* type) const -> bool {
     if (gen.typeInfoHasInternalLinkage(type->returnType())) return true;
     return std::ranges::any_of(

@@ -207,6 +207,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
       ByteWriter& out, const cxx::MemberObjectPointerType* self);
   void writeTypeMemberFunctionPointerType(
       ByteWriter& out, const cxx::MemberFunctionPointerType* self);
+  void writeTypeBlockPointerType(ByteWriter& out,
+                                 const cxx::BlockPointerType* self);
   void writeTypeNamespaceType(ByteWriter& out, const cxx::NamespaceType* self);
   void writeTypeTypeParameterType(ByteWriter& out,
                                   const cxx::TypeParameterType* self);
@@ -272,6 +274,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
                                            cxx::TemplateParametersSymbol* self);
   void writeSymbolBlockSymbol(ByteWriter& out, cxx::BlockSymbol* self);
   void writeSymbolLambdaSymbol(ByteWriter& out, cxx::LambdaSymbol* self);
+  void writeSymbolBlockLiteralSymbol(ByteWriter& out,
+                                     cxx::BlockLiteralSymbol* self);
   void writeSymbolTypeParameterSymbol(ByteWriter& out,
                                       cxx::TypeParameterSymbol* self);
   void writeSymbolNonTypeParameterSymbol(ByteWriter& out,
@@ -476,6 +480,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
   void writeAstIdExpressionAST(ByteWriter& out, cxx::IdExpressionAST* self);
   void writeAstLambdaExpressionAST(ByteWriter& out,
                                    cxx::LambdaExpressionAST* self);
+  void writeAstBlockLiteralExpressionAST(ByteWriter& out,
+                                         cxx::BlockLiteralExpressionAST* self);
   void writeAstFoldExpressionAST(ByteWriter& out, cxx::FoldExpressionAST* self);
   void writeAstRightFoldExpressionAST(ByteWriter& out,
                                       cxx::RightFoldExpressionAST* self);
@@ -683,6 +689,8 @@ class SemanticEncoder final : public SemanticEncoderBase {
                                     cxx::ReferenceOperatorAST* self);
   void writeAstPtrToMemberOperatorAST(ByteWriter& out,
                                       cxx::PtrToMemberOperatorAST* self);
+  void writeAstBlockPointerOperatorAST(ByteWriter& out,
+                                       cxx::BlockPointerOperatorAST* self);
   void writeAstBitfieldDeclaratorAST(ByteWriter& out,
                                      cxx::BitfieldDeclaratorAST* self);
   void writeAstParameterPackAST(ByteWriter& out, cxx::ParameterPackAST* self);
@@ -955,6 +963,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
       -> const cxx::Type*;
   [[nodiscard]] auto readTypeMemberFunctionPointerType(ByteReader& in)
       -> const cxx::Type*;
+  [[nodiscard]] auto readTypeBlockPointerType(ByteReader& in)
+      -> const cxx::Type*;
   [[nodiscard]] auto readTypeNamespaceType(ByteReader& in) -> const cxx::Type*;
   [[nodiscard]] auto readTypeTypeParameterType(ByteReader& in)
       -> const cxx::Type*;
@@ -1017,6 +1027,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
                                           cxx::TemplateParametersSymbol* self);
   void readSymbolBlockSymbol(ByteReader& in, cxx::BlockSymbol* self);
   void readSymbolLambdaSymbol(ByteReader& in, cxx::LambdaSymbol* self);
+  void readSymbolBlockLiteralSymbol(ByteReader& in,
+                                    cxx::BlockLiteralSymbol* self);
   void readSymbolTypeParameterSymbol(ByteReader& in,
                                      cxx::TypeParameterSymbol* self);
   void readSymbolNonTypeParameterSymbol(ByteReader& in,
@@ -1212,6 +1224,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
   void readAstIdExpressionAST(ByteReader& in, cxx::IdExpressionAST* self);
   void readAstLambdaExpressionAST(ByteReader& in,
                                   cxx::LambdaExpressionAST* self);
+  void readAstBlockLiteralExpressionAST(ByteReader& in,
+                                        cxx::BlockLiteralExpressionAST* self);
   void readAstFoldExpressionAST(ByteReader& in, cxx::FoldExpressionAST* self);
   void readAstRightFoldExpressionAST(ByteReader& in,
                                      cxx::RightFoldExpressionAST* self);
@@ -1405,6 +1419,8 @@ class SemanticDecoder final : public SemanticDecoderBase {
                                    cxx::ReferenceOperatorAST* self);
   void readAstPtrToMemberOperatorAST(ByteReader& in,
                                      cxx::PtrToMemberOperatorAST* self);
+  void readAstBlockPointerOperatorAST(ByteReader& in,
+                                      cxx::BlockPointerOperatorAST* self);
   void readAstBitfieldDeclaratorAST(ByteReader& in,
                                     cxx::BitfieldDeclaratorAST* self);
   void readAstParameterPackAST(ByteReader& in, cxx::ParameterPackAST* self);

@@ -158,6 +158,7 @@ struct WrappedUnit {
                 .checkTypes = true,
                 .exceptionsEnabled = toolchain->exceptionsEnabled(),
                 .rttiEnabled = toolchain->rttiEnabled(),
+                .blocksEnabled = toolchain->blocksEnabled(),
             },
     };
 

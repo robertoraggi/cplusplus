@@ -104,6 +104,8 @@ struct ASTRewriter::ExpressionVisitor : VisitorBase {
   [[nodiscard]] auto operator()(IdExpressionAST* ast) -> ExpressionAST*;
 
   [[nodiscard]] auto operator()(LambdaExpressionAST* ast) -> ExpressionAST*;
+  [[nodiscard]] auto operator()(BlockLiteralExpressionAST* ast)
+      -> ExpressionAST*;
 
   [[nodiscard]] auto operator()(FoldExpressionAST* ast) -> ExpressionAST*;
 
@@ -737,6 +739,31 @@ auto ASTRewriter::ExpressionVisitor::operator()(IdExpressionAST* ast)
   }
 
   return fold_concept_id(translationUnit(), copy);
+}
+
+auto ASTRewriter::ExpressionVisitor::operator()(BlockLiteralExpressionAST* ast)
+    -> ExpressionAST* {
+  auto copy = BlockLiteralExpressionAST::create(arena());
+  copy->caretLoc = ast->caretLoc;
+
+  auto scopeGuard = Binder::ScopeGuard(binder());
+  auto reportErrors = binder()->reportErrors();
+  binder()->setReportErrors(rewrite.shouldReportCheckErrors());
+  binder()->bind(copy);
+
+  auto specs = DeclSpecs{rewrite.unit_};
+  copy->typeSpecifierList =
+      rewrite.rewriteSpecifierList(ast->typeSpecifierList, specs);
+  copy->declarator = rewrite.declarator(ast->declarator);
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
+
+  binder()->complete(copy, specs);
+  copy->statement =
+      ast_cast<CompoundStatementAST>(rewrite.statement(ast->statement));
+  binder()->completeBlockLiteralBody(copy);
+  binder()->setReportErrors(reportErrors);
+
+  return copy;
 }
 
 auto ASTRewriter::ExpressionVisitor::operator()(LambdaExpressionAST* ast)

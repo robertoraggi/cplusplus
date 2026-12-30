@@ -93,6 +93,8 @@ struct Codegen::ConvertDebugType {
       -> ir::DebugTypeRef;
   [[nodiscard]] auto operator()(const MemberFunctionPointerType* type)
       -> ir::DebugTypeRef;
+  [[nodiscard]] auto operator()(const BlockPointerType* type)
+      -> ir::DebugTypeRef;
   [[nodiscard]] auto operator()(const NamespaceType* type) -> ir::DebugTypeRef;
   [[nodiscard]] auto operator()(const TypeParameterType* type)
       -> ir::DebugTypeRef;
@@ -513,6 +515,11 @@ struct Codegen::ConvertDebugType {
   if (!functionType || !classType) return {};
   return derivedType(ir::DebugDerivedKind::MemberPointer, type, functionType, 0,
                      {}, classType);
+}
+
+[[nodiscard]] auto Codegen::ConvertDebugType::operator()(
+    const BlockPointerType* type) -> ir::DebugTypeRef {
+  return {};
 }
 
 [[nodiscard]] auto Codegen::ConvertDebugType::operator()(

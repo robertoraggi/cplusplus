@@ -1748,6 +1748,7 @@ auto CxxDocument::parserConfiguration() const -> ParserConfiguration {
   if (auto toolchain = d->toolchain.get()) {
     config.exceptionsEnabled = toolchain->exceptionsEnabled();
     config.rttiEnabled = toolchain->rttiEnabled();
+    config.blocksEnabled = toolchain->blocksEnabled();
   }
   return config;
 }

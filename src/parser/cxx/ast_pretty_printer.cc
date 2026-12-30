@@ -209,6 +209,8 @@ struct ASTPrettyPrinter::ExpressionVisitor {
 
   void operator()(LambdaExpressionAST* ast);
 
+  void operator()(BlockLiteralExpressionAST* ast);
+
   void operator()(FoldExpressionAST* ast);
 
   void operator()(RightFoldExpressionAST* ast);
@@ -494,6 +496,8 @@ struct ASTPrettyPrinter::PtrOperatorVisitor {
   void operator()(ReferenceOperatorAST* ast);
 
   void operator()(PtrToMemberOperatorAST* ast);
+
+  void operator()(BlockPointerOperatorAST* ast);
 };
 
 struct ASTPrettyPrinter::CoreDeclaratorVisitor {
@@ -2616,6 +2620,25 @@ void ASTPrettyPrinter::ExpressionVisitor::operator()(LambdaExpressionAST* ast) {
   accept(ast->statement);
 }
 
+void ASTPrettyPrinter::ExpressionVisitor::operator()(
+    BlockLiteralExpressionAST* ast) {
+  if (ast->caretLoc) {
+    accept.writeToken(ast->caretLoc);
+  }
+
+  for (auto it = ast->typeSpecifierList; it; it = it->next) {
+    accept(it->value);
+  }
+
+  accept(ast->declarator);
+
+  for (auto it = ast->attributeList; it; it = it->next) {
+    accept(it->value);
+  }
+
+  accept(ast->statement);
+}
+
 void ASTPrettyPrinter::ExpressionVisitor::operator()(FoldExpressionAST* ast) {
   if (ast->lparenLoc) {
     nospace();
@@ -4065,6 +4088,21 @@ void ASTPrettyPrinter::PtrOperatorVisitor::operator()(
   accept(ast->nestedNameSpecifier);
   if (ast->starLoc) {
     accept.writeToken(ast->starLoc);
+  }
+
+  for (auto it = ast->attributeList; it; it = it->next) {
+    accept(it->value);
+  }
+
+  for (auto it = ast->cvQualifierList; it; it = it->next) {
+    accept(it->value);
+  }
+}
+
+void ASTPrettyPrinter::PtrOperatorVisitor::operator()(
+    BlockPointerOperatorAST* ast) {
+  if (ast->caretLoc) {
+    accept.writeToken(ast->caretLoc);
   }
 
   for (auto it = ast->attributeList; it; it = it->next) {
