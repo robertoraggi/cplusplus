@@ -362,7 +362,7 @@ struct Binder::BuildVTableLayout {
     SubobjectGraph graph{classSymbol, classSymbol, 0, false};
 
     reportAmbiguities = true;
-    layout->main = buildGroup(graph);
+    layout->main = buildGroup(graph, tableNodes(graph));
     reportAmbiguities = false;
 
     buildAdjustingEntryPoints(graph);
@@ -787,12 +787,27 @@ struct Binder::BuildVTableLayout {
     return nodes;
   }
 
-  [[nodiscard]] auto buildGroup(const SubobjectGraph& graph)
+  [[nodiscard]] static auto dependsOnCompleteObject(const SubobjectGraph& graph,
+                                                    std::size_t node) -> bool {
+    return requiresVTT(graph.node(node).classSymbol) ||
+           graph.isReachableAlongVirtualPath(node);
+  }
+
+  [[nodiscard]] auto constructionTableNodes(const SubobjectGraph& graph) const
+      -> std::vector<std::size_t> {
+    auto nodes = tableNodes(graph);
+    std::erase_if(nodes, [&](std::size_t node) {
+      return node != 0 && !dependsOnCompleteObject(graph, node);
+    });
+    return nodes;
+  }
+
+  [[nodiscard]] auto buildGroup(const SubobjectGraph& graph,
+                                std::span<const std::size_t> nodes)
       -> VTableLayout::Group {
     const auto& root = graph.node(0);
     VTableLayout::Group group{.base = root.classSymbol, .offset = root.offset};
 
-    const auto nodes = tableNodes(graph);
     for (auto node : nodes) {
       const auto& subobject = graph.node(node);
       if (node == 0 && subobject.classSymbol == classSymbol &&
@@ -879,7 +894,8 @@ struct Binder::BuildVTableLayout {
                     std::vector<VTableLayout::SubVTT>& starts) {
     starts.push_back({base, static_cast<std::uint32_t>(layout->vtt.size())});
     SubobjectGraph graph{classSymbol, base, offset, isVirtual};
-    layout->constructionGroups.push_back(buildGroup(graph));
+    layout->constructionGroups.push_back(
+        buildGroup(graph, constructionTableNodes(graph)));
     const auto group =
         static_cast<std::int32_t>(layout->constructionGroups.size() - 1);
     appendVTT(graph, group, false);
@@ -909,9 +925,7 @@ struct Binder::BuildVTableLayout {
       const auto& subobject = graph.node(node);
       if (!hasVirtualPointer(subobject.classSymbol)) continue;
       if (graph.isNonVirtualPrimaryBase(node)) continue;
-      if (!requiresVTT(subobject.classSymbol) &&
-          !graph.isReachableAlongVirtualPath(node))
-        continue;
+      if (!dependsOnCompleteObject(graph, node)) continue;
       auto table = tables.tableAt(subobject.offset);
       if (table < 0) continue;
       if (isComplete) recordTableVTTIndex(static_cast<std::size_t>(table));

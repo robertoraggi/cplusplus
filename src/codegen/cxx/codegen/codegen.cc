@@ -1257,29 +1257,28 @@ auto Codegen::emitStringLiteralAddress(SourceLocation loc,
                                        ir::TypeRef pointerType,
                                        const StringLiteral* literal)
     -> ir::ValueRef {
-  literal->initialize(literal->encoding());
-  std::string bytes(literal->stringValue());
-  bytes.append(literal->codeUnitSize(), '\0');
+  auto object = stringLiterals_.find(literal);
+  if (object == stringLiterals_.end()) {
+    literal->initialize(literal->encoding());
+    const auto unitSize = literal->codeUnitSize();
+    std::string bytes(literal->stringValue());
+    bytes.append(unitSize, '\0');
+    auto type =
+        arrayType(emitter_.integerType(unitSize * 8), bytes.size() / unitSize);
+    auto name = newUniqueSymbolName(".str");
 
-  auto i8Type = emitter_.integerType(8);
-  auto arrayType = this->arrayType(i8Type, bytes.size());
-  auto initializer =
-      ir::Initializer::byteString(std::string_view(bytes.data(), bytes.size()));
-  auto name = newUniqueSymbolName(".str");
-
-  {
     auto guard = ir::InsertionGuard(emitter_);
     emitter_.setModuleInsertionPoint(true);
-    (void)this->declareGlobal(loc, {.name = name,
-                                    .type = arrayType,
-                                    .linkage = ir::Linkage::Internal,
-                                    .isConstant = true,
-                                    .alignment = static_cast<std::uint64_t>(0),
-                                    .initializer = initializer,
-                                    .unknownLocation = false});
+    (void)declareGlobal(loc, {.name = name,
+                              .type = type,
+                              .linkage = ir::Linkage::Internal,
+                              .isConstant = true,
+                              .alignment = static_cast<std::uint64_t>(0),
+                              .initializer = ir::Initializer::byteString(bytes),
+                              .unknownLocation = false});
+    object = stringLiterals_.emplace(literal, std::move(name)).first;
   }
-
-  return emitter_.addressOfSymbol(loc, pointerType, name);
+  return emitter_.addressOfSymbol(loc, pointerType, object->second);
 }
 
 auto Codegen::emitConstantVptrs(SourceLocation loc, ir::ValueRef value,
@@ -2021,6 +2020,27 @@ void Codegen::emitCleanupCall(SourceLocation loc,
   removeCleanup(cleanup.address, cleanup.destructor);
 }
 
+Codegen::LeftExceptionScopes::LeftExceptionScopes(
+    Codegen& gen, const CleanupScope::Entry& cleanup)
+    : gen_(gen) {
+  auto owner = std::ranges::find_if(gen.cleanupStack_, [&](const auto& scope) {
+    return std::ranges::contains(scope.entries, cleanup.sequence,
+                                 &CleanupScope::Entry::sequence);
+  });
+  if (owner == gen.cleanupStack_.end()) return;
+  const auto depth =
+      static_cast<std::size_t>(owner - gen.cleanupStack_.begin());
+  auto left = std::ranges::find_if(
+      gen.exceptionScopes_,
+      [&](const ExceptionScope& scope) { return scope.cleanupDepth > depth; });
+  scopes_.assign(left, gen.exceptionScopes_.end());
+  gen.exceptionScopes_.erase(left, gen.exceptionScopes_.end());
+}
+
+Codegen::LeftExceptionScopes::~LeftExceptionScopes() {
+  std::ranges::move(scopes_, std::back_inserter(gen_.exceptionScopes_));
+}
+
 void Codegen::emitCleanupSnapshot(SourceLocation loc,
                                   const CleanupSnapshot& snapshot,
                                   bool exceptional) {
@@ -2028,6 +2048,7 @@ void Codegen::emitCleanupSnapshot(SourceLocation loc,
                                     SyntheticSourceContext::Cleanup};
   auto savedCleanups = cleanupStack_;
   for (const auto& cleanup : snapshot) {
+    LeftExceptionScopes leftScopes{*this, cleanup};
     if (!cleanup.activeFlag) {
       emitCleanupCall(loc, cleanup, exceptional);
       continue;

@@ -471,8 +471,13 @@ struct ASTInterpreter::ExpressionVisitor {
   auto complex_op(TokenKind op, const ComplexType* complexType,
                   const ExpressionResult& left, const ExpressionResult& right)
       -> ExpressionResult {
+    if (!left || !right) return std::nullopt;
     auto elementType = complexType->elementType();
+    auto format = memoryLayout()->floatingPointFormat(elementType);
 
+    using Complex = std::shared_ptr<ConstComplex>;
+    const auto leftIsReal = !std::holds_alternative<Complex>(*left);
+    const auto rightIsReal = !std::holds_alternative<Complex>(*right);
     auto lhs = complexParts(*left, elementType);
     auto rhs = complexParts(*right, elementType);
     if (!lhs || !rhs) return std::nullopt;
@@ -501,18 +506,39 @@ struct ASTInterpreter::ExpressionVisitor {
       return slash_op(elementType, x, y);
     };
 
+    auto parts = [&](const ConstValue& real, const ConstValue& imag) {
+      return ComplexParts{toLongDouble(real), toLongDouble(imag)};
+    };
+
+    auto fromParts = [&](const ComplexParts& result) {
+      return makeComplex(
+          interp.toArithmeticType(ConstValue{result.real}, elementType),
+          interp.toArithmeticType(ConstValue{result.imag}, elementType));
+    };
+
     switch (op) {
       case TokenKind::T_PLUS:
+        if (leftIsReal) return makeComplex(add(a, c), d);
+        if (rightIsReal) return makeComplex(add(a, c), b);
         return makeComplex(add(a, c), add(b, d));
 
       case TokenKind::T_MINUS:
+        if (leftIsReal)
+          return makeComplex(sub(a, c), unary_minus_op(elementType, d));
+        if (rightIsReal) return makeComplex(sub(a, c), b);
         return makeComplex(sub(a, c), sub(b, d));
 
       case TokenKind::T_STAR:
+        if (leftIsReal) return makeComplex(mul(a, c), mul(a, d));
+        if (rightIsReal) return makeComplex(mul(a, c), mul(b, c));
+        if (format) return fromParts(format->product(parts(a, b), parts(c, d)));
         return makeComplex(sub(mul(a, c), mul(b, d)),
                            add(mul(a, d), mul(b, c)));
 
       case TokenKind::T_SLASH: {
+        if (rightIsReal) return makeComplex(div(a, c), div(b, c));
+        if (format)
+          return fromParts(format->quotient(parts(a, b), parts(c, d)));
         auto denominator = add(mul(c, c), mul(d, d));
         return makeComplex(div(add(mul(a, c), mul(b, d)), denominator),
                            div(sub(mul(b, c), mul(a, d)), denominator));
@@ -3245,7 +3271,28 @@ auto ASTInterpreter::ExpressionVisitor::operator()(NestedExpressionAST* ast)
 
 auto ASTInterpreter::ExpressionVisitor::operator()(
     NestedStatementExpressionAST* ast) -> ExpressionResult {
-  return std::nullopt;
+  const auto ownsFrame = interp.frames_.empty();
+  if (ownsFrame) interp.pushFrame();
+
+  const auto mark = interp.beginAutomaticScope();
+  ExpressionResult value = ConstValue{ConstInt{std::intmax_t{0}}};
+  for (auto it = ast->statement->statementList; it; it = it->next) {
+    auto result = ast_cast<ExpressionStatementAST>(it->value);
+    if (!it->next && result && result->expression &&
+        !interp.traits.is_void(ast->type)) {
+      FullExpressionScope fullExpression{interp};
+      value = interp.expression(result->expression, destination);
+      break;
+    }
+    const auto completed = interp.statement(it->value);
+    if (!interp.aborted() && completed.flow == ControlFlow::kNormal) continue;
+    value = std::nullopt;
+    break;
+  }
+
+  if (!interp.endAutomaticScope(mark)) value = std::nullopt;
+  if (ownsFrame) interp.popFrame();
+  return value;
 }
 
 auto ASTInterpreter::ExpressionVisitor::operator()(IdExpressionAST* ast)
@@ -4935,9 +4982,11 @@ auto ASTInterpreter::ExpressionVisitor::operator()(BinaryExpressionAST* ast)
     }
   }
 
-  auto operandType = interp.traits.is_pointer(ast->type)
-                         ? ast->type
-                         : ast->leftExpression->type;
+  auto operandType = ast->leftExpression->type;
+  if (interp.traits.is_pointer(ast->type))
+    operandType = ast->type;
+  else if (interp.traits.is_complex(ast->rightExpression->type))
+    operandType = ast->rightExpression->type;
   return applyBinaryOp(ast->op, operandType, left, right);
 }
 

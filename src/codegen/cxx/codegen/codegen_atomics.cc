@@ -341,7 +341,8 @@ struct Codegen::AtomicBuiltin {
       -> ExpressionResult {
     auto operand = values[1];
     if (builtin.isScaled)
-      operand = gen.scaledAtomicOperand(loc, objectType(), operand);
+      operand = gen.scaledAtomicOperand(loc, objectType(), operands[1]->type,
+                                        operand);
     auto memoryOrder = ir::MemoryOrder::SequentiallyConsistent;
     if (!builtin.isLegacy) memoryOrder = order(2);
     return result(gen.emitAtomicUpdate(loc, builtin.operation, objectType(),
@@ -492,6 +493,43 @@ auto Codegen::emitAtomicUpdate(SourceLocation loc,
   return emitter_.intToPointer(loc, convertType(objectType), value);
 }
 
+auto Codegen::emitAtomicUpdateLoop(
+    SourceLocation loc, const Type* objectType, ir::ValueRef address,
+    bool isVolatile, const std::function<ir::ValueRef(ir::ValueRef)>& update)
+    -> AtomicValues {
+  const auto size = control()->memoryLayout()->sizeOf(objectType).value_or(0);
+  const auto alignment = getAlignment(objectType);
+  auto integer = emitter_.integerType(static_cast<unsigned>(size * 8));
+  auto representation = [&](ir::ValueRef pointer) {
+    return emitter_.bitcast(
+        loc, emitter_.rebindPointerType(emitter_.typeOf(pointer), integer),
+        pointer);
+  };
+
+  auto object = representation(address);
+  AtomicValues values{.previous = newTemp(objectType, loc),
+                      .updated = newTemp(objectType, loc)};
+  auto previous = representation(values.previous);
+  auto updated = representation(values.updated);
+  auto initial =
+      emitter_.atomicLoad(loc, integer, object, {.isVolatile = isVolatile});
+  emitter_.store(loc, initial, previous, alignment);
+
+  auto attempt = newBlock();
+  auto done = newBlock();
+  branch(loc, attempt);
+  emitter_.setInsertionBlock(attempt);
+  emitter_.store(loc, update(values.previous), values.updated, alignment);
+  auto expected = emitter_.load(loc, integer, previous, alignment);
+  auto desired = emitter_.load(loc, integer, updated, alignment);
+  auto exchanged = emitter_.atomicCompareExchange(
+      loc, object, expected, desired, {.isVolatile = isVolatile});
+  emitter_.store(loc, exchanged[0], previous, alignment);
+  emitter_.condBranch(loc, exchanged[1], done, attempt);
+  emitter_.setInsertionBlock(done);
+  return values;
+}
+
 auto Codegen::atomicUpdatedValue(SourceLocation loc,
                                  ir::AtomicOperation operation,
                                  const Type* objectType, ir::ValueRef old,
@@ -524,9 +562,12 @@ auto Codegen::atomicUpdatedValue(SourceLocation loc,
 }
 
 auto Codegen::scaledAtomicOperand(SourceLocation loc, const Type* objectType,
-                                  ir::ValueRef operand) -> ir::ValueRef {
+                                  const Type* operandType, ir::ValueRef operand)
+    -> ir::ValueRef {
   auto pointer = type_cast<PointerType>(objectType);
   if (!pointer) return operand;
+  if (!traits.is_pointer(operandType))
+    operand = pointerOffset(loc, operandType, operand);
   auto pointee = traits.remove_cv(pointer->elementType());
   if (traits.is_function(pointee) || traits.is_void(pointee)) return operand;
   auto size = control()->memoryLayout()->sizeOf(pointee);
