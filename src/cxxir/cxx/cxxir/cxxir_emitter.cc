@@ -2487,9 +2487,10 @@ auto CxxIREmitter::addressOfSymbol(SourceLocation loc, TypeRef type,
 }
 
 void CxxIREmitter::memsetZero(SourceLocation loc, ValueRef address,
-                              std::uint64_t size) {
-  priv_->op(loc, "cxx.memzero", {address}, {}, {}, false,
-            std::format("size = {} : i64", size));
+                              std::uint64_t size, std::uint64_t alignment) {
+  priv_->op(
+      loc, "cxx.memzero", {address}, {}, {}, false,
+      std::format("alignment = {} : i64, size = {} : i64", alignment, size));
 }
 
 void CxxIREmitter::memcpy(SourceLocation loc, ValueRef destination,

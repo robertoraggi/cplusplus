@@ -47,6 +47,8 @@ enum class ClassAdjustment { kNone, kDerivedToBase, kBaseToDerived };
     TranslationUnit* unit, ScopeSymbol* accessingScope, ClassSymbol* derived,
     ClassSymbol* base, SourceLocation loc, bool checkAccess = true) -> bool;
 
+struct AggregateInitializerPlan;
+
 struct AggregateListConversion {
   bool viable = false;
   bool narrows = false;
@@ -351,6 +353,16 @@ class StandardConversion {
   [[nodiscard]] auto rankAggregateElements(BracedInitListAST* bracedInitList,
                                            const Type* aggregateType)
       -> AggregateListConversion;
+
+  [[nodiscard]] auto rankImplicitElements(const AggregateInitializerPlan& plan,
+                                          BracedInitListAST* bracedInitList,
+                                          AggregateListConversion& conversion)
+      -> bool;
+
+  [[nodiscard]] auto rankImplicitElement(const Type* elementType,
+                                         BracedInitListAST* bracedInitList,
+                                         AggregateListConversion& conversion)
+      -> bool;
 
   void appendDirectBindingSteps(ImplicitConversionSequence& seq,
                                 const Type* referencedType,

@@ -16,5 +16,5 @@ struct Derived : Holder {
 Derived::Derived() : Holder() {}
 
 // CHECK-LABEL: define {{.*}}void @_ZN7DerivedC2Ev(
-// CHECK: call void @llvm.memset.p0.i64(ptr %{{[0-9]+}}, i8 0, i64 12, i1 false)
+// CHECK: call void @llvm.memset.p0.i64(ptr align 8 %{{[0-9]+}}, i8 0, i64 12, i1 false)
 // CHECK: ret void

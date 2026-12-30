@@ -264,7 +264,7 @@ void Codegen::emitLocalVariableInit(VariableSymbol* var,
   }
 
   auto extension = LifetimeExtension{
-      *this, {}, extendedBackingArrays(traits, initializer), var};
+      *this, lifetimeExtendedObjects(traits, initializer), var};
 
   if (traits.is_array(var->type())) {
     if (var->isConstexpr() && var->constValue()) {
@@ -344,6 +344,11 @@ void Codegen::emitLocalVariableInit(VariableSymbol* var,
       return;
     }
 
+    if (holdsClassValue(var->type())) {
+      (void)emitPrvalueInto(local.value(), var->type(), initExpr, loc);
+      return;
+    }
+
     auto expressionResult = expression(initExpr);
 
     emitter_.store(loc, expressionResult.value, local.value(),
@@ -358,9 +363,11 @@ void Codegen::emitReferenceInit(Symbol* reference, ir::ValueRef address,
     initExpr = element;
   auto referenceType = reference->type();
   auto temporaries = materializedTemporaries(traits, initExpr);
-  auto extension = LifetimeExtension{*this, temporaries,
-                                     extendedBackingArrays(traits, initExpr),
-                                     reference, staticStorage};
+  auto objects = lifetimeExtendedObjects(traits, initExpr);
+  if (is_prvalue(initExpr)) objects.temporaries.push_back(initExpr);
+  auto extension = LifetimeExtension{
+      *this, std::move(objects), reference, staticStorage,
+      temporaries.size() == 1 ? temporaries.front() : nullptr};
   if (temporaries.size() != 1 || temporaries.front() != initExpr) {
     auto expressionResult = expression(initExpr);
     emitter_.store(loc, expressionResult.value, address,
@@ -771,6 +778,7 @@ Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
       exitValue_(std::exchange(gen.exitValue_, {})),
       returnType_(gen.returnType_),
       thisValue_(std::exchange(gen.thisValue_, {})),
+      thisClass_(std::exchange(gen.thisClass_, nullptr)),
       defaultInitializerObject_(
           std::exchange(gen.defaultInitializerObject_, {})),
       targetValue_(std::exchange(gen.targetValue_, {})),
@@ -779,6 +787,7 @@ Codegen::FunctionEmissionScope::FunctionEmissionScope(Codegen& gen,
           std::exchange(gen.currentFunctionSymbol_, nullptr)),
       inlinedConstructor_(std::exchange(gen.inlinedConstructor_, nullptr)),
       locals_(std::exchange(gen.locals_, {})),
+      underalignedAddresses_(std::exchange(gen.underalignedAddresses_, {})),
       loop_(std::exchange(gen.loop_, {})),
       switch_(std::exchange(gen.switch_, {})),
       cleanupStack_(std::exchange(gen.cleanupStack_, {})),
@@ -803,12 +812,14 @@ Codegen::FunctionEmissionScope::~FunctionEmissionScope() {
   gen_.exitValue_ = exitValue_;
   gen_.returnType_ = returnType_;
   gen_.thisValue_ = thisValue_;
+  gen_.thisClass_ = thisClass_;
   gen_.defaultInitializerObject_ = defaultInitializerObject_;
   gen_.targetValue_ = targetValue_;
   gen_.targetExpression_ = targetExpression_;
   gen_.currentFunctionSymbol_ = currentFunctionSymbol_;
   gen_.inlinedConstructor_ = inlinedConstructor_;
   gen_.locals_ = std::move(locals_);
+  gen_.underalignedAddresses_ = std::move(underalignedAddresses_);
   gen_.loop_ = loop_;
   gen_.switch_ = std::move(switch_);
   gen_.cleanupStack_ = std::move(cleanupStack_);
@@ -1076,6 +1087,11 @@ void Codegen::emitFieldInitializer(SourceLocation sourceLoc, FieldSymbol* field,
 
     if (auto braced = ast_cast<BracedInitListAST>(initializer)) {
       if (!braced->type) braced->type = field->type();
+    }
+
+    if (holdsClassValue(fieldType)) {
+      (void)emitPrvalueInto(fieldPtr, field->type(), initializer, loc, field);
+      return;
     }
 
     auto initResult = expression(initializer);

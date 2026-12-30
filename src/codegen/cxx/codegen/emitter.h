@@ -960,7 +960,7 @@ class Emitter {
   }
 
   virtual void memsetZero(SourceLocation loc, ValueRef address,
-                          std::uint64_t size) = 0;
+                          std::uint64_t size, std::uint64_t alignment) = 0;
 
   virtual void memcpy(SourceLocation loc, ValueRef destination, ValueRef source,
                       std::uint64_t size) = 0;

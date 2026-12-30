@@ -8774,8 +8774,8 @@ auto Parser::parse_parameter_declaration_clause(
   const auto startScope = scope();
   const auto suppressAccess = unit_->suppressAccessChecks();
 
-  if (auto entry = parameter_declaration_clauses_.get(start, startScope,
-                                                      suppressAccess)) {
+  if (auto entry = parameter_declaration_clauses_.get(
+          start, startScope, classDepth_, suppressAccess)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
@@ -8822,8 +8822,8 @@ auto Parser::parse_parameter_declaration_clause(
           deferredAccessChecks_.end());
     }
     parameter_declaration_clauses_.set(
-        start, startScope, suppressAccess, currentLocation(), yyast, parsed,
-        diagnostics->takeDiagnostics(), std::move(deferred));
+        start, startScope, classDepth_, suppressAccess, currentLocation(),
+        yyast, parsed, diagnostics->takeDiagnostics(), std::move(deferred));
   }
 
   return parsed;
@@ -8939,11 +8939,13 @@ auto Parser::parse_parameter_declaration(ParameterDeclarationAST*& yyast,
           &binder_, templParam
                         ? nullptr
                         : Binder::writtenDefaultArgumentOwner(ast->symbol)};
+      const auto start = currentLocation();
       if (!parse_initializer_clause(ast->expression, ctx)) {
         if (templParam) return false;
 
         parse_error("expected an initializer");
       }
+      if (deferred && !templParam) skip_unparsed_initializer(start);
     }
 
     if (auto paramsScope = symbol_cast<FunctionParametersSymbol>(scope())) {
@@ -11591,13 +11593,15 @@ auto Parser::parse_member_declarator(InitDeclaratorAST*& yyast,
     }
 
     {
-      UncheckedInitializerContext uncheckedContext{
-          this, isDeferredFieldInitializer(ast->symbol)};
+      const auto start = currentLocation();
+      const auto deferred = isDeferredFieldInitializer(ast->symbol);
+      UncheckedInitializerContext uncheckedContext{this, deferred};
       TranslationUnit::DeferredInitializerScope deferredInitializer{
           unit_, ast->symbol};
       Binder::InitializerGuard initializerGuard{&binder_, ast->symbol};
       if (symbol) checkBracedInitializerCompletion(symbol->type());
       (void)parse_brace_or_equal_initializer(ast->initializer);
+      if (deferred && ast->initializer) skip_unparsed_initializer(start);
     }
 
     recordFieldInitializer(ast, decl.specs.typeSpecifier(), &listReplacement);
@@ -11901,9 +11905,12 @@ void Parser::parse_mem_initializer(MemInitializerAST*& yyast) {
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
   UnqualifiedIdAST* name = nullptr;
 
-  parse_mem_initializer_id(nestedNameSpecifier, name);
-
-  checkMemInitializerCompletion(nestedNameSpecifier, name);
+  if (classDepth_ && !isCompletionRequested()) {
+    name = skip_mem_initializer_id();
+  } else {
+    parse_mem_initializer_id(nestedNameSpecifier, name);
+    checkMemInitializerCompletion(nestedNameSpecifier, name);
+  }
 
   if (lookat(TokenKind::T_LBRACE)) {
     auto ast = BracedMemInitializerAST::create(pool_);
@@ -11958,6 +11965,46 @@ void Parser::parse_mem_initializer(MemInitializerAST*& yyast) {
   }
 
   match(TokenKind::T_DOT_DOT_DOT, ast->ellipsisLoc);
+}
+
+void Parser::skip_unparsed_initializer(SourceLocation start) {
+  auto ends = [&] {
+    return LA().isOneOf(TokenKind::T_COMMA, TokenKind::T_SEMICOLON,
+                        TokenKind::T_RPAREN, TokenKind::T_RBRACE,
+                        TokenKind::T_DOT_DOT_DOT);
+  };
+
+  if (ends()) return;
+  rewind(start);
+  while (LA() && !ends()) {
+    if (!parse_skip_balanced()) return;
+  }
+}
+
+auto Parser::skip_mem_initializer_id() -> NameIdAST* {
+  auto id = NameIdAST::create(pool_);
+  id->identifierLoc = currentLocation();
+  id->identifier = unit_->identifier(id->identifierLoc);
+
+  if (lookat(TokenKind::T_LPAREN) || lookat(TokenKind::T_LBRACE)) {
+    parse_error("expected a name");
+    return id;
+  }
+
+  CapturingDiagnosticsScope repeatedDiagnostics{unit_};
+  while (LA() && !lookat(TokenKind::T_LPAREN) && !lookat(TokenKind::T_LBRACE)) {
+    if (lookat(TokenKind::T_DECLTYPE)) {
+      (void)consumeToken();
+      if (!parse_skip_balanced()) break;
+      continue;
+    }
+    SimpleTemplateIdAST* templateId = nullptr;
+    if (parse_unresolved_simple_template_id(templateId,
+                                            /*signatureHelpSymbol=*/nullptr))
+      continue;
+    if (!parse_skip_balanced()) break;
+  }
+  return id;
 }
 
 void Parser::parse_mem_initializer_id(
@@ -12807,7 +12854,8 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
   const auto startScope = scope();
   const auto suppressAccess = unit_->suppressAccessChecks();
 
-  if (auto entry = template_arguments_.get(start, startScope, suppressAccess)) {
+  if (auto entry = template_arguments_.get(start, startScope, classDepth_,
+                                           suppressAccess)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
@@ -12957,8 +13005,8 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
             deferredAccessChecks_.end());
       }
       template_arguments_.set(
-          start, startScope, suppressAccess, currentLocation(), yyast, true,
-          diagnostics->takeDiagnostics(), std::move(deferred));
+          start, startScope, classDepth_, suppressAccess, currentLocation(),
+          yyast, true, diagnostics->takeDiagnostics(), std::move(deferred));
     }
 
     return true;
@@ -14058,11 +14106,11 @@ void Parser::completeFunctionDefinition(FunctionDefinitionAST* ast) {
         continue;
       }
 
-      if (isCompletionRequested()) {
-        rewind(parenMemInitializer->lparenLoc);
-        checkMemInitializerCompletion(parenMemInitializer->nestedNameSpecifier,
-                                      parenMemInitializer->unqualifiedId);
-      }
+      rewind(parenMemInitializer->firstSourceLocation());
+      parse_mem_initializer_id(parenMemInitializer->nestedNameSpecifier,
+                               parenMemInitializer->unqualifiedId);
+      checkMemInitializerCompletion(parenMemInitializer->nestedNameSpecifier,
+                                    parenMemInitializer->unqualifiedId);
 
       rewind(parenMemInitializer->lparenLoc.next());
 
@@ -14078,6 +14126,10 @@ void Parser::completeFunctionDefinition(FunctionDefinitionAST* ast) {
 
     if (auto bracedMemInitializer =
             ast_cast<BracedMemInitializerAST>(memInitializer)) {
+      rewind(bracedMemInitializer->firstSourceLocation());
+      parse_mem_initializer_id(bracedMemInitializer->nestedNameSpecifier,
+                               bracedMemInitializer->unqualifiedId);
+
       rewind(bracedMemInitializer->bracedInitList->lbraceLoc);
 
       checkMemInitializerCompletion(bracedMemInitializer->nestedNameSpecifier,

@@ -6383,6 +6383,10 @@ void TypeChecker::Visitor::operator()(NewExpressionAST* ast) {
       ExpressionAST* initializer = braced->bracedInitList;
       ast->constructorSymbol =
           check.check_class_initializer(objectType, initializer, ast->newLoc);
+      if (auto converted = ast_cast<ParenInitializerAST>(initializer))
+        ast->newInitalizer = NewParenInitializerAST::create(
+            arena(), converted->lparenLoc,
+            Initializer{converted}.expressionList(), converted->rparenLoc);
       return;
     }
 
@@ -9000,17 +9004,25 @@ void TypeChecker::CheckMemInitializers::resolveWrittenInitializer(
     name = templateId->identifier;
   }
 
+  const Type* computedType = nullptr;
+  if (auto decltypeId = ast_cast<DecltypeIdAST>(unqualifiedId))
+    computedType = decltypeId->decltypeSpecifier->type;
+  if (auto packIndexId = ast_cast<PackIndexIdAST>(unqualifiedId))
+    computedType = computed_specifier_type(unit, packIndexId->typeSpecifier);
+
+  auto qualifiedType = unqualified_cast<ClassType>(computedType);
+  if (qualifiedType) name = qualifiedType->symbol()->name();
+
   if (!name) {
     if (memInit->symbol) explicitlyInitialized.insert(memInit->symbol);
     return;
   }
 
   const bool namesBaseClassType =
-      qualifier != nullptr ||
+      qualifiedType || qualifier != nullptr ||
       ast_cast<SimpleTemplateIdAST>(unqualifiedId) != nullptr;
 
-  const ClassType* qualifiedType = nullptr;
-  if (namesBaseClassType) {
+  if (namesBaseClassType && !qualifiedType) {
     auto symbol = Binder{unit}.resolve(qualifier, unqualifiedId,
                                        /*checkTemplates=*/true);
     if (auto typeAlias = symbol_cast<TypeAliasSymbol>(symbol)) {
@@ -9290,7 +9302,17 @@ auto TypeChecker::CheckMemInitializers::makeClassNsdmiInit(
   if (auto ctor = field->constructor())
     return makeInit(ctor, make_list_node<ExpressionAST>(pool, expr));
 
-  return nullptr;
+  auto conversion = ast_cast<ImplicitCastExpressionAST>(expr);
+  if (!conversion ||
+      conversion->castKind != ImplicitCastKind::kUserDefinedConversion)
+    return nullptr;
+
+  auto function = conversion->conversionFunction;
+  auto arguments = ast_cast<ParenInitializerAST>(conversion->expression);
+  if (function && function->isConstructor() && arguments)
+    return makeInit(function, Initializer{arguments}.expressionList());
+
+  return makeInit(nullptr, make_list_node<ExpressionAST>(pool, expr));
 }
 
 auto TypeChecker::CheckMemInitializers::makeNsdmiInit(

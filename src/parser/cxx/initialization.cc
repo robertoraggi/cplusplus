@@ -383,6 +383,11 @@ struct ElementInitChecker {
   void checkInitializerList(const Type* type, BracedInitListAST* ast);
 
  private:
+  template <typename Description>
+  void initializeReferenceElement(ExpressionAST*& expr, const Type* type,
+                                  const Description& description,
+                                  InitializationKind initializationKind);
+
   template <typename ErrorMessage>
   void checkArrayElementInit(ExpressionAST*& expr, const Type* targetType,
                              const ErrorMessage& errorMessage,
@@ -452,6 +457,35 @@ auto ElementInitChecker::checkClassElementInit(ExpressionAST*& expr,
 }
 
 template <typename Description>
+void ElementInitChecker::initializeReferenceElement(
+    ExpressionAST*& expr, const Type* type, const Description& description,
+    InitializationKind initializationKind) {
+  if (isUntypedAfterError(expr)) return;
+  if (isDependent(ctx.unit, type) || isDependent(ctx.unit, expr)) return;
+  if (ctx.traits.is_lvalue_reference(type)) stripLvalueConversions(expr);
+
+  auto source = expr;
+  auto sequence = ctx.checker.checkImplicitConversion(expr, type);
+  if (!sequence || sequence.form == ConversionSequenceForm::kAmbiguous) {
+    ctx.error(
+        expr->firstSourceLocation(),
+        std::format(
+            "cannot initialize {} of type '{}' with expression of type '{}'",
+            description(),
+            to_diag_string(type, "", ctx.checker.diagnosticPrintOptions()),
+            to_diag_string(expr->type, "",
+                           ctx.checker.diagnosticPrintOptions())));
+    return;
+  }
+
+  ctx.checker.initializeBracedArgument(expr, type);
+  ctx.checker.convertInitializer(sequence, expr);
+  if (isListInitialization(initializationKind))
+    diagnoseNarrowingListElement(ctx, source, type);
+  (void)StandardConversion{ctx.unit}.temporaryMaterialization(expr);
+}
+
+template <typename Description>
 void ElementInitChecker::initializeElement(
     ExpressionAST*& expr, const Type* type, const Description& description,
     InitializationKind initializationKind) {
@@ -462,6 +496,9 @@ void ElementInitChecker::initializeElement(
     }
 
     if (checkClassElementInit(expr, type)) return;
+  } else if (ctx.isCxx() && ctx.traits.is_reference(type)) {
+    initializeReferenceElement(expr, type, description, initializationKind);
+    return;
   } else if (auto nested = ast_cast<BracedInitListAST>(expr)) {
     ctx.checker.check_braced_init_list(
         type, nested, InitializationKind::kCopyListInitialization);
@@ -1432,12 +1469,6 @@ auto AggregateInitChecker::defaultMemberInitializer(FieldSymbol* field,
 
     initializer =
         makeClassConstruction(ctx.unit, fieldType, constructor, arguments);
-  } else if (auto braced = ast_cast<BracedInitListAST>(initializer);
-             braced && !ctx.traits.is_class_or_union(fieldType) &&
-             !ctx.traits.is_array(fieldType)) {
-    if (!braced->expressionList)
-      return makeEmptyListInitializer(fieldType, braced->lbraceLoc);
-    initializer = braced->expressionList->value;
   }
 
   return makeDefaultInitializer(
@@ -3591,9 +3622,9 @@ auto materializedTemporaries(const TypeTraits& traits,
 
 namespace {
 
-struct BackingArrayCollector {
+struct LifetimeExtendedObjectCollector {
   TypeTraits traits;
-  std::vector<List<ExpressionAST*>*> backingArrays;
+  LifetimeExtendedObjects objects;
 
   void collect(ExpressionAST* expression) {
     if (!expression) return;
@@ -3601,8 +3632,14 @@ struct BackingArrayCollector {
       visit(*this, expression);
       return;
     }
-    for (auto temporary : materializedTemporaries(traits, expression))
+    for (auto temporary : materializedTemporaries(traits, expression)) {
+      objects.temporaries.push_back(temporary);
       collect(temporary);
+    }
+  }
+
+  void collectPrvalue(ExpressionAST* expression) {
+    if (expression && is_prvalue(expression)) collect(expression);
   }
 
   template <typename AST>
@@ -3626,13 +3663,15 @@ struct BackingArrayCollector {
 
   void operator()(NestedExpressionAST* ast) { collect(ast->expression); }
 
-  void operator()(CppCastExpressionAST* ast) { collect(ast->expression); }
+  void operator()(CppCastExpressionAST* ast) {
+    collectPrvalue(ast->expression);
+  }
 
-  void operator()(CastExpressionAST* ast) { collect(ast->expression); }
+  void operator()(CastExpressionAST* ast) { collectPrvalue(ast->expression); }
 
   void operator()(ImplicitCastExpressionAST* ast) {
     if (ast->castKind == ImplicitCastKind::kUserDefinedConversion) return;
-    collect(ast->expression);
+    collectPrvalue(ast->expression);
   }
 
   void operator()(BracedTypeConstructionAST* ast) {
@@ -3644,7 +3683,7 @@ struct BackingArrayCollector {
     if (!ast->type || ast->initialization.isParenthesizedAggregate) return;
     auto elements = Initializer{ast}.expressionList();
     if (traits.initializer_list_element_type(ast->type)) {
-      backingArrays.push_back(elements);
+      objects.backingArrays.push_back(elements);
     } else if (!traits.is_aggregate(traits.remove_cv(ast->type))) {
       return;
     }
@@ -3654,11 +3693,12 @@ struct BackingArrayCollector {
 
 }  // namespace
 
-auto extendedBackingArrays(const TypeTraits& traits, ExpressionAST* initializer)
-    -> std::vector<List<ExpressionAST*>*> {
-  BackingArrayCollector collector{traits};
+auto lifetimeExtendedObjects(const TypeTraits& traits,
+                             ExpressionAST* initializer)
+    -> LifetimeExtendedObjects {
+  LifetimeExtendedObjectCollector collector{traits};
   collector.collect(initializer);
-  return std::move(collector.backingArrays);
+  return std::move(collector.objects);
 }
 
 auto designatedArrayRange(TranslationUnit* unit,

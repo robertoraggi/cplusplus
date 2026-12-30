@@ -2441,14 +2441,20 @@ void StandardConversion::applyConversionSequence(
 
 void StandardConversion::applyCopyConstruction(
     const ImplicitConversionSequence& sequence, ExpressionAST*& expr) {
+  auto objectType = traits.remove_cv(sequence.destinationType);
+
   auto cast = ImplicitCastExpressionAST::create(arena_);
   cast->castKind = ImplicitCastKind::kUserDefinedConversion;
   cast->expression = expr;
-  cast->type = traits.remove_cv(sequence.destinationType);
+  cast->type = traits.remove_atomic(objectType);
   cast->valueCategory = ValueCategory::kPrValue;
   expr = cast;
 
   recordUserDefinedConversion(cast, sequence.copyConstructor);
+
+  if (traits.is_atomic(objectType))
+    wrapWithImplicitCast(ImplicitCastKind::kNonAtomicToAtomic, objectType,
+                         expr);
 }
 
 void StandardConversion::recordConversionFunction(
@@ -2531,7 +2537,8 @@ void StandardConversion::materializeConstructorArguments(
 
   auto paren = ParenInitializerAST::create(
       arena_, cast->firstSourceLocation(), arguments,
-      cast->firstSourceLocation(), {}, ValueCategory::kPrValue, cast->type);
+      cast->firstSourceLocation(), {}, ValueCategory::kPrValue,
+      traits.remove_atomic(cast->type));
   cast->expression = paren;
 }
 
@@ -2577,9 +2584,61 @@ auto StandardConversion::rankAggregateElements(
     result.elementRank = std::min(result.elementRank, elementSeq.rank());
   }
 
+  if (!rankImplicitElements(*plan, bracedInitList, result)) return result;
+
   result.elementCount = plan->initializedElements.size();
   result.viable = true;
   return result;
+}
+
+auto StandardConversion::rankImplicitElement(
+    const Type* elementType, BracedInitListAST* bracedInitList,
+    AggregateListConversion& conversion) -> bool {
+  if (!elementType || traits.is_reference(elementType)) return false;
+  auto emptyList = BracedInitListAST::create(arena_);
+  emptyList->lbraceLoc = bracedInitList->lbraceLoc;
+  emptyList->rbraceLoc = bracedInitList->rbraceLoc;
+  auto sequence = computeConversionSequence(emptyList, elementType);
+  if (!sequence) return false;
+  conversion.elementRank = std::min(conversion.elementRank, sequence.rank());
+  return true;
+}
+
+auto StandardConversion::rankImplicitElements(
+    const AggregateInitializerPlan& plan, BracedInitListAST* bracedInitList,
+    AggregateListConversion& conversion) -> bool {
+  if (isC_) return true;
+
+  if (plan.arrayElementType) {
+    if (implicitlyInitializedElements(unit_, bracedInitList, plan.elementCount)
+            .empty())
+      return true;
+    return rankImplicitElement(plan.arrayElementType, bracedInitList,
+                               conversion);
+  }
+
+  auto implicitElements = plan.elements;
+  for (const auto& initialized : plan.initializedElements)
+    implicitElements[initialized.index] = nullptr;
+
+  auto hasDefaultMemberInitializer = [](Symbol* element) {
+    auto field = symbol_cast<FieldSymbol>(element);
+    return field && field->hasInitializer();
+  };
+
+  if (plan.isUnion) {
+    if (implicitElements.empty() || !plan.initializedElements.empty())
+      return true;
+    if (std::ranges::any_of(implicitElements, hasDefaultMemberInitializer))
+      return true;
+    implicitElements.resize(1);
+  }
+
+  return std::ranges::all_of(implicitElements, [&](Symbol* element) {
+    if (!element || hasDefaultMemberInitializer(element)) return true;
+    return rankImplicitElement(traits.aggregate_element_type(element),
+                               bracedInitList, conversion);
+  });
 }
 
 auto StandardConversion::selectListInitializationConstructor(

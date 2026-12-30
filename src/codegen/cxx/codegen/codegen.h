@@ -24,6 +24,7 @@
 #include <cxx/class_value_abi.h>
 #include <cxx/codegen/emitter.h>
 #include <cxx/codegen/source_context_observer.h>
+#include <cxx/initialization.h>
 #include <cxx/names_fwd.h>
 #include <cxx/source_location.h>
 #include <cxx/symbols.h>
@@ -38,6 +39,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
+#include <vector>
 
 namespace cxx {
 class TranslationUnit;
@@ -284,11 +286,6 @@ class Codegen {
                                          ir::ValueRef address,
                                          const Type* elementType,
                                          std::size_t index) -> ir::ValueRef;
-  [[nodiscard]] auto emitInPlaceConstruction(ir::ValueRef address,
-                                             ExpressionAST* ast,
-                                             Symbol* subobject = nullptr)
-      -> bool;
-
   void emitAggregateInit(ir::ValueRef address, const Type* type,
                          BracedInitListAST* ast, ir::ValueRef elementCount = {},
                          Symbol* subobject = nullptr);
@@ -334,6 +331,7 @@ class Codegen {
 
  private:
   void emitConditionVariableInitialization(ExpressionAST* ast);
+  void emitConditionVariable(ConditionExpressionAST* ast);
 
   struct InlineAsmBuilder;
   struct BitFieldAccess {
@@ -505,6 +503,11 @@ class Codegen {
   [[nodiscard]] auto memberAlignment(MemberExpressionAST* member) -> uint64_t;
   [[nodiscard]] auto fieldAlignment(FieldSymbol* field,
                                     uint64_t objectAlignment) -> uint64_t;
+  [[nodiscard]] auto addressAlignment(ir::ValueRef address, const Type* type)
+      -> uint64_t;
+  void recordSubobjectAddress(ir::ValueRef address, const Type* type,
+                              ir::ValueRef object, const Type* objectType,
+                              uint64_t offset);
   [[nodiscard]] auto elementAlignment(SubscriptExpressionAST* subscript)
       -> uint64_t;
 
@@ -610,8 +613,6 @@ class Codegen {
                           const ClassValueAbi& abi,
                           std::span<const ir::ValueRef> values,
                           ir::ValueRef address);
-
-  [[nodiscard]] auto hasNoValueRepresentation(const Type* type) -> bool;
 
   [[nodiscard]] auto classValueAddress(SourceLocation loc, const Type* type,
                                        ir::ValueRef value) -> ir::ValueRef;
@@ -1466,10 +1467,9 @@ class Codegen {
 
   class LifetimeExtension {
    public:
-    LifetimeExtension(Codegen& gen, std::span<ExpressionAST* const> temporaries,
-                      std::vector<List<ExpressionAST*>*> backingArrays,
-                      Symbol* reference = nullptr,
-                      ir::GlobalRef staticStorage = {});
+    LifetimeExtension(Codegen& gen, LifetimeExtendedObjects objects,
+                      Symbol* declaration, ir::GlobalRef staticStorage = {},
+                      ExpressionAST* referencedTemporary = nullptr);
     ~LifetimeExtension();
 
     void extend(ExpressionAST* expression, ir::ValueRef address);
@@ -1493,10 +1493,10 @@ class Codegen {
         -> ir::ValueRef;
 
     Codegen& gen_;
-    std::span<ExpressionAST* const> temporaries_;
-    std::vector<List<ExpressionAST*>*> backingArrays_;
-    Symbol* reference_ = nullptr;
+    LifetimeExtendedObjects objects_;
+    Symbol* declaration_;
     ir::GlobalRef staticStorage_;
+    ExpressionAST* referencedTemporary_;
     std::size_t staticCount_ = 0;
     std::vector<std::pair<ir::ValueRef, ir::GlobalRef>> staticTemporaries_;
     std::optional<std::size_t> targetScope_;
@@ -1526,9 +1526,14 @@ class Codegen {
     SourceLocation endLoc_;
   };
 
+  struct CurrentObject {
+    ir::ValueRef thisValue;
+    ClassSymbol* classSymbol = nullptr;
+  };
+
   class DefaultInitializerObjectGuard {
    public:
-    DefaultInitializerObjectGuard(Codegen& gen, ir::ValueRef object)
+    DefaultInitializerObjectGuard(Codegen& gen, const CurrentObject& object)
         : gen_(gen), object_(object) {
       std::swap(gen_.defaultInitializerObject_, object_);
     }
@@ -1539,21 +1544,26 @@ class Codegen {
 
    private:
     Codegen& gen_;
-    ir::ValueRef object_;
+    CurrentObject object_;
   };
 
-  class ThisValueGuard {
+  class CurrentObjectGuard {
    public:
-    ThisValueGuard(Codegen& gen, ir::ValueRef thisValue)
-        : gen_(gen), thisValue_(thisValue) {
-      std::swap(gen_.thisValue_, thisValue_);
+    CurrentObjectGuard(Codegen& gen, const CurrentObject& object)
+        : gen_(gen), object_(object) {
+      swap();
     }
 
-    ~ThisValueGuard() { std::swap(gen_.thisValue_, thisValue_); }
+    ~CurrentObjectGuard() { swap(); }
 
    private:
+    void swap() {
+      std::swap(gen_.thisValue_, object_.thisValue);
+      std::swap(gen_.thisClass_, object_.classSymbol);
+    }
+
     Codegen& gen_;
-    ir::ValueRef thisValue_;
+    CurrentObject object_;
   };
 
   struct InlinedConstructor {
@@ -1588,6 +1598,8 @@ class Codegen {
   [[nodiscard]] auto takeIndirectResultObject(ExpressionAST* ast,
                                               const FunctionType* functionType)
       -> ir::ValueRef;
+
+  [[nodiscard]] auto holdsClassValue(const Type* objectType) const -> bool;
 
   auto emitPrvalueInto(ir::ValueRef object, const Type* objectType,
                        ExpressionAST* ast, SourceLocation loc,
@@ -1644,12 +1656,14 @@ class Codegen {
     ir::ValueRef exitValue_;
     const Type* returnType_ = nullptr;
     ir::ValueRef thisValue_;
-    ir::ValueRef defaultInitializerObject_;
+    ClassSymbol* thisClass_ = nullptr;
+    CurrentObject defaultInitializerObject_;
     ir::ValueRef targetValue_;
     ExpressionAST* targetExpression_ = nullptr;
     FunctionSymbol* currentFunctionSymbol_ = nullptr;
     const InlinedConstructor* inlinedConstructor_ = nullptr;
     std::unordered_map<Symbol*, ir::ValueRef> locals_;
+    std::unordered_map<ir::ValueRef, uint64_t> underalignedAddresses_;
     Loop loop_;
     Switch switch_;
     std::vector<CleanupScope> cleanupStack_;
@@ -1726,7 +1740,8 @@ class Codegen {
   ir::ValueRef exitValue_;
   const Type* returnType_ = nullptr;
   ir::ValueRef thisValue_;
-  ir::ValueRef defaultInitializerObject_;
+  ClassSymbol* thisClass_ = nullptr;
+  CurrentObject defaultInitializerObject_;
   ir::ValueRef targetValue_;
   ExpressionAST* targetExpression_ = nullptr;
   FunctionSymbol* currentFunctionSymbol_ = nullptr;
@@ -1757,6 +1772,7 @@ class Codegen {
       potentiallyOverlappingMemberTypeNames_;
   std::unordered_set<std::string> classTypeNames_;
   std::unordered_map<Symbol*, ir::ValueRef> locals_;
+  std::unordered_map<ir::ValueRef, uint64_t> underalignedAddresses_;
   std::unordered_map<FunctionSymbol*, ir::FunctionRef> funcOps_;
 
   struct GlobalStructor {

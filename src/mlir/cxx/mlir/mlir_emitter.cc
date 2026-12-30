@@ -1406,13 +1406,9 @@ void MlirEmitter::store(mlir::Location loc, ValueRef value, ValueRef address,
 }
 
 void MlirEmitter::memsetZero(SourceLocation loc, ValueRef address,
-                             std::uint64_t size) {
-  memsetZero(getLocation(loc), address, size);
-}
-
-void MlirEmitter::memsetZero(mlir::Location loc, ValueRef address,
-                             std::uint64_t size) {
-  mlir::cxx::MemSetZeroOp::create(builder_, loc, value(address), size);
+                             std::uint64_t size, std::uint64_t alignment) {
+  mlir::cxx::MemSetZeroOp::create(builder_, getLocation(loc), value(address),
+                                  size, alignment);
 }
 
 void MlirEmitter::memcpy(SourceLocation loc, ValueRef destination,

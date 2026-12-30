@@ -326,10 +326,8 @@ class MlirEmitter final : public Emitter {
   void store(mlir::Location loc, ValueRef value, ValueRef address,
              std::uint64_t alignment);
 
-  void memsetZero(SourceLocation loc, ValueRef address,
-                  std::uint64_t size) override;
-
-  void memsetZero(mlir::Location loc, ValueRef address, std::uint64_t size);
+  void memsetZero(SourceLocation loc, ValueRef address, std::uint64_t size,
+                  std::uint64_t alignment) override;
 
   void memcpy(SourceLocation loc, ValueRef destination, ValueRef source,
               std::uint64_t size) override;
