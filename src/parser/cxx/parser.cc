@@ -938,14 +938,25 @@ auto Parser::parse_literal(ExpressionAST*& yyast) -> bool {
           static_cast<const CharLiteral*>(unit_->literal(ast->literalLoc));
 
       const auto& charComponents = ast->literal->components();
+      const auto encoding = ast->literal->encoding();
+      const auto isOrdinary = encoding == StringLiteralEncoding::kNone;
+
+      if (charComponents.characterCount == 0) {
+        parse_error(ast->literalLoc, "empty character literal");
+      } else if (!charComponents.isEncodable) {
+        parse_error(ast->literalLoc,
+                    "character cannot be encoded as a single code unit");
+      } else if (ast->literal->isMultiCharacter() && !isOrdinary) {
+        parse_error(ast->literalLoc,
+                    "a multicharacter literal cannot have an encoding prefix");
+      }
 
       if (!charComponents.userSuffix.empty()) {
         resolve_user_defined_literal(ast, charComponents.userSuffix);
         return true;
       }
 
-      auto encoding = ast->literal->encoding();
-      if (isC() && encoding == StringLiteralEncoding::kNone)
+      if (isOrdinary && (isC() || ast->literal->isMultiCharacter()))
         ast->type = control_->getIntType();
       else
         ast->type = traits.character_type(lang_, encoding);
@@ -6620,6 +6631,80 @@ void Parser::parse_optional_declaration_attributes(DeclSpecs& specs) {
   *it = attributes;
 }
 
+struct Parser::SizeAndSignSpecifiers {
+  Parser* p;
+  SpecifierAST* type = nullptr;
+  SizeTypeSpecifierAST* size = nullptr;
+  SignTypeSpecifierAST* sign = nullptr;
+  int longCount = 0;
+
+  static void check(Parser* p, List<SpecifierAST*>* specifierList,
+                    const DeclSpecs& specs) {
+    if (!specifierList || !specifierList->next) return;
+    SizeAndSignSpecifiers specifiers{p, specs.typeSpecifier()};
+    for (auto specifier : ListView{specifierList}) visit(specifiers, specifier);
+    specifiers.checkAgainstType();
+  }
+
+  void operator()(SpecifierAST*) {}
+
+  void operator()(SizeTypeSpecifierAST* ast) {
+    if (ast->specifier == TokenKind::T_LONG) ++longCount;
+    const auto repeatsLong = size && longCount == 2 &&
+                             size->specifier == TokenKind::T_LONG &&
+                             ast->specifier == TokenKind::T_LONG;
+    if (size && !repeatsLong) reject(ast->specifierLoc, size->specifierLoc);
+    size = ast;
+  }
+
+  void operator()(SignTypeSpecifierAST* ast) {
+    if (sign) reject(ast->specifierLoc, sign->specifierLoc);
+    sign = ast;
+  }
+
+ private:
+  void checkAgainstType() const {
+    if (!type) return;
+    if (size && !admitsSize())
+      reject(size->specifierLoc, type->firstSourceLocation());
+    if (sign && !admitsSign())
+      reject(sign->specifierLoc, type->firstSourceLocation());
+  }
+
+  [[nodiscard]] auto admitsSize() const -> bool {
+    if (auto integral = ast_cast<IntegralTypeSpecifierAST>(type))
+      return integral->specifier == TokenKind::T_INT;
+    auto floating = ast_cast<FloatingPointTypeSpecifierAST>(type);
+    return floating && floating->specifier == TokenKind::T_DOUBLE &&
+           longCount == 1;
+  }
+
+  [[nodiscard]] auto admitsSign() const -> bool {
+    if (ast_cast<BitIntTypeSpecifierAST>(type)) return true;
+    auto integral = ast_cast<IntegralTypeSpecifierAST>(type);
+    if (!integral) return false;
+    switch (integral->specifier) {
+      case TokenKind::T_CHAR:
+      case TokenKind::T_INT:
+      case TokenKind::T___INT64:
+      case TokenKind::T___INT128:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  void reject(SourceLocation specifierLoc, SourceLocation otherLoc) const {
+    const auto& specifier = p->unit_->tokenText(specifierLoc);
+    const auto& other = p->unit_->tokenText(otherLoc);
+    p->parse_error(specifierLoc,
+                   specifier == other
+                       ? std::format("duplicate '{}'", specifier)
+                       : std::format("'{}' cannot be combined with '{}'",
+                                     specifier, other));
+  }
+};
+
 auto Parser::parse_decl_specifier_seq(List<SpecifierAST*>*& yyast,
                                       DeclSpecs& specs, TypeNameContext context)
     -> bool {
@@ -6628,6 +6713,7 @@ auto Parser::parse_decl_specifier_seq(List<SpecifierAST*>*& yyast,
 
   if (!parse_decl_specifiers(yyast, specs, context)) return false;
 
+  SizeAndSignSpecifiers::check(this, yyast, specs);
   specs.finish();
 
   return true;
@@ -6823,6 +6909,7 @@ auto Parser::parse_type_specifier_seq(List<SpecifierAST*>*& yyast,
     it = &(*it)->next;
   }
 
+  SizeAndSignSpecifiers::check(this, yyast, specs);
   specs.finish();
 
   return true;
@@ -6954,6 +7041,7 @@ auto Parser::parse_defining_type_specifier_seq(List<SpecifierAST*>*& yyast,
     it = &(*it)->next;
   }
 
+  SizeAndSignSpecifiers::check(this, yyast, specs);
   specs.finish();
 
   return true;

@@ -188,6 +188,8 @@ class CharLiteral final : public Literal {
 
   struct Components {
     int value = 0;
+    int characterCount = 0;
+    bool isEncodable = true;
     std::string_view prefix;
     std::string_view userSuffix;
 
@@ -197,6 +199,10 @@ class CharLiteral final : public Literal {
   };
 
   [[nodiscard]] auto charValue() const -> int { return components_.value; }
+
+  [[nodiscard]] auto isMultiCharacter() const -> bool {
+    return components_.characterCount > 1;
+  }
 
   [[nodiscard]] auto components() const { return components_; }
 

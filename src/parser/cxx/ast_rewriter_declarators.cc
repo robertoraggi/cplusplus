@@ -476,6 +476,17 @@ auto ASTRewriter::initDeclarator(InitDeclaratorAST* ast,
   auto decl = Decl{declSpecs, copy->declarator};
   if (functionTemplateHead) decl.specs.templateHead = functionTemplateHead;
 
+  if (!patternFunction && !decl.specs.isTypedef &&
+      !getFunctionPrototype(copy->declarator)) {
+    auto type = getDeclaratorType(unit_, copy->declarator, decl.specs.type());
+    if (type_cast<FunctionType>(type))
+      binder_.error(decl.location(),
+                    std::format("a declaration that is not written as a "
+                                "function cannot acquire the function type "
+                                "'{}' from a template argument",
+                                to_diag_string(type)));
+  }
+
   copy->requiresClause = requiresClause(ast->requiresClause);
   decl.trailingRequiresClause = copy->requiresClause;
 

@@ -76,6 +76,7 @@ class Parser final {
   struct LookaheadParser;
   struct DeclarationRollback;
   struct LoopParser;
+  struct SizeAndSignSpecifiers;
   struct TopLevelDeclarationSequence;
   struct UncheckedInitializerContext;
   struct CombinedScopeGuard;

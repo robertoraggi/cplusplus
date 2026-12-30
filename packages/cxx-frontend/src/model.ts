@@ -325,6 +325,8 @@ export interface StringLiteral_Components {
 /** @category Data Structures */
 export interface CharLiteral_Components {
   readonly value: number;
+  readonly characterCount: number;
+  readonly isEncodable: boolean;
   readonly prefix: string;
   readonly userSuffix: string;
 }
@@ -641,6 +643,18 @@ function decodeStringLiteral_Components(
     userSuffix: value.userSuffix,
     encoding: stringLiteralEncodingNames[value.encoding]!,
     isRaw: value.isRaw !== 0,
+  };
+}
+function decodeCharLiteral_Components(
+  value: any,
+  owner: ModelOwner,
+): CharLiteral_Components {
+  return {
+    value: value.value,
+    characterCount: value.characterCount,
+    isEncodable: value.isEncodable !== 0,
+    prefix: value.prefix,
+    userSuffix: value.userSuffix,
   };
 }
 function decodeTemplateArgument(
@@ -9171,15 +9185,18 @@ export class CharLiteral extends Literal {
   get charValue(): number {
     return cxx.readLiteral(this.handle, CharLiteralSlotBase + 0);
   }
+  get isMultiCharacter(): boolean {
+    return cxx.readLiteral(this.handle, CharLiteralSlotBase + 1) !== 0;
+  }
   get components(): CharLiteral_Components {
-    return cxx.readLiteralVal(
-      this.handle,
-      CharLiteralSlotBase + 1,
-    ) as CharLiteral_Components;
+    return decodeCharLiteral_Components(
+      cxx.readLiteralVal(this.handle, CharLiteralSlotBase + 2),
+      this.modelOwner,
+    );
   }
   get encoding(): StringLiteralEncoding {
     return stringLiteralEncodingNames[
-      cxx.readLiteral(this.handle, CharLiteralSlotBase + 2)
+      cxx.readLiteral(this.handle, CharLiteralSlotBase + 3)
     ]!;
   }
 }
