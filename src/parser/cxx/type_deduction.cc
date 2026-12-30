@@ -919,6 +919,8 @@ auto TypeDeduction::matchesNonDependentType(
   auto traits = unit_->typeTraits();
   if (traits.is_same(P, A)) return true;
   if (!allowsQualificationConversion) return false;
+  if (traits.is_function(P) && traits.is_function(A))
+    return traits.is_same(traits.remove_noexcept(P), traits.remove_noexcept(A));
   return traits.is_qualification_convertible(traits.add_pointer(A),
                                              traits.add_pointer(P));
 }

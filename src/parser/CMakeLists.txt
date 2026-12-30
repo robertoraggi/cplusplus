@@ -91,6 +91,7 @@ add_library(cxx-parser
     cxx/name_printer.cc
     cxx/function_template_ordering.cc
     cxx/overload_resolution.cc
+    cxx/builtin_operator_candidates.cc
     cxx/names.cc
     cxx/parser.cc
     cxx/path.cc

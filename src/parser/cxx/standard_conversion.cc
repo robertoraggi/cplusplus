@@ -756,31 +756,9 @@ auto StandardConversion::constructClassByDirectInitialization(
   return true;
 }
 
-auto StandardConversion::bestConversionTarget(
-    ExpressionAST* expr, const std::vector<const Type*>& targets)
-    -> const Type* {
-  if (targets.size() == 1) return targets.front();
-
-  std::vector<std::pair<const Type*, ImplicitConversionSequence>> viable;
-  for (auto target : targets) {
-    auto sequence = computeConversionSequence(expr, target);
-    if (sequence) viable.emplace_back(target, std::move(sequence));
-  }
-
-  for (const auto& [target, sequence] : viable) {
-    const auto beatsAll = std::ranges::all_of(viable, [&](const auto& other) {
-      return &other.second == &sequence ||
-             sequence.isBetterThan(other.second, traits);
-    });
-    if (beatsAll) return target;
-  }
-
-  return nullptr;
-}
-
 auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
-                                             ClassOperandTarget target,
-                                             const Type* enumeration) -> bool {
+                                             ClassOperandTarget target)
+    -> bool {
   if (!expr || !expr->type) return false;
 
   auto classType = type_cast<ClassType>(traits.remove_cvref(expr->type));
@@ -791,21 +769,6 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
 
   auto allowed = [&](const Type* declared) -> const Type* {
     switch (target) {
-      case ClassOperandTarget::kArithmeticOrPointer: {
-        auto value = traits.decay(declared);
-        if (traits.is_arithmetic_or_unscoped_enum(value)) return value;
-        if (traits.is_pointer(value)) return value;
-        return nullptr;
-      }
-      case ClassOperandTarget::kModifiableArithmeticOrPointer: {
-        auto reference = type_cast<LvalueReferenceType>(declared);
-        if (!reference) return nullptr;
-        auto referred = reference->elementType();
-        if (traits.is_const(referred)) return nullptr;
-        if (traits.is_arithmetic(traits.remove_cv(referred))) return reference;
-        if (traits.is_pointer(traits.remove_cv(referred))) return reference;
-        return nullptr;
-      }
       case ClassOperandTarget::kIntegralOrEnumeration: {
         auto value = traits.remove_cvref(declared);
         if (traits.is_integral_or_enum(value)) return value;
@@ -826,34 +789,13 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
     return nullptr;
   };
 
-  auto contextual = false;
-  switch (target) {
-    case ClassOperandTarget::kArithmeticOrPointer:
-    case ClassOperandTarget::kModifiableArithmeticOrPointer:
-      break;
-    case ClassOperandTarget::kIntegralOrEnumeration:
-    case ClassOperandTarget::kIntegralOrUnscopedEnumeration:
-    case ClassOperandTarget::kPointerToObject:
-      contextual = true;
-      break;
-  }
-
   std::vector<const Type*> targets;
   for (auto function : classSymbol->visibleConversionFunctions()) {
     if (function->isExplicit()) continue;
     auto functionType = type_cast<FunctionType>(function->type());
     if (!functionType || !functionType->returnType()) continue;
-    auto declared = functionType->returnType();
-    if (function->isTemplatePattern()) {
-      if (contextual) continue;
-      if (isDependent(unit_, declared)) continue;
-    }
-    auto value = traits.remove_cvref(declared);
-    if (enumeration && traits.is_same(value, enumeration)) {
-      targets = {enumeration};
-      break;
-    }
-    auto candidate = allowed(declared);
+    if (function->isTemplatePattern()) continue;
+    auto candidate = allowed(functionType->returnType());
     if (!candidate) continue;
     const auto known = std::ranges::any_of(targets, [&](auto existing) {
       return traits.is_same(existing, candidate);
@@ -861,14 +803,8 @@ auto StandardConversion::convertClassOperand(ExpressionAST*& expr,
     if (!known) targets.push_back(candidate);
   }
 
-  const Type* selected = nullptr;
-  if (!contextual)
-    selected = bestConversionTarget(expr, targets);
-  else if (targets.size() == 1)
-    selected = targets.front();
-
-  if (!selected) return false;
-  return convertImplicitly(expr, selected);
+  if (targets.size() != 1) return false;
+  return convertImplicitly(expr, targets.front());
 }
 
 auto StandardConversion::canSplatIntoVector(ExpressionAST* expr,
@@ -3087,7 +3023,8 @@ auto StandardConversion::convertedConstantExpression(ExpressionAST* expression,
   auto converted = expression;
   if (!convertImplicitly(converted, targetType))
     return std::unexpected(ConvertedConstantFailure::kNoConversion);
-  if (traits.is_narrowing_list_element(expression, targetType))
+  if (traits.is_arithmetic_or_unscoped_enum(expression->type) &&
+      traits.is_narrowing_list_element(expression, targetType))
     return std::unexpected(ConvertedConstantFailure::kNarrowing);
   if (!isConvertedConstantSequence(converted, traits))
     return std::unexpected(ConvertedConstantFailure::kDisallowedConversion);

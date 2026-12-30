@@ -2111,6 +2111,12 @@ auto Parser::parse_template_nested_name_specifier(
     }
 
     if (!hasDependentArgs) {
+      if (symbol_cast<ClassSymbol>(templateId->symbol) &&
+          lookat(TokenKind::T_STAR)) {
+        ast->symbol = symbol_cast<ClassSymbol>(
+            binder_.resolve(ast->nestedNameSpecifier, templateId, true));
+        return true;
+      }
       if (auto classSymbol = symbol_cast<ClassSymbol>(templateId->symbol)) {
         auto instance =
             ASTRewriter::instantiate(unit_, templateId->templateArgumentList,

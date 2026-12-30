@@ -2684,8 +2684,8 @@ class AggregateDefinition {
   if (auto field = symbol_cast<FieldSymbol>(symbol)) {
     auto owner = symbol_cast<ClassSymbol>(field->parent());
     if (field->isBitField() || !owner) return std::nullopt;
-    auto member =
-        control->getMemberObjectPointerType(owner->type(), field->type());
+    auto member = control->getMemberObjectPointerType(
+        owner->variantMemberClass()->type(), field->type());
     if (!traits.is_similar(type, member)) return std::nullopt;
   } else if (auto function = symbol_cast<FunctionSymbol>(symbol)) {
     auto owner = symbol_cast<ClassSymbol>(function->parent());

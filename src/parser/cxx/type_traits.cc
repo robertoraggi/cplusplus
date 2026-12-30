@@ -2610,6 +2610,7 @@ namespace {
 auto listElementSource(ExpressionAST* expr) -> ExpressionAST* {
   while (expr) {
     if (auto cast = ast_cast<ImplicitCastExpressionAST>(expr)) {
+      if (cast->conversionFunction) return expr;
       expr = cast->expression;
       continue;
     }
@@ -2646,6 +2647,15 @@ auto TypeTraits::is_narrowing_list_element(ExpressionAST* expr,
   if (isDependent(unit_, source)) return false;
 
   targetType = remove_reference(targetType);
+
+  if (source->type && is_class_or_union(source->type) &&
+      is_arithmetic(remove_cv(targetType))) {
+    StandardConversion conversions{unit_};
+    auto sequence = conversions.computeConversionSequence(source, targetType);
+    if (!sequence.udc.function) return false;
+    sequence.udc.secondSteps.clear();
+    conversions.applyConversionSequence(sequence, source);
+  }
 
   auto sourceType = source->type ? source->type : expr->type;
   if (!is_narrowing_conversion(sourceType, targetType)) return false;
@@ -3165,7 +3175,10 @@ auto TypeTraits::qualification_combined_type(const Type* lhs,
 
     for (std::size_t i = 0; i < depth; ++i) {
       if (!isChangedAt(i)) continue;
-      for (std::size_t k = 1; k < i; ++k) {
+      auto outermost = i;
+      while (outermost > 0 && levels[outermost - 1].combinedComponent.isArray())
+        --outermost;
+      for (std::size_t k = 1; k < outermost; ++k) {
         if (has_const(levels[k].combinedCv)) continue;
         levels[k].combinedCv = levels[k].combinedCv | CvQualifiers::kConst;
         changed = true;
@@ -3776,7 +3789,7 @@ auto TypeTraits::can_initialize(const Type* to, const Type* from,
   auto classType = unqualified_cast<ClassType>(to);
   if (!classType) return true;
   auto classSymbol = classType->definition();
-  if (!classSymbol) return false;
+  if (!classSymbol || classSymbol->isAbstract()) return false;
   auto destructor = classSymbol->destructor();
   if (destructor && unit_->typeTraits().is_deleted_function(destructor))
     return false;
@@ -3917,6 +3930,7 @@ auto TypeTraits::conditional_operator_type(const Type* first,
   SilentDiagnosticsScope diagnostics{unit_};
   TypeChecker check{unit_};
   check.setScope(unit_->globalScope());
+  check.setReportErrors(true);
   ExpressionAST* expression = conditional;
   check.check(&expression);
   diagnostics.finish();

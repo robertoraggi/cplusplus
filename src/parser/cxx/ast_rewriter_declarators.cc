@@ -728,7 +728,7 @@ auto ASTRewriter::PtrOperatorVisitor::operator()(PtrToMemberOperatorAST* ast)
   auto copy = PtrToMemberOperatorAST::create(arena());
 
   copy->nestedNameSpecifier =
-      rewrite.nestedNameSpecifier(ast->nestedNameSpecifier);
+      rewrite.memberPointerClass(ast->nestedNameSpecifier);
   copy->starLoc = ast->starLoc;
 
   copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);

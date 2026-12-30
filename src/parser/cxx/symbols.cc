@@ -2171,6 +2171,21 @@ auto ClassSymbol::anonymousVariable() const -> VariableSymbol* {
   return nullptr;
 }
 
+auto ClassSymbol::variantMemberClass() -> ClassSymbol* {
+  auto classSymbol = this;
+  while (!classSymbol->name()) {
+    auto enclosingClass = symbol_cast<ClassSymbol>(classSymbol->parent());
+    if (!enclosingClass) break;
+    const auto isAnonymousMember =
+        std::ranges::any_of(enclosingClass->find(nullptr), [&](Symbol* member) {
+          return anonymous_member_class(member) == classSymbol;
+        });
+    if (!isAnonymousMember) break;
+    classSymbol = enclosingClass;
+  }
+  return classSymbol;
+}
+
 auto ClassSymbol::isUnion() const -> bool { return isUnion_; }
 
 void ClassSymbol::setIsUnion(bool isUnion) { isUnion_ = isUnion; }
@@ -3952,7 +3967,7 @@ auto FieldSymbol::offsetInClass() const -> std::optional<std::uint64_t> {
   if (isStatic()) return std::nullopt;
   auto classSymbol = symbol_cast<ClassSymbol>(parent());
   if (!classSymbol) return std::nullopt;
-  auto layout = classSymbol->layout();
+  auto layout = classSymbol->variantMemberClass()->layout();
   if (!layout) return std::nullopt;
   auto info = layout->getFieldInfo(const_cast<FieldSymbol*>(this));
   if (!info) return std::nullopt;

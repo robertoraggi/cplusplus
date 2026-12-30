@@ -1436,6 +1436,7 @@ class ClassSymbol final : public ScopeSymbol,
   void setIsUnion(bool isUnion);
 
   [[nodiscard]] auto anonymousVariable() const -> VariableSymbol*;
+  [[nodiscard]] auto variantMemberClass() -> ClassSymbol*;
 
   [[nodiscard]] auto baseClasses() const
       -> const std::vector<BaseClassSymbol*>&;

@@ -68,6 +68,7 @@ struct ASTRewriter::UnqualifiedIdVisitor : VisitorBase {
 struct ASTRewriter::NestedNameSpecifierVisitor : VisitorBase {
   ClassSymbol* memberScope = nullptr;
   bool qualifiesDestructor = false;
+  bool completesClass = true;
 
   [[nodiscard]] auto operator()(GlobalNestedNameSpecifierAST* ast)
       -> NestedNameSpecifierAST*;
@@ -149,6 +150,14 @@ auto ASTRewriter::nestedNameSpecifier(NestedNameSpecifierAST* ast,
   if (!ast) return {};
   return visit(
       NestedNameSpecifierVisitor{*this, memberScope, qualifiesDestructor}, ast);
+}
+
+auto ASTRewriter::memberPointerClass(NestedNameSpecifierAST* ast)
+    -> NestedNameSpecifierAST* {
+  if (!ast) return {};
+  NestedNameSpecifierVisitor visitor{*this};
+  visitor.completesClass = false;
+  return visit(visitor, ast);
 }
 
 auto ASTRewriter::templateArgument(TemplateArgumentAST* ast)
@@ -660,9 +669,8 @@ auto ASTRewriter::NestedNameSpecifierVisitor::operator()(
     copy->symbol = symbol_cast<ClassSymbol>(instance);
   }
 
-  if (auto cls = symbol_cast<ClassSymbol>(copy->symbol)) {
+  if (auto cls = symbol_cast<ClassSymbol>(copy->symbol); cls && completesClass)
     translationUnit()->typeTraits().require_complete_class(cls);
-  }
 
   return copy;
 }

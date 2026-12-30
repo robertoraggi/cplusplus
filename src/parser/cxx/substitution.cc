@@ -598,8 +598,8 @@ auto TemplateArguments::defaultArgument(
   if (!argument) return nullptr;
 
   if (auto constant = ast_cast<ExpressionTemplateArgumentAST>(argument)) {
+    if (argumentsSoFar.empty()) return constant;
     if (!isDependent(unit_, constant->expression)) return constant;
-    if (argumentsSoFar.empty()) return nullptr;
     constant->expression =
         head.substitute(unit_, constant->expression, argumentsSoFar);
     return constant->expression ? constant : nullptr;
@@ -609,7 +609,13 @@ auto TemplateArguments::defaultArgument(
 
   auto type = ast_cast<TypeTemplateArgumentAST>(argument);
   if (type->typeId->type && !isDependent(unit_, type->typeId)) return type;
-  if (argumentsSoFar.empty()) return nullptr;
+  if (argumentsSoFar.empty()) {
+    if (!type->typeId->type) return nullptr;
+    auto typeId = TypeIdAST::create(unit_->arena());
+    typeId->type = type->typeId->type;
+    type->typeId = typeId;
+    return type;
+  }
   type->typeId = head.substitute(unit_, type->typeId, argumentsSoFar);
   if (!type->typeId || !type->typeId->type) return nullptr;
   if (type_cast<UnresolvedNameType>(type->typeId->type)) return nullptr;
