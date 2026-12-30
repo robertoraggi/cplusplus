@@ -97,6 +97,21 @@ struct StringLiteralParser {
     return StringLiteralEncoding::kNone;
   }
 
+  [[nodiscard]] static auto codeUnitSize(StringLiteralEncoding encoding)
+      -> std::size_t {
+    switch (encoding) {
+      case StringLiteralEncoding::kNone:
+      case StringLiteralEncoding::kUtf8:
+        return 1;
+      case StringLiteralEncoding::kUtf16:
+        return 2;
+      case StringLiteralEncoding::kUtf32:
+      case StringLiteralEncoding::kWide:
+        return 4;
+    }
+    return 1;
+  }
+
   [[nodiscard]] auto LA(int n = 0) -> int {
     auto p = pos + n;
     if (p < 0 || p >= text.size()) return 0;
@@ -131,19 +146,48 @@ struct StringLiteralParser {
     return octDigit - '0';
   }
 
-  void parseSimpleHexadecimalEscapeSequence() {
+  [[nodiscard]] auto parseSimpleHexadecimalDigitSequence() -> std::uint32_t {
     std::uint32_t x = 0;
     while (isHexDigit(LA())) {
       x = x * 16 + hexDigitValue(LA());
       consume();
     }
-    emitCodeUnit(x);
+    return x;
+  }
+
+  [[nodiscard]] auto closesDelimitedDigits(bool isHexadecimal) -> bool {
+    if (LA(1) != '{') return false;
+    int n = 2;
+    while (isHexadecimal ? isHexDigit(LA(n)) : isOctDigit(LA(n))) ++n;
+    return n > 2 && LA(n) == '}';
   }
 
   [[nodiscard]] auto parseHexadecimalEscapeSequence() -> bool {
     if (LA() != 'x') return false;
+    const auto isDelimited = closesDelimitedDigits(/*isHexadecimal=*/true);
+    consume(isDelimited ? 2 : 1);
+    emitCodeUnit(parseSimpleHexadecimalDigitSequence());
+    if (isDelimited) consume();
+    return true;
+  }
+
+  [[nodiscard]] auto parseDelimitedOctalEscapeSequence() -> bool {
+    if (LA() != 'o' || !closesDelimitedDigits(/*isHexadecimal=*/false))
+      return false;
+    consume(2);
+    std::uint32_t x = 0;
+    for (; isOctDigit(LA()); consume()) x = x * 8 + octDigitValue(LA());
+    emitCodeUnit(x);
     consume();
-    parseSimpleHexadecimalEscapeSequence();
+    return true;
+  }
+
+  [[nodiscard]] auto parseDelimitedUniversalCharacterName() -> bool {
+    if (LA() != 'u' || !closesDelimitedDigits(/*isHexadecimal=*/true))
+      return false;
+    consume(2);
+    emitCodePoint(parseSimpleHexadecimalDigitSequence());
+    consume();
     return true;
   }
 
@@ -194,7 +238,8 @@ struct StringLiteralParser {
   }
 
   [[nodiscard]] auto parseUniversalCharacterName() -> bool {
-    return parseUniversalCharacterName4() || parseUniversalCharacterName8();
+    return parseDelimitedUniversalCharacterName() ||
+           parseUniversalCharacterName4() || parseUniversalCharacterName8();
   }
 
   void emitCodeUnit(std::uint32_t x) {
@@ -261,8 +306,21 @@ struct StringLiteralParser {
     }
   }
 
+  void parseCharacter() {
+    if (encoding == StringLiteralEncoding::kNone ||
+        encoding == StringLiteralEncoding::kUtf8) {
+      emitChar(LA());
+      consume();
+      return;
+    }
+    auto cursor = text.begin() + pos;
+    emitCodePoint(utf8::next(cursor, text.end()));
+    pos = static_cast<int>(cursor - text.begin());
+  }
+
   [[nodiscard]] auto parseNumericEscapeSequence() -> bool {
-    return parseHexadecimalEscapeSequence() || parseOctalEscapeSequence();
+    return parseHexadecimalEscapeSequence() ||
+           parseDelimitedOctalEscapeSequence() || parseOctalEscapeSequence();
   }
 
   [[nodiscard]] auto parseSimpleEscapeSequence() -> bool {
@@ -385,8 +443,7 @@ struct StringLiteralParser {
             break;
           }
         }
-        emitChar(LA());
-        consume();
+        parseCharacter();
       }
     } else {
       while (const auto ch = LA()) {
@@ -394,8 +451,7 @@ struct StringLiteralParser {
 
         if (parseEscapeSequence()) continue;
 
-        emitChar(ch);
-        consume();
+        parseCharacter();
       }
       if (LA() == '"') consume();
     }
@@ -413,14 +469,20 @@ struct StringLiteralParser {
       while (const auto ch = LA()) {
         if (ch == '\'') break;
 
-        if (parseEscapeSequence()) continue;
-
-        auto cursor = text.begin() + pos;
-        emitCodePoint(utf8::next(cursor, text.end()));
-        pos = static_cast<int>(cursor - text.begin());
+        const auto start = value.size();
+        if (!parseEscapeSequence()) {
+          auto cursor = text.begin() + pos;
+          emitCodePoint(utf8::next(cursor, text.end()));
+          pos = static_cast<int>(cursor - text.begin());
+        }
+        ++characterCount;
+        if (value.size() - start > codeUnitSize(encoding)) isEncodable = false;
       }
     }
   }
+
+  int characterCount = 0;
+  bool isEncodable = true;
 };
 
 using FloatingPointSuffix = FloatLiteral::Components::FloatingPointSuffix;
@@ -1072,17 +1134,7 @@ void StringLiteral::initialize(StringLiteralEncoding encoding) const {
 }
 
 auto StringLiteral::codeUnitSize() const -> std::size_t {
-  switch (components_.encoding) {
-    case StringLiteralEncoding::kNone:
-    case StringLiteralEncoding::kUtf8:
-      return 1;
-    case StringLiteralEncoding::kUtf16:
-      return 2;
-    case StringLiteralEncoding::kUtf32:
-    case StringLiteralEncoding::kWide:
-      return 4;
-  }
-  return 1;
+  return StringLiteralParser<std::string>::codeUnitSize(components_.encoding);
 }
 
 auto StringLiteral::utf16CodeUnits() const -> std::vector<std::uint16_t> {
@@ -1131,22 +1183,27 @@ auto CharLiteral::Components::from(std::string_view text,
   StringLiteralParser<std::string> parser(text, diagnostics, encoding);
   parser.parseCharLiteral();
 
-  if (!parser.value.empty()) {
-    if (encoding == StringLiteralEncoding::kNone) {
-      components.value = parser.value.front();
-    } else {
-      std::uint32_t codeUnit = 0;
-      std::size_t width = 4;
-      if (encoding == StringLiteralEncoding::kUtf8) width = 1;
-      if (encoding == StringLiteralEncoding::kUtf16) width = 2;
-      for (std::size_t index = 0; index < width && index < parser.value.size();
-           ++index) {
-        codeUnit |= static_cast<std::uint32_t>(
-                        static_cast<unsigned char>(parser.value[index]))
-                    << (8 * index);
-      }
-      components.value = static_cast<int>(codeUnit);
+  components.characterCount = parser.characterCount;
+  components.isEncodable = parser.isEncodable;
+
+  const std::string_view bytes = parser.value;
+  if (encoding == StringLiteralEncoding::kNone && bytes.size() == 1) {
+    components.value = static_cast<signed char>(bytes.front());
+  } else if (encoding == StringLiteralEncoding::kNone) {
+    std::uint32_t value = 0;
+    for (const auto byte : bytes)
+      value = (value << 8) | static_cast<unsigned char>(byte);
+    components.value = static_cast<int>(value);
+  } else {
+    std::uint32_t codeUnit = 0;
+    const auto width = std::min(
+        StringLiteralParser<std::string>::codeUnitSize(encoding), bytes.size());
+    for (std::size_t index = 0; index < width; ++index) {
+      codeUnit |=
+          static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[index]))
+          << (8 * index);
     }
+    components.value = static_cast<int>(codeUnit);
   }
 
   if (auto closingQuote = text.find_last_of('\'');

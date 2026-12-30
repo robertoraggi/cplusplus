@@ -1859,6 +1859,14 @@ void Binder::bind(ParameterDeclarationAST* ast, const Decl& decl,
             "an explicit object parameter cannot be a function parameter pack");
     }
 
+    auto redeclares = [&](Symbol* symbol) {
+      return symbol->isParameter() && symbol->location() != parameterLoc;
+    };
+    if (ast->identifier &&
+        std::ranges::any_of(scope_->find(ast->identifier), redeclares))
+      error(parameterLoc, std::format("redefinition of parameter '{}'",
+                                      ast->identifier->name()));
+
     auto parameterSymbol = control()->newParameterSymbol(scope_, parameterLoc);
     parameterSymbol->setDeclaration(ast);
     parameterSymbol->setName(ast->identifier);

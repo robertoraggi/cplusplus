@@ -14464,7 +14464,12 @@ auto readLiteral(std::intptr_t handle, int slot) -> double {
           reinterpret_cast<const ::cxx::Literal*>(handle));
       return static_cast<double>(self->charValue());
     }
-    case CharLiteralSlotBase + 2: {
+    case CharLiteralSlotBase + 1: {
+      auto self = static_cast<const ::cxx::CharLiteral*>(
+          reinterpret_cast<const ::cxx::Literal*>(handle));
+      return static_cast<double>(self->isMultiCharacter());
+    }
+    case CharLiteralSlotBase + 3: {
       auto self = static_cast<const ::cxx::CharLiteral*>(
           reinterpret_cast<const ::cxx::Literal*>(handle));
       return static_cast<double>(self->encoding());
@@ -14575,13 +14580,18 @@ auto readLiteralVal(std::intptr_t handle, int slot) -> val {
         return result;
       }();
     }
-    case CharLiteralSlotBase + 1: {
+    case CharLiteralSlotBase + 2: {
       auto self = static_cast<const ::cxx::CharLiteral*>(
           reinterpret_cast<const ::cxx::Literal*>(handle));
       return [&]() -> val {
         auto result = val::object();
         result.set("value",
                    val(static_cast<double>((self->components()).value)));
+        result.set(
+            "characterCount",
+            val(static_cast<double>((self->components()).characterCount)));
+        result.set("isEncodable",
+                   val(static_cast<double>((self->components()).isEncodable)));
         result.set("prefix", val(std::string((self->components()).prefix)));
         result.set("userSuffix",
                    val(std::string((self->components()).userSuffix)));

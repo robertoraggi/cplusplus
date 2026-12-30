@@ -663,18 +663,6 @@ void DeclSpecs::finish() {
       case TypeKind::kLongLongInt:
         type_ = control()->getUnsignedLongLongIntType();
         break;
-      case TypeKind::kChar8:
-        type_ = control()->getUnsignedCharType();
-        break;
-      case TypeKind::kChar16:
-        type_ = control()->getUnsignedShortIntType();
-        break;
-      case TypeKind::kChar32:
-        type_ = control()->getUnsignedIntType();
-        break;
-      case TypeKind::kWideChar:
-        type_ = control()->getUnsignedIntType();
-        break;
       case TypeKind::kBitInt: {
         auto bitIntType = type_cast<BitIntType>(type_);
         type_ = control()->getUnsignedBitIntType(bitIntType->numBits());
