@@ -102,8 +102,9 @@ void GCCLinuxToolchain::addSystemIncludePaths() {
 
   addBuiltinIncludePath();
 
-  if (auto installDir = gccInstallDir()) {
-    addSystemIncludePath(std::format("{}/include", *installDir));
+  if (!hasResourceDirOverride()) {
+    if (auto installDir = gccInstallDir())
+      addSystemIncludePath(std::format("{}/include", *installDir));
   }
 
   addSystemIncludePath(std::format("{}/usr/local/include", sysroot));

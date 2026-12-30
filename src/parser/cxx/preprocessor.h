@@ -76,6 +76,9 @@ class Preprocessor final : public SourceResolver {
   [[nodiscard]] auto targetArch() const -> TripleArch;
   void setTargetArch(TripleArch arch);
 
+  void setExceptionsEnabled(bool exceptionsEnabled);
+  void setRttiEnabled(bool rttiEnabled);
+
   [[nodiscard]] auto preprocessorDelegate() const -> PreprocessorDelegate*;
 
   [[nodiscard]] auto commentHandler() const -> CommentHandler*;
@@ -142,6 +145,11 @@ class Preprocessor final : public SourceResolver {
       -> const std::vector<std::string>&;
 
   void addSystemFrameworkPath(std::string path);
+
+  [[nodiscard]] auto userFrameworkPaths() const
+      -> const std::vector<std::string>&;
+
+  void addUserFrameworkPath(std::string path);
 
   [[nodiscard]] auto quoteIncludePaths() const
       -> const std::vector<std::string>&;
