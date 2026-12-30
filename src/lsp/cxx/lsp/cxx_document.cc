@@ -24,6 +24,7 @@
 #include <cxx/ast.h>
 #include <cxx/ast_visitor.h>
 #include <cxx/attributes.h>
+#include <cxx/binder.h>
 #include <cxx/control.h>
 #include <cxx/decl.h>
 #include <cxx/lexer.h>
@@ -31,6 +32,7 @@
 #include <cxx/lsp/types.h>
 #include <cxx/memory_layout.h>
 #include <cxx/names.h>
+#include <cxx/overload_resolution.h>
 #include <cxx/preprocessor.h>
 #include <cxx/private/utf8.h>
 #include <cxx/symbols.h>
@@ -48,6 +50,7 @@
 #include <array>
 #include <format>
 #include <functional>
+#include <span>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -714,19 +717,54 @@ struct Diagnostics final : cxx::DiagnosticsClient {
   }
 };
 
-auto classSymbolOf(const TypeTraits& traits, const Type* objectType)
-    -> ClassSymbol* {
-  auto unwrapped = traits.remove_cvref(objectType);
+constexpr std::array kSimpleTypeSpecifierKeywords{
+    TokenKind::T_AUTO,     TokenKind::T_BOOL,     TokenKind::T_CHAR,
+    TokenKind::T_CHAR8_T,  TokenKind::T_CHAR16_T, TokenKind::T_CHAR32_T,
+    TokenKind::T_DECLTYPE, TokenKind::T_DOUBLE,   TokenKind::T_FLOAT,
+    TokenKind::T_INT,      TokenKind::T_LONG,     TokenKind::T_SHORT,
+    TokenKind::T_SIGNED,   TokenKind::T_TYPENAME, TokenKind::T_UNSIGNED,
+    TokenKind::T_VOID,     TokenKind::T_WCHAR_T,
+};
 
-  if (auto pointerType = type_cast<PointerType>(unwrapped)) {
-    unwrapped = traits.remove_cvref(pointerType->elementType());
-  }
+constexpr std::array kElaboratedTypeSpecifierAndCvKeywords{
+    TokenKind::T_CLASS,  TokenKind::T_CONST, TokenKind::T_ENUM,
+    TokenKind::T_STRUCT, TokenKind::T_UNION, TokenKind::T_VOLATILE,
+};
 
-  auto classType = type_cast<ClassType>(unwrapped);
-  if (!classType) return nullptr;
+constexpr std::array kDeclSpecifierKeywords{
+    TokenKind::T_CONSTEVAL,    TokenKind::T_CONSTEXPR, TokenKind::T_CONSTINIT,
+    TokenKind::T_EXPLICIT,     TokenKind::T_EXTERN,    TokenKind::T_FRIEND,
+    TokenKind::T_INLINE,       TokenKind::T_MUTABLE,   TokenKind::T_STATIC,
+    TokenKind::T_THREAD_LOCAL, TokenKind::T_TYPEDEF,   TokenKind::T_VIRTUAL,
+};
 
-  return classType->symbol();
-}
+constexpr std::array kDeclarationKeywords{
+    TokenKind::T_ALIGNAS,       TokenKind::T_ASM,      TokenKind::T_CONCEPT,
+    TokenKind::T_NAMESPACE,     TokenKind::T_OPERATOR, TokenKind::T_PRIVATE,
+    TokenKind::T_PROTECTED,     TokenKind::T_PUBLIC,   TokenKind::T_REQUIRES,
+    TokenKind::T_STATIC_ASSERT, TokenKind::T_TEMPLATE, TokenKind::T_USING,
+};
+
+constexpr std::array kExpressionKeywords{
+    TokenKind::T_ALIGNOF,     TokenKind::T_CO_AWAIT,
+    TokenKind::T_CO_YIELD,    TokenKind::T_CONST_CAST,
+    TokenKind::T_DELETE,      TokenKind::T_DYNAMIC_CAST,
+    TokenKind::T_FALSE,       TokenKind::T_NEW,
+    TokenKind::T_NOEXCEPT,    TokenKind::T_NULLPTR,
+    TokenKind::T_OPERATOR,    TokenKind::T_REINTERPRET_CAST,
+    TokenKind::T_REQUIRES,    TokenKind::T_SIZEOF,
+    TokenKind::T_STATIC_CAST, TokenKind::T_THIS,
+    TokenKind::T_THROW,       TokenKind::T_TRUE,
+    TokenKind::T_TYPEID,
+};
+
+constexpr std::array kStatementKeywords{
+    TokenKind::T_BREAK,    TokenKind::T_CASE,    TokenKind::T_CO_RETURN,
+    TokenKind::T_CONTINUE, TokenKind::T_DEFAULT, TokenKind::T_DO,
+    TokenKind::T_FOR,      TokenKind::T_GOTO,    TokenKind::T_IF,
+    TokenKind::T_RETURN,   TokenKind::T_SWITCH,  TokenKind::T_TRY,
+    TokenKind::T_WHILE,
+};
 
 auto templateParametersOf(Symbol* symbol) -> TemplateParametersSymbol* {
   return cxx::visit(
@@ -844,15 +882,64 @@ struct CompletionItemKindOf {
   }
 };
 
-[[nodiscard]] auto isUnnameable(Symbol* member) -> bool {
-  if (auto classSymbol = symbol_cast<ClassSymbol>(member))
-    if (classSymbol->isClosureType()) return true;
+struct NamedByMemberAccess {
+  OverloadResolution& resolution;
+  ExpressionAST* objectExpression = nullptr;
 
-  if (auto identifier = name_cast<Identifier>(member->name()))
-    return identifier->isAnonymous();
+  [[nodiscard]] auto operator()(FieldSymbol*) const -> bool { return true; }
 
-  return false;
-}
+  [[nodiscard]] auto operator()(VariableSymbol*) const -> bool { return true; }
+
+  [[nodiscard]] auto operator()(EnumeratorSymbol*) const -> bool {
+    return true;
+  }
+
+  [[nodiscard]] auto operator()(FunctionSymbol* function) const -> bool {
+    if (function->isConstructor()) return false;
+    if (!name_cast<Identifier>(function->name())) return false;
+    return resolution
+        .implicitObjectArgumentConversion(function, objectExpression, nullptr)
+        .has_value();
+  }
+
+  [[nodiscard]] auto operator()(OverloadSetSymbol* overloadSet) const -> bool {
+    return std::ranges::any_of(overloadSet->functions(), *this);
+  }
+
+  [[nodiscard]] auto operator()(UsingDeclarationSymbol* usingDeclaration) const
+      -> bool {
+    views::each_function functions{usingDeclaration};
+    if (!functions.empty()) return std::ranges::any_of(functions, *this);
+    auto target = usingDeclaration->target();
+    return target && cxx::visit(*this, target);
+  }
+
+  [[nodiscard]] auto operator()(Symbol*) const -> bool { return false; }
+};
+
+struct NamedAtCompletionPosition {
+  const UnqualifiedCompletionContext& context;
+
+  [[nodiscard]] auto operator()(Symbol* symbol) const -> bool {
+    switch (context.position) {
+      case CompletionPosition::kExpression:
+      case CompletionPosition::kStatement:
+      case CompletionPosition::kTypeSpecifier:
+        return true;
+      case CompletionPosition::kDeclaration:
+        return context.scope->isBlock() || beginsTypeSpecifier(symbol);
+      case CompletionPosition::kTemplateParameter:
+        return beginsTypeSpecifier(symbol);
+      case CompletionPosition::kNamespaceName:
+        return symbol->isNamespaceName();
+    }
+    return false;
+  }
+
+  [[nodiscard]] static auto beginsTypeSpecifier(Symbol* symbol) -> bool {
+    return is_type(symbol) || symbol->isNamespaceName() || symbol->isConcept();
+  }
+};
 
 void setTextEdit(CompletionItem& item, const CompletionEditRange& editRange,
                  std::string newText) {
@@ -886,11 +973,15 @@ class CompletionItemCollector {
   CompletionItemCollector(Vector<CompletionItem>& completionItems,
                           std::vector<std::string>& labels,
                           const AccessContext& accessContext,
-                          CompletionEditRange editRange)
+                          CompletionEditRange editRange,
+                          bool reservedNamesVisible,
+                          std::function<bool(Symbol*)> isNamedHere)
       : completionItems_(completionItems),
         labels_(labels),
         accessContext_(accessContext),
-        editRange_(editRange) {}
+        editRange_(editRange),
+        reservedNamesVisible_(reservedNamesVisible),
+        isNamedHere_(std::move(isNamedHere)) {}
 
   void addScope(ScopeSymbol* scope, ClassSymbol* objectClass) {
     if (!scope) return;
@@ -899,14 +990,7 @@ class CompletionItemCollector {
 
     auto designatingClass = symbol_cast<ClassSymbol>(scope);
 
-    for (auto member : views::members(scope)) {
-      if (!member->name()) continue;
-      if (member->isHidden()) continue;
-      if (isUnnameable(member)) continue;
-      if (!accessContext_.isAccessible(member, designatingClass, objectClass))
-        continue;
-      addItem(member, designatingClass != nullptr);
-    }
+    addMembers(scope, designatingClass, objectClass);
 
     for (auto directive : scope->usingDirectives()) {
       auto namespaceSymbol = symbol_cast<NamespaceSymbol>(directive);
@@ -950,6 +1034,48 @@ class CompletionItemCollector {
   }
 
  private:
+  void addMembers(ScopeSymbol* scope, ClassSymbol* designatingClass,
+                  ClassSymbol* objectClass) {
+    for (auto member : views::members(scope)) {
+      if (!isCandidate(member)) continue;
+      if (!accessContext_.isAccessible(member, designatingClass, objectClass))
+        continue;
+      addItem(member, designatingClass != nullptr);
+    }
+
+    if (!scope->hasAnonymousObjectMembers()) return;
+
+    for (auto object : scope->find(nullptr)) {
+      auto anonymousClass = anonymous_member_class(object);
+      if (!anonymousClass) continue;
+      addMembers(anonymousClass, designatingClass, objectClass);
+    }
+  }
+
+  [[nodiscard]] auto isCandidate(Symbol* member) const -> bool {
+    if (!member->name() || member->isHidden()) return false;
+    if (auto classSymbol = symbol_cast<ClassSymbol>(member);
+        classSymbol && classSymbol->isClosureType())
+      return false;
+    if (auto identifier = name_cast<Identifier>(member->name())) {
+      if (identifier->isAnonymous()) return false;
+      if (!reservedNamesVisible_ && isReservedIdentifier(identifier, member))
+        return false;
+    }
+    return isNamedHere_(member);
+  }
+
+  [[nodiscard]] static auto isReservedIdentifier(const Identifier* identifier,
+                                                 Symbol* member) -> bool {
+    std::string_view spelling = identifier->name();
+    if (spelling.contains("__")) return true;
+    if (!spelling.starts_with('_')) return false;
+    if (spelling.size() > 1 && spelling[1] >= 'A' && spelling[1] <= 'Z')
+      return true;
+    auto namespaceSymbol = symbol_cast<NamespaceSymbol>(member->parent());
+    return namespaceSymbol && !namespaceSymbol->parent();
+  }
+
   void addItem(Symbol* symbol, bool memberOfClass) {
     auto label = to_pretty_string(symbol->name());
     if (std::ranges::contains(labels_, label)) return;
@@ -967,6 +1093,8 @@ class CompletionItemCollector {
   std::vector<std::string>& labels_;
   const AccessContext& accessContext_;
   CompletionEditRange editRange_;
+  bool reservedNamesVisible_;
+  std::function<bool(Symbol*)> isNamedHere_;
   std::vector<ScopeSymbol*> visitedScopes_;
 };
 
@@ -1161,19 +1289,124 @@ class AttributeCompletionCollector {
   bool snippetSupport_;
 };
 
+class KeywordCompletionCollector {
+ public:
+  KeywordCompletionCollector(TranslationUnit* unit,
+                             const UnqualifiedCompletionContext& context,
+                             Vector<CompletionItem>& completionItems,
+                             std::vector<std::string>& labels,
+                             CompletionEditRange editRange)
+      : unit_(unit),
+        binder_(unit),
+        context_(context),
+        completionItems_(completionItems),
+        labels_(labels),
+        editRange_(editRange) {}
+
+  void addKeywords() {
+    switch (context_.position) {
+      case CompletionPosition::kStatement:
+        addStatementKeywords();
+        addDeclarationKeywords(kDeclSpecifierKeywords);
+        addDeclarationKeywords(kDeclarationKeywords);
+        addTypeSpecifierKeywords();
+        addExpressionKeywords();
+        return;
+      case CompletionPosition::kDeclaration:
+        addDeclarationKeywords(kDeclSpecifierKeywords);
+        addTypeSpecifierKeywords();
+        if (context_.scope->isBlock())
+          addExpressionKeywords();
+        else
+          addDeclarationKeywords(kDeclarationKeywords);
+        return;
+      case CompletionPosition::kExpression:
+        addExpressionKeywords();
+        return;
+      case CompletionPosition::kTypeSpecifier:
+        addTypeSpecifierKeywords();
+        return;
+      case CompletionPosition::kTemplateParameter:
+        add(TokenKind::T_TEMPLATE);
+        addTypeSpecifierKeywords();
+        return;
+      case CompletionPosition::kNamespaceName:
+        return;
+    }
+  }
+
+ private:
+  void addStatementKeywords() {
+    for (auto keyword : kStatementKeywords) {
+      if (context_.enclosingStatements.admits(keyword)) add(keyword);
+    }
+  }
+
+  void addDeclarationKeywords(std::span<const TokenKind> keywords) {
+    for (auto keyword : keywords) {
+      if (binder_.admitsDeclarationKeyword(context_.scope, false, keyword))
+        add(keyword);
+    }
+  }
+
+  void addTypeSpecifierKeywords() {
+    for (auto keyword : kElaboratedTypeSpecifierAndCvKeywords) add(keyword);
+    for (auto keyword : kSimpleTypeSpecifierKeywords) add(keyword);
+  }
+
+  void addExpressionKeywords() {
+    for (auto keyword : kSimpleTypeSpecifierKeywords) add(keyword);
+    for (auto keyword : kExpressionKeywords) {
+      if (keyword == TokenKind::T_THIS &&
+          !binder_.enclosingThisType(context_.scope))
+        continue;
+      add(keyword);
+    }
+  }
+
+  void add(TokenKind keyword) {
+    auto spelling = Token::spell(keyword);
+    if (Lexer::classifyKeyword(spelling, unit_->language(),
+                               unit_->preprocessor()->targetArch()) != keyword)
+      return;
+    if (std::ranges::contains(labels_, spelling)) return;
+
+    auto item = completionItems_.emplace_back();
+    item.label(std::string(spelling));
+    item.kind(CompletionItemKind::kKeyword);
+    setTextEdit(item, editRange_, std::string(spelling));
+    labels_.emplace_back(spelling);
+  }
+
+  TranslationUnit* unit_;
+  Binder binder_;
+  const UnqualifiedCompletionContext& context_;
+  Vector<CompletionItem>& completionItems_;
+  std::vector<std::string>& labels_;
+  CompletionEditRange editRange_;
+};
+
 struct CompletionSink {
   TranslationUnit* unit;
   Vector<CompletionItem> completionItems;
   CompletionEditRange editRange;
   bool snippetSupport = false;
+  bool reservedNamesVisible = false;
   std::vector<std::string> labels;
 
   void operator()(const MemberCompletionContext& context) {
-    auto objectClass = classSymbolOf(unit->typeTraits(), context.objectType);
-    if (!objectClass) return;
+    auto classType =
+        unqualified_cast<ClassType>(context.objectExpression->type);
+    if (!classType) return;
     AccessContext accessContext{unit, context.accessingScope};
-    auto collector = collectorFor(accessContext);
-    collector.addScope(objectClass->resolvedDefinition(), objectClass);
+    OverloadResolution resolution{unit};
+    NamedByMemberAccess namedByMemberAccess{resolution,
+                                            context.objectExpression};
+    auto collector = collectorFor(accessContext, [&](Symbol* member) {
+      return cxx::visit(namedByMemberAccess, member);
+    });
+    collector.addScope(classType->symbol()->resolvedDefinition(),
+                       classType->symbol());
   }
 
   void operator()(const ScopeCompletionContext& context) {
@@ -1184,15 +1417,20 @@ struct CompletionSink {
 
   void operator()(const UnqualifiedCompletionContext& context) {
     AccessContext accessContext{unit, context.scope};
-    auto collector = collectorFor(accessContext);
+    auto collector =
+        collectorFor(accessContext, NamedAtCompletionPosition{context});
     collector.addEnclosingScopes(context.scope);
+    KeywordCompletionCollector{unit, context, completionItems, labels,
+                               editRange}
+        .addKeywords();
   }
 
   void operator()(const DesignatorCompletionContext& context) {
     AccessContext accessContext{unit, context.accessingScope};
     auto collector = collectorFor(accessContext);
-    collector.addDesignators(
-        classSymbolOf(unit->typeTraits(), context.objectType));
+    auto classType = unqualified_cast<ClassType>(
+        unit->typeTraits().remove_reference(context.objectType));
+    collector.addDesignators(classType ? classType->symbol() : nullptr);
   }
 
   void operator()(const AttributeCompletionContext& context) {
@@ -1205,10 +1443,14 @@ struct CompletionSink {
   void operator()(const AttributeArgumentHintsContext&) const {}
 
  private:
-  auto collectorFor(const AccessContext& accessContext)
+  auto collectorFor(
+      const AccessContext& accessContext,
+      std::function<bool(Symbol*)> isNamedHere = [](Symbol*) { return true; })
       -> CompletionItemCollector {
-    return CompletionItemCollector{completionItems, labels, accessContext,
-                                   editRange};
+    return CompletionItemCollector{
+        completionItems,      labels,
+        accessContext,        editRange,
+        reservedNamesVisible, std::move(isNamedHere)};
   }
 };
 
@@ -1531,11 +1773,12 @@ void CxxDocument::requestCodeCompletionAt(std::uint32_t line,
 
   if (options.includeDirectivesOnly) return;
 
-  d->complete =
-      [sink = CompletionSink{&unit, result, editRange, options.snippetSupport}](
-          const CodeCompletionContext& context) mutable {
-        std::visit(sink, context);
-      };
+  d->complete = [sink = CompletionSink{&unit, result, editRange,
+                                       options.snippetSupport,
+                                       options.reservedNamesVisible}](
+                    const CodeCompletionContext& context) mutable {
+    std::visit(sink, context);
+  };
 }
 
 void CxxDocument::setCompletionOffset(std::size_t offset) {

@@ -90,25 +90,6 @@ class Parser final {
 
   enum class TypeNameContext { kGeneral, kTypeOnly };
 
-  struct EnclosingStatements {
-    bool iteration = false;
-    bool switchStatement = false;
-
-    [[nodiscard]] auto admits(TokenKind statement) const -> bool {
-      switch (statement) {
-        case TokenKind::T_BREAK:
-          return iteration || switchStatement;
-        case TokenKind::T_CONTINUE:
-          return iteration;
-        case TokenKind::T_CASE:
-        case TokenKind::T_DEFAULT:
-          return switchStatement;
-        default:
-          return true;
-      }
-    }
-  };
-
   struct MemberAccess {
     bool isMember;
     bool isDependent;
@@ -252,7 +233,8 @@ class Parser final {
   [[nodiscard]] auto constructorCandidatesOf(const Type* type)
       -> std::vector<FunctionSymbol*>;
   void checkScopeCompletion(NestedNameSpecifierAST* nestedNameSpecifier);
-  auto checkUnqualifiedCompletion() -> bool;
+  [[nodiscard]] auto checkUnqualifiedCompletion(CompletionPosition position)
+      -> bool;
   void checkMemInitializerCompletion(
       NestedNameSpecifierAST* nestedNameSpecifier,
       UnqualifiedIdAST* unqualifiedId);

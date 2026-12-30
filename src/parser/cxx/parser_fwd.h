@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <cxx/ast_fwd.h>
 #include <cxx/attributes.h>
 #include <cxx/symbols_fwd.h>
 #include <cxx/token_fwd.h>
@@ -39,13 +40,42 @@ struct ScopeCompletionContext {
   ScopeSymbol* accessingScope = nullptr;
 };
 
+struct EnclosingStatements {
+  bool iteration = false;
+  bool switchStatement = false;
+
+  [[nodiscard]] auto admits(TokenKind statement) const -> bool {
+    switch (statement) {
+      case TokenKind::T_BREAK:
+        return iteration || switchStatement;
+      case TokenKind::T_CONTINUE:
+        return iteration;
+      case TokenKind::T_CASE:
+      case TokenKind::T_DEFAULT:
+        return switchStatement;
+      default:
+        return true;
+    }
+  }
+};
+
+enum class CompletionPosition {
+  kExpression,
+  kStatement,
+  kDeclaration,
+  kTypeSpecifier,
+  kTemplateParameter,
+  kNamespaceName,
+};
+
 struct UnqualifiedCompletionContext {
   ScopeSymbol* scope = nullptr;
+  CompletionPosition position = CompletionPosition::kExpression;
+  EnclosingStatements enclosingStatements;
 };
 
 struct MemberCompletionContext {
-  const Type* objectType = nullptr;
-  TokenKind accessOp = TokenKind::T_DOT;
+  ExpressionAST* objectExpression = nullptr;
   ScopeSymbol* accessingScope = nullptr;
 };
 

@@ -253,7 +253,7 @@ test("LanguageServer answers initialize, diagnostics and completion", async () =
 
     assert.equal(kindOf("value"), 5);
     assert.equal(kindOf("method"), 2);
-    assert.equal(kindOf("Widget"), 7);
+    assert.ok(!labels.includes("Widget"), `unexpected 'Widget' in ${labels}`);
 
     await server.receive({ jsonrpc: "2.0", id: 3, method: "shutdown" });
     assert.ok(responseOf(messages, 3), "expected a response to shutdown");
