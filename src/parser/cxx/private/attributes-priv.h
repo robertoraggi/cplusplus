@@ -72,6 +72,13 @@ inline constexpr AttributeSpelling kAssumeSpellings[] = {
 
 inline constexpr std::string_view kAssumeArguments[] = {"expression"};
 
+inline constexpr AttributeSpelling kBlocksSpellings[] = {
+    {AttributeSyntax::kGnu, "", "blocks", AttributeKind::kBlocks},
+    {AttributeSyntax::kCxx, "clang", "blocks", AttributeKind::kBlocks},
+};
+
+inline constexpr std::string_view kBlocksArguments[] = {"type"};
+
 inline constexpr AttributeSpelling kBufferSpellings[] = {
     {AttributeSyntax::kCxx, "cxx", "buffer", AttributeKind::kBuffer},
 };
@@ -190,6 +197,11 @@ inline constexpr AttributeSpelling kNodiscardSpellings[] = {
 };
 
 inline constexpr std::string_view kNodiscardArguments[] = {"reason"};
+
+inline constexpr AttributeSpelling kNoescapeSpellings[] = {
+    {AttributeSyntax::kGnu, "", "noescape", AttributeKind::kNoescape},
+    {AttributeSyntax::kCxx, "clang", "noescape", AttributeKind::kNoescape},
+};
 
 inline constexpr AttributeSpelling kNoinlineSpellings[] = {
     {AttributeSyntax::kGnu, "", "noinline", AttributeKind::kNoinline},
@@ -362,6 +374,20 @@ inline constexpr AttributeInfo kAttributeInfos[] = {
         .subjects = "null statements",
         .documentation = "Lets the implementation assume that the expression "
                          "evaluates to true at this point.",
+    },
+    {
+        .kind = AttributeKind::kBlocks,
+        .name = "blocks",
+        .standardValue = 0,
+        .spellings = kBlocksSpellings,
+        .availability = AttributeAvailability::kAlways,
+        .cplusplusOnly = false,
+        .arguments = kBlocksArguments,
+        .optionalArguments = false,
+        .subjects = "local variables",
+        .documentation =
+            "Gives a local variable __block storage: blocks capture it by "
+            "reference and copy it to the heap with them.",
     },
     {
         .kind = AttributeKind::kBuffer,
@@ -624,6 +650,18 @@ inline constexpr AttributeInfo kAttributeInfos[] = {
         .documentation = "Warns when the result of a call is discarded.",
     },
     {
+        .kind = AttributeKind::kNoescape,
+        .name = "noescape",
+        .standardValue = 0,
+        .spellings = kNoescapeSpellings,
+        .availability = AttributeAvailability::kAlways,
+        .cplusplusOnly = false,
+        .arguments = std::span<const std::string_view>{},
+        .optionalArguments = false,
+        .subjects = "parameters of pointer, reference and block pointer type",
+        .documentation = "Promises that the argument does not escape the call.",
+    },
+    {
         .kind = AttributeKind::kNoinline,
         .name = "noinline",
         .standardValue = 0,
@@ -806,6 +844,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kAliasSpellings[0],
     &kAlignedSpellings[0],
     &kAlwaysInlineSpellings[0],
+    &kBlocksSpellings[0],
     &kConstructorSpellings[0],
     &kDeprecatedSpellings[1],
     &kDestructorSpellings[0],
@@ -816,6 +855,7 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kGnuInlineSpellings[0],
     &kImportModuleSpellings[0],
     &kImportNameSpellings[0],
+    &kNoescapeSpellings[0],
     &kNoinlineSpellings[0],
     &kNoreturnSpellings[1],
     &kNothrowSpellings[0],
@@ -840,11 +880,13 @@ inline constexpr const AttributeSpelling* kSortedAttributeSpellings[] = {
     &kUnlikelySpellings[0],
     &kAddressSpaceSpellings[1],
     &kAlwaysInlineSpellings[2],
+    &kBlocksSpellings[1],
     &kExcludeFromExplicitInstantiationSpellings[1],
     &kExportNameSpellings[1],
     &kExtVectorTypeSpellings[1],
     &kImportModuleSpellings[1],
     &kImportNameSpellings[1],
+    &kNoescapeSpellings[1],
     &kNoinlineSpellings[2],
     &kTrivialAbiSpellings[1],
     &kUsingIfExistsSpellings[1],

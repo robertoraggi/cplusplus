@@ -126,6 +126,7 @@ enum class ASTKind {
   NestedExpression,
   IdExpression,
   LambdaExpression,
+  BlockLiteralExpression,
   FoldExpression,
   RightFoldExpression,
   LeftFoldExpression,
@@ -244,6 +245,7 @@ enum class ASTKind {
   PointerOperator,
   ReferenceOperator,
   PtrToMemberOperator,
+  BlockPointerOperator,
 
   // CoreDeclaratorAST
   BitfieldDeclarator,

@@ -147,6 +147,10 @@ struct ComparedByIdentity {
            comparedByIdentity(type->functionType());
   }
 
+  [[nodiscard]] auto operator()(const BlockPointerType* type) const -> bool {
+    return comparedByIdentity(type->functionType());
+  }
+
   [[nodiscard]] auto operator()(const TemplateTypeParameterType* type) const
       -> bool {
     return std::ranges::all_of(type->templateParameters(), comparedByIdentity);
@@ -447,6 +451,7 @@ struct Control::Private {
   TypeSet<FunctionType> functionTypes;
   TypeSet<MemberObjectPointerType> memberObjectPointerTypes;
   TypeSet<MemberFunctionPointerType> memberFunctionPointerTypes;
+  TypeSet<BlockPointerType> blockPointerTypes;
   TypeSet<TypeParameterType> typeParameterTypes;
   TypeSet<TemplateTypeParameterType> templateTypeParameterTypes;
   std::map<const TemplateTypeParameterType*,
@@ -1027,6 +1032,11 @@ auto Control::getMemberFunctionPointerType(const Type* classType,
                     functionType);
 }
 
+auto Control::getBlockPointerType(const FunctionType* functionType)
+    -> const BlockPointerType* {
+  return internType(d->typeArena, d->blockPointerTypes, functionType);
+}
+
 auto Control::getDependentType() -> const TypeParameterType* {
   return getTypeParameterType(-1, -1, false);
 }
@@ -1299,6 +1309,13 @@ auto Control::newOverloadSetSymbol(ScopeSymbol* enclosingScope,
 auto Control::newFunctionSymbol(ScopeSymbol* enclosingScope, SourceLocation loc)
     -> FunctionSymbol* {
   auto symbol = d->newSymbol<FunctionSymbol>(enclosingScope);
+  symbol->setLocation(loc);
+  return symbol;
+}
+
+auto Control::newBlockLiteralSymbol(ScopeSymbol* enclosingScope,
+                                    SourceLocation loc) -> BlockLiteralSymbol* {
+  auto symbol = d->newSymbol<BlockLiteralSymbol>(enclosingScope);
   symbol->setLocation(loc);
   return symbol;
 }

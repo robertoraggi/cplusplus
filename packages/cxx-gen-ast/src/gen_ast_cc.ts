@@ -319,6 +319,8 @@ auto to_string(ImplicitCastKind implicitCastKind) -> std::string_view {
       return "temporary-materialization-conversion";
     case ImplicitCastKind::kUserDefinedConversion:
       return "user-defined-conversion";
+    case ImplicitCastKind::kBlockPointerConversion:
+      return "block-pointer-conversion";
     default:
       cxx_runtime_error("Invalid implicit cast kind");
   }  // switch

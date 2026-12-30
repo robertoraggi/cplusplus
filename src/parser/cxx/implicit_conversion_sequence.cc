@@ -133,8 +133,8 @@ using ReferenceBinding = ImplicitConversionSequence::ReferenceBinding;
   if (!target || target->kind() != TypeKind::kBool) return false;
 
   auto source = decayedSourceType(traits, seq);
-  return traits.is_pointer(source) || traits.is_member_pointer(source) ||
-         traits.is_null_pointer(source);
+  if (traits.is_pointer(source) || traits.is_block_pointer(source)) return true;
+  return traits.is_member_pointer(source) || traits.is_null_pointer(source);
 }
 
 [[nodiscard]] auto pointeeClass(TypeTraits& traits, const Type* type)

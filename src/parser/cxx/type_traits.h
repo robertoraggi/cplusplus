@@ -78,6 +78,9 @@ class TypeTraits {
   [[nodiscard]] auto is_function(const Type* type) const -> bool;
   [[nodiscard]] auto is_pointer(const Type* type) const -> bool;
   [[nodiscard]] auto is_object_pointer(const Type* type) const -> bool;
+  [[nodiscard]] auto is_block_pointer(const Type* type) const -> bool;
+  [[nodiscard]] auto is_block_pointer_convertible(const Type* from,
+                                                  const Type* to) const -> bool;
   [[nodiscard]] auto overload_set_operand(const Type* type) const
       -> OverloadSetOperand;
   [[nodiscard]] auto is_vector(const Type* type) const -> bool;

@@ -77,6 +77,7 @@ using ExceptionSpecification = std::variant<bool, ExpressionAST*>;
   V(ScopedEnum)                          \
   V(MemberObjectPointer)                 \
   V(MemberFunctionPointer)               \
+  V(BlockPointer)                        \
   V(Namespace)                           \
   V(TypeParameter)                       \
   V(TemplateTypeParameter)               \

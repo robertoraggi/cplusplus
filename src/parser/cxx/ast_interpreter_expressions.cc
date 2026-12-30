@@ -768,6 +768,8 @@ struct ASTInterpreter::ExpressionVisitor {
   [[nodiscard]] auto operator()(IdExpressionAST* ast) -> ExpressionResult;
 
   [[nodiscard]] auto operator()(LambdaExpressionAST* ast) -> ExpressionResult;
+  [[nodiscard]] auto operator()(BlockLiteralExpressionAST* ast)
+      -> ExpressionResult;
 
   [[nodiscard]] auto operator()(FoldExpressionAST* ast) -> ExpressionResult;
 
@@ -3360,6 +3362,15 @@ auto ASTInterpreter::ExpressionVisitor::constantVariable(Symbol* symbol)
   return var;
 }
 
+auto ASTInterpreter::ExpressionVisitor::operator()(
+    BlockLiteralExpressionAST* ast) -> ExpressionResult {
+  auto symbol = ast->symbol;
+  if (!symbol || !ast->type) return std::nullopt;
+  if (!symbol->capturedEntities().empty() || symbol->capturesThis())
+    return std::nullopt;
+  return ConstValue{std::make_shared<ConstAddress>(symbol)};
+}
+
 auto ASTInterpreter::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
     -> ExpressionResult {
   auto classType = type_cast<ClassType>(ast->type);
@@ -4923,6 +4934,12 @@ auto ASTInterpreter::ExpressionVisitor::operator()(BinaryExpressionAST* ast)
       if (!field || !selected.object) return std::nullopt;
       return interp.memberValue(selected.object, field);
     }
+
+    case TokenKind::T_EQUAL_EQUAL:
+    case TokenKind::T_EXCLAIM_EQUAL:
+      if (interp.traits.is_block_pointer(ast->leftExpression->type))
+        return std::nullopt;
+      break;
 
     default:
       break;

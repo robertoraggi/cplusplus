@@ -120,6 +120,8 @@ class CLI {
 
   [[nodiscard]] auto exceptionsEnabled(bool defaults = true) const -> bool;
 
+  [[nodiscard]] auto blocksEnabled(bool defaults) const -> bool;
+
   [[nodiscard]] auto experimentalSCFEnabled(bool defaults = false) const
       -> bool;
 

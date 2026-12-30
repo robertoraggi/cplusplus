@@ -1497,6 +1497,35 @@ void ASTPrinter::visit(LambdaExpressionAST* ast) {
   accept(ast->statement, "statement");
 }
 
+void ASTPrinter::visit(BlockLiteralExpressionAST* ast) {
+  out_ = std::format_to(out_, "{}", "block-literal-expression");
+  if (ast->type) {
+    out_ = std::format_to(out_, " [{} {}]", to_string(ast->valueCategory),
+                          formatType(ast->type));
+  }
+  out_ = std::format_to(out_, "{}", "\n");
+  if (ast->typeSpecifierList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "type-specifier-list");
+    for (auto node : ListView{ast->typeSpecifierList}) {
+      accept(node);
+    }
+    --indent_;
+  }
+  accept(ast->declarator, "declarator");
+  if (ast->attributeList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "attribute-list");
+    for (auto node : ListView{ast->attributeList}) {
+      accept(node);
+    }
+    --indent_;
+  }
+  accept(ast->statement, "statement");
+}
+
 void ASTPrinter::visit(FoldExpressionAST* ast) {
   out_ = std::format_to(out_, "{}", "fold-expression");
   if (ast->type) {
@@ -2843,6 +2872,28 @@ void ASTPrinter::visit(ReferenceOperatorAST* ast) {
 void ASTPrinter::visit(PtrToMemberOperatorAST* ast) {
   out_ = std::format_to(out_, "{}\n", "ptr-to-member-operator");
   accept(ast->nestedNameSpecifier, "nested-name-specifier");
+  if (ast->attributeList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "attribute-list");
+    for (auto node : ListView{ast->attributeList}) {
+      accept(node);
+    }
+    --indent_;
+  }
+  if (ast->cvQualifierList) {
+    ++indent_;
+    out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);
+    out_ = std::format_to(out_, "{}\n", "cv-qualifier-list");
+    for (auto node : ListView{ast->cvQualifierList}) {
+      accept(node);
+    }
+    --indent_;
+  }
+}
+
+void ASTPrinter::visit(BlockPointerOperatorAST* ast) {
+  out_ = std::format_to(out_, "{}\n", "block-pointer-operator");
   if (ast->attributeList) {
     ++indent_;
     out_ = std::format_to(out_, "{:{}}", "", indent_ * 2);

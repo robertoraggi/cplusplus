@@ -982,7 +982,8 @@ const DefaultInitializerExpressionASTSlotBase =
 const NestedExpressionASTSlotBase = DefaultInitializerExpressionASTSlotBase + 2;
 const IdExpressionASTSlotBase = NestedExpressionASTSlotBase + 3;
 const LambdaExpressionASTSlotBase = IdExpressionASTSlotBase + 5;
-const FoldExpressionASTSlotBase = LambdaExpressionASTSlotBase + 22;
+const BlockLiteralExpressionASTSlotBase = LambdaExpressionASTSlotBase + 22;
+const FoldExpressionASTSlotBase = BlockLiteralExpressionASTSlotBase + 6;
 const RightFoldExpressionASTSlotBase = FoldExpressionASTSlotBase + 9;
 const LeftFoldExpressionASTSlotBase = RightFoldExpressionASTSlotBase + 6;
 const RequiresExpressionASTSlotBase = LeftFoldExpressionASTSlotBase + 6;
@@ -1107,7 +1108,8 @@ const SplicerTypeSpecifierASTSlotBase = TypenameSpecifierASTSlotBase + 6;
 const PointerOperatorASTSlotBase = SplicerTypeSpecifierASTSlotBase + 2;
 const ReferenceOperatorASTSlotBase = PointerOperatorASTSlotBase + 3;
 const PtrToMemberOperatorASTSlotBase = ReferenceOperatorASTSlotBase + 5;
-const BitfieldDeclaratorASTSlotBase = PtrToMemberOperatorASTSlotBase + 4;
+const BlockPointerOperatorASTSlotBase = PtrToMemberOperatorASTSlotBase + 4;
+const BitfieldDeclaratorASTSlotBase = BlockPointerOperatorASTSlotBase + 3;
 const ParameterPackASTSlotBase = BitfieldDeclaratorASTSlotBase + 5;
 const IdDeclaratorASTSlotBase = ParameterPackASTSlotBase + 2;
 const NestedDeclaratorASTSlotBase = IdDeclaratorASTSlotBase + 5;
@@ -1185,7 +1187,7 @@ const LiteralOperatorIdSlotBase = DestructorIdSlotBase + 1;
 const ConversionFunctionIdSlotBase = LiteralOperatorIdSlotBase + 1;
 const TemplateIdSlotBase = ConversionFunctionIdSlotBase + 1;
 const SymbolSlotBase = 0;
-const ScopeSymbolSlotBase = SymbolSlotBase + 59;
+const ScopeSymbolSlotBase = SymbolSlotBase + 60;
 const NamespaceSymbolSlotBase = ScopeSymbolSlotBase + 5;
 const ConceptSymbolSlotBase = NamespaceSymbolSlotBase + 4;
 const DeductionGuideSymbolSlotBase = ConceptSymbolSlotBase + 11;
@@ -1197,7 +1199,8 @@ const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
 const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 84;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
-const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
+const BlockLiteralSymbolSlotBase = LambdaSymbolSlotBase + 13;
+const FunctionParametersSymbolSlotBase = BlockLiteralSymbolSlotBase + 4;
 const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 2;
 const BlockSymbolSlotBase = TemplateParametersSymbolSlotBase + 1;
 const TypeAliasSymbolSlotBase = BlockSymbolSlotBase + 2;
@@ -1227,7 +1230,8 @@ const EnumTypeSlotBase = ClassTypeSlotBase + 4;
 const ScopedEnumTypeSlotBase = EnumTypeSlotBase + 2;
 const MemberObjectPointerTypeSlotBase = ScopedEnumTypeSlotBase + 2;
 const MemberFunctionPointerTypeSlotBase = MemberObjectPointerTypeSlotBase + 2;
-const NamespaceTypeSlotBase = MemberFunctionPointerTypeSlotBase + 2;
+const BlockPointerTypeSlotBase = MemberFunctionPointerTypeSlotBase + 2;
+const NamespaceTypeSlotBase = BlockPointerTypeSlotBase + 1;
 const TypeParameterTypeSlotBase = NamespaceTypeSlotBase + 1;
 const TemplateTypeParameterTypeSlotBase = TypeParameterTypeSlotBase + 3;
 const TemplateTypeParameterSpecializationTypeSlotBase =
@@ -4831,6 +4835,47 @@ export class LambdaExpressionAST extends ExpressionAST {
   }
 }
 /** @category AST Nodes */
+export class BlockLiteralExpressionAST extends ExpressionAST {
+  get caretToken(): Token | undefined {
+    return Token.from(
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get typeSpecifierList(): Iterable<SpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 1),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
+  get declarator(): DeclaratorAST | undefined {
+    return astOf(
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 2),
+      this.modelOwner,
+    );
+  }
+  get attributeList(): Iterable<AttributeSpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 3),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
+  get statement(): CompoundStatementAST | undefined {
+    return astOf(
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 4),
+      this.modelOwner,
+    );
+  }
+  get symbol(): BlockLiteralSymbol | undefined {
+    return symbolOf(
+      cxx.readAST(this.handle, BlockLiteralExpressionASTSlotBase + 5),
+      this.modelOwner,
+    );
+  }
+}
+/** @category AST Nodes */
 export class FoldExpressionAST extends ExpressionAST {
   get lparenToken(): Token | undefined {
     return Token.from(
@@ -7728,6 +7773,29 @@ export class PtrToMemberOperatorAST extends PtrOperatorAST {
   }
 }
 /** @category AST Nodes */
+export class BlockPointerOperatorAST extends PtrOperatorAST {
+  get caretToken(): Token | undefined {
+    return Token.from(
+      cxx.readAST(this.handle, BlockPointerOperatorASTSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get attributeList(): Iterable<AttributeSpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, BlockPointerOperatorASTSlotBase + 1),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
+  get cvQualifierList(): Iterable<SpecifierAST | undefined> {
+    return listOf(
+      this.modelOwner,
+      cxx.readAST(this.handle, BlockPointerOperatorASTSlotBase + 2),
+      (item: any) => astOf(item, this.modelOwner),
+    );
+  }
+}
+/** @category AST Nodes */
 export class BitfieldDeclaratorAST extends CoreDeclaratorAST {
   get unqualifiedId(): NameIdAST | undefined {
     return astOf(
@@ -9510,50 +9578,53 @@ export abstract class Symbol extends ModelObject {
   get isLambda(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 43) !== 0;
   }
-  get isTypeParameter(): boolean {
+  get isBlockLiteral(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 44) !== 0;
   }
-  get isNonTypeParameter(): boolean {
+  get isTypeParameter(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 45) !== 0;
   }
-  get isTemplateTypeParameter(): boolean {
+  get isNonTypeParameter(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 46) !== 0;
   }
-  get isConstraintTypeParameter(): boolean {
+  get isTemplateTypeParameter(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 47) !== 0;
   }
-  get isOverloadSet(): boolean {
+  get isConstraintTypeParameter(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 48) !== 0;
   }
-  get isBaseClass(): boolean {
+  get isOverloadSet(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 49) !== 0;
   }
-  get isInjectedClassName(): boolean {
+  get isBaseClass(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 50) !== 0;
   }
-  get isUnresolved(): boolean {
+  get isInjectedClassName(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 51) !== 0;
   }
-  get isUsingDeclaration(): boolean {
+  get isUnresolved(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 52) !== 0;
   }
-  get isClassOrNamespace(): boolean {
+  get isUsingDeclaration(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 53) !== 0;
   }
-  get isNamespaceName(): boolean {
+  get isClassOrNamespace(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 54) !== 0;
   }
-  get isEnumOrScopedEnum(): boolean {
+  get isNamespaceName(): boolean {
     return cxx.readSymbol(this.handle, SymbolSlotBase + 55) !== 0;
   }
+  get isEnumOrScopedEnum(): boolean {
+    return cxx.readSymbol(this.handle, SymbolSlotBase + 56) !== 0;
+  }
   get internalId(): number {
-    return cxx.readSymbol(this.handle, SymbolSlotBase + 56);
+    return cxx.readSymbol(this.handle, SymbolSlotBase + 57);
   }
   get text(): string {
-    return cxx.readSymbolString(this.handle, SymbolSlotBase + 57) as string;
+    return cxx.readSymbolString(this.handle, SymbolSlotBase + 58) as string;
   }
   get isType(): boolean {
-    return cxx.readSymbol(this.handle, SymbolSlotBase + 58) !== 0;
+    return cxx.readSymbol(this.handle, SymbolSlotBase + 59) !== 0;
   }
 }
 /** @category Symbols */
@@ -10768,38 +10839,58 @@ export class LambdaSymbol extends ScopeSymbol {
       this.modelOwner,
     );
   }
-  get enclosingLambda(): LambdaSymbol | undefined {
+  get containingFunction(): FunctionSymbol | undefined {
     return symbolOf(
       cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 8),
       this.modelOwner,
     );
   }
-  get containingFunction(): FunctionSymbol | undefined {
-    return symbolOf(
-      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 9),
-      this.modelOwner,
-    );
-  }
   get thisType(): Type | undefined {
     return typeOf(
-      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 10),
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 9),
       this.modelOwner,
     );
   }
   get initializerOwner(): Symbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 11),
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 10),
       this.modelOwner,
     );
   }
   get manglingContext(): Symbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 12),
+      cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 11),
       this.modelOwner,
     );
   }
   get isThisOdrUsable(): boolean {
-    return cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 13) !== 0;
+    return cxx.readSymbol(this.handle, LambdaSymbolSlotBase + 12) !== 0;
+  }
+}
+/** @category Symbols */
+export class BlockLiteralSymbol extends ScopeSymbol {
+  get declaration(): BlockLiteralExpressionAST | undefined {
+    return astOf(
+      cxx.readSymbol(this.handle, BlockLiteralSymbolSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+  get functionParameters(): FunctionParametersSymbol | undefined {
+    return symbolOf(
+      cxx.readSymbol(this.handle, BlockLiteralSymbolSlotBase + 1),
+      this.modelOwner,
+    );
+  }
+  get capturedEntities(): Iterable<Symbol | undefined> {
+    return symbolItems(
+      this.modelOwner,
+      this.handle,
+      BlockLiteralSymbolSlotBase + 2,
+      (item: any) => symbolOf(item, this.modelOwner),
+    );
+  }
+  get capturesThis(): boolean {
+    return cxx.readSymbol(this.handle, BlockLiteralSymbolSlotBase + 3) !== 0;
   }
 }
 /** @category Symbols */
@@ -11748,6 +11839,15 @@ export class MemberFunctionPointerType extends Type {
   }
 }
 /** @category Types */
+export class BlockPointerType extends Type {
+  get functionType(): FunctionType | undefined {
+    return typeOf(
+      cxx.readType(this.handle, BlockPointerTypeSlotBase + 0),
+      this.modelOwner,
+    );
+  }
+}
+/** @category Types */
 export class NamespaceType extends Type {
   get symbol(): NamespaceSymbol | undefined {
     return symbolOf(
@@ -12084,6 +12184,7 @@ export type ASTKind =
   | "NestedExpression"
   | "IdExpression"
   | "LambdaExpression"
+  | "BlockLiteralExpression"
   | "FoldExpression"
   | "RightFoldExpression"
   | "LeftFoldExpression"
@@ -12192,6 +12293,7 @@ export type ASTKind =
   | "PointerOperator"
   | "ReferenceOperator"
   | "PtrToMemberOperator"
+  | "BlockPointerOperator"
   | "BitfieldDeclarator"
   | "ParameterPack"
   | "IdDeclarator"
@@ -12337,166 +12439,168 @@ const astKindNames: Record<number, ASTKind> = {
   89: "NestedExpression",
   90: "IdExpression",
   91: "LambdaExpression",
-  92: "FoldExpression",
-  93: "RightFoldExpression",
-  94: "LeftFoldExpression",
-  95: "RequiresExpression",
-  96: "VaArgExpression",
-  97: "SubscriptExpression",
-  98: "CallExpression",
-  99: "TypeConstruction",
-  100: "BracedTypeConstruction",
-  101: "SpliceMemberExpression",
-  102: "MemberExpression",
-  103: "PostIncrExpression",
-  104: "CppCastExpression",
-  105: "BuiltinBitCastExpression",
-  106: "BuiltinConvertVectorExpression",
-  107: "BuiltinOffsetofExpression",
-  108: "TypeidExpression",
-  109: "TypeidOfTypeExpression",
-  110: "SpliceExpression",
-  111: "GlobalScopeReflectExpression",
-  112: "NamespaceReflectExpression",
-  113: "TypeIdReflectExpression",
-  114: "ReflectExpression",
-  115: "LabelAddressExpression",
-  116: "UnaryExpression",
-  117: "AwaitExpression",
-  118: "SizeofExpression",
-  119: "SizeofTypeExpression",
-  120: "SizeofPackExpression",
-  121: "AlignofTypeExpression",
-  122: "AlignofExpression",
-  123: "NoexceptExpression",
-  124: "NewExpression",
-  125: "DeleteExpression",
-  126: "CastExpression",
-  127: "ImplicitCastExpression",
-  128: "ConstExpression",
-  129: "BinaryExpression",
-  130: "ConditionalExpression",
-  131: "YieldExpression",
-  132: "ThrowExpression",
-  133: "AssignmentExpression",
-  134: "TargetExpression",
-  135: "RightExpression",
-  136: "CompoundAssignmentExpression",
-  137: "PackExpansionExpression",
-  138: "DesignatedInitializerClause",
-  139: "TypeTraitExpression",
-  140: "ConditionExpression",
-  141: "EqualInitializer",
-  142: "BracedInitList",
-  143: "ParenInitializer",
-  144: "ThreeWayComparisonExpression",
-  145: "DefaultGenericAssociation",
-  146: "TypeGenericAssociation",
-  147: "DotDesignator",
-  148: "SubscriptDesignator",
-  149: "TemplateTypeParameter",
-  150: "NonTypeTemplateParameter",
-  151: "TypenameTypeParameter",
-  152: "ConstraintTypeParameter",
-  153: "TypedefSpecifier",
-  154: "FriendSpecifier",
-  155: "ConstevalSpecifier",
-  156: "ConstinitSpecifier",
-  157: "ConstexprSpecifier",
-  158: "InlineSpecifier",
-  159: "NoreturnSpecifier",
-  160: "StaticSpecifier",
-  161: "ExternSpecifier",
-  162: "RegisterSpecifier",
-  163: "ThreadLocalSpecifier",
-  164: "ThreadSpecifier",
-  165: "MutableSpecifier",
-  166: "VirtualSpecifier",
-  167: "ExplicitSpecifier",
-  168: "AutoTypeSpecifier",
-  169: "VoidTypeSpecifier",
-  170: "SizeTypeSpecifier",
-  171: "SignTypeSpecifier",
-  172: "BuiltinTypeSpecifier",
-  173: "UnaryBuiltinTypeSpecifier",
-  174: "BinaryBuiltinTypeSpecifier",
-  175: "IntegralTypeSpecifier",
-  176: "FloatingPointTypeSpecifier",
-  177: "ComplexTypeSpecifier",
-  178: "NamedTypeSpecifier",
-  179: "AtomicTypeSpecifier",
-  180: "BitIntTypeSpecifier",
-  181: "UnderlyingTypeSpecifier",
-  182: "PackIndexTypeSpecifier",
-  183: "ElaboratedTypeSpecifier",
-  184: "DecltypeAutoSpecifier",
-  185: "DecltypeSpecifier",
-  186: "PlaceholderTypeSpecifier",
-  187: "ConstQualifier",
-  188: "VolatileQualifier",
-  189: "AtomicQualifier",
-  190: "RestrictQualifier",
-  191: "NullabilityQualifier",
-  192: "OpaqueEnumSpecifier",
-  193: "EnumSpecifier",
-  194: "ClassSpecifier",
-  195: "TypenameSpecifier",
-  196: "SplicerTypeSpecifier",
-  197: "PointerOperator",
-  198: "ReferenceOperator",
-  199: "PtrToMemberOperator",
-  200: "BitfieldDeclarator",
-  201: "ParameterPack",
-  202: "IdDeclarator",
-  203: "NestedDeclarator",
-  204: "FunctionDeclaratorChunk",
-  205: "ArrayDeclaratorChunk",
-  206: "NameId",
-  207: "DestructorId",
-  208: "DecltypeId",
-  209: "PackIndexId",
-  210: "OperatorFunctionId",
-  211: "LiteralOperatorId",
-  212: "ConversionFunctionId",
-  213: "SimpleTemplateId",
-  214: "LiteralOperatorTemplateId",
-  215: "OperatorFunctionTemplateId",
-  216: "GlobalNestedNameSpecifier",
-  217: "SimpleNestedNameSpecifier",
-  218: "DecltypeNestedNameSpecifier",
-  219: "PackIndexNestedNameSpecifier",
-  220: "TemplateNestedNameSpecifier",
-  221: "DefaultFunctionBody",
-  222: "CompoundStatementFunctionBody",
-  223: "TryStatementFunctionBody",
-  224: "DeleteFunctionBody",
-  225: "TypeTemplateArgument",
-  226: "ExpressionTemplateArgument",
-  227: "ThrowExceptionSpecifier",
-  228: "NoexceptSpecifier",
-  229: "SimpleRequirement",
-  230: "CompoundRequirement",
-  231: "TypeRequirement",
-  232: "NestedRequirement",
-  233: "NewParenInitializer",
-  234: "NewBracedInitializer",
-  235: "ParenMemInitializer",
-  236: "BracedMemInitializer",
-  237: "ThisLambdaCapture",
-  238: "DerefThisLambdaCapture",
-  239: "SimpleLambdaCapture",
-  240: "RefLambdaCapture",
-  241: "RefInitLambdaCapture",
-  242: "InitLambdaCapture",
-  243: "EllipsisExceptionDeclaration",
-  244: "TypeExceptionDeclaration",
-  245: "CxxAttribute",
-  246: "GccAttribute",
-  247: "AlignasAttribute",
-  248: "AlignasTypeAttribute",
-  249: "AsmAttribute",
-  250: "ScopedAttributeToken",
-  251: "SimpleAttributeToken",
+  92: "BlockLiteralExpression",
+  93: "FoldExpression",
+  94: "RightFoldExpression",
+  95: "LeftFoldExpression",
+  96: "RequiresExpression",
+  97: "VaArgExpression",
+  98: "SubscriptExpression",
+  99: "CallExpression",
+  100: "TypeConstruction",
+  101: "BracedTypeConstruction",
+  102: "SpliceMemberExpression",
+  103: "MemberExpression",
+  104: "PostIncrExpression",
+  105: "CppCastExpression",
+  106: "BuiltinBitCastExpression",
+  107: "BuiltinConvertVectorExpression",
+  108: "BuiltinOffsetofExpression",
+  109: "TypeidExpression",
+  110: "TypeidOfTypeExpression",
+  111: "SpliceExpression",
+  112: "GlobalScopeReflectExpression",
+  113: "NamespaceReflectExpression",
+  114: "TypeIdReflectExpression",
+  115: "ReflectExpression",
+  116: "LabelAddressExpression",
+  117: "UnaryExpression",
+  118: "AwaitExpression",
+  119: "SizeofExpression",
+  120: "SizeofTypeExpression",
+  121: "SizeofPackExpression",
+  122: "AlignofTypeExpression",
+  123: "AlignofExpression",
+  124: "NoexceptExpression",
+  125: "NewExpression",
+  126: "DeleteExpression",
+  127: "CastExpression",
+  128: "ImplicitCastExpression",
+  129: "ConstExpression",
+  130: "BinaryExpression",
+  131: "ConditionalExpression",
+  132: "YieldExpression",
+  133: "ThrowExpression",
+  134: "AssignmentExpression",
+  135: "TargetExpression",
+  136: "RightExpression",
+  137: "CompoundAssignmentExpression",
+  138: "PackExpansionExpression",
+  139: "DesignatedInitializerClause",
+  140: "TypeTraitExpression",
+  141: "ConditionExpression",
+  142: "EqualInitializer",
+  143: "BracedInitList",
+  144: "ParenInitializer",
+  145: "ThreeWayComparisonExpression",
+  146: "DefaultGenericAssociation",
+  147: "TypeGenericAssociation",
+  148: "DotDesignator",
+  149: "SubscriptDesignator",
+  150: "TemplateTypeParameter",
+  151: "NonTypeTemplateParameter",
+  152: "TypenameTypeParameter",
+  153: "ConstraintTypeParameter",
+  154: "TypedefSpecifier",
+  155: "FriendSpecifier",
+  156: "ConstevalSpecifier",
+  157: "ConstinitSpecifier",
+  158: "ConstexprSpecifier",
+  159: "InlineSpecifier",
+  160: "NoreturnSpecifier",
+  161: "StaticSpecifier",
+  162: "ExternSpecifier",
+  163: "RegisterSpecifier",
+  164: "ThreadLocalSpecifier",
+  165: "ThreadSpecifier",
+  166: "MutableSpecifier",
+  167: "VirtualSpecifier",
+  168: "ExplicitSpecifier",
+  169: "AutoTypeSpecifier",
+  170: "VoidTypeSpecifier",
+  171: "SizeTypeSpecifier",
+  172: "SignTypeSpecifier",
+  173: "BuiltinTypeSpecifier",
+  174: "UnaryBuiltinTypeSpecifier",
+  175: "BinaryBuiltinTypeSpecifier",
+  176: "IntegralTypeSpecifier",
+  177: "FloatingPointTypeSpecifier",
+  178: "ComplexTypeSpecifier",
+  179: "NamedTypeSpecifier",
+  180: "AtomicTypeSpecifier",
+  181: "BitIntTypeSpecifier",
+  182: "UnderlyingTypeSpecifier",
+  183: "PackIndexTypeSpecifier",
+  184: "ElaboratedTypeSpecifier",
+  185: "DecltypeAutoSpecifier",
+  186: "DecltypeSpecifier",
+  187: "PlaceholderTypeSpecifier",
+  188: "ConstQualifier",
+  189: "VolatileQualifier",
+  190: "AtomicQualifier",
+  191: "RestrictQualifier",
+  192: "NullabilityQualifier",
+  193: "OpaqueEnumSpecifier",
+  194: "EnumSpecifier",
+  195: "ClassSpecifier",
+  196: "TypenameSpecifier",
+  197: "SplicerTypeSpecifier",
+  198: "PointerOperator",
+  199: "ReferenceOperator",
+  200: "PtrToMemberOperator",
+  201: "BlockPointerOperator",
+  202: "BitfieldDeclarator",
+  203: "ParameterPack",
+  204: "IdDeclarator",
+  205: "NestedDeclarator",
+  206: "FunctionDeclaratorChunk",
+  207: "ArrayDeclaratorChunk",
+  208: "NameId",
+  209: "DestructorId",
+  210: "DecltypeId",
+  211: "PackIndexId",
+  212: "OperatorFunctionId",
+  213: "LiteralOperatorId",
+  214: "ConversionFunctionId",
+  215: "SimpleTemplateId",
+  216: "LiteralOperatorTemplateId",
+  217: "OperatorFunctionTemplateId",
+  218: "GlobalNestedNameSpecifier",
+  219: "SimpleNestedNameSpecifier",
+  220: "DecltypeNestedNameSpecifier",
+  221: "PackIndexNestedNameSpecifier",
+  222: "TemplateNestedNameSpecifier",
+  223: "DefaultFunctionBody",
+  224: "CompoundStatementFunctionBody",
+  225: "TryStatementFunctionBody",
+  226: "DeleteFunctionBody",
+  227: "TypeTemplateArgument",
+  228: "ExpressionTemplateArgument",
+  229: "ThrowExceptionSpecifier",
+  230: "NoexceptSpecifier",
+  231: "SimpleRequirement",
+  232: "CompoundRequirement",
+  233: "TypeRequirement",
+  234: "NestedRequirement",
+  235: "NewParenInitializer",
+  236: "NewBracedInitializer",
+  237: "ParenMemInitializer",
+  238: "BracedMemInitializer",
+  239: "ThisLambdaCapture",
+  240: "DerefThisLambdaCapture",
+  241: "SimpleLambdaCapture",
+  242: "RefLambdaCapture",
+  243: "RefInitLambdaCapture",
+  244: "InitLambdaCapture",
+  245: "EllipsisExceptionDeclaration",
+  246: "TypeExceptionDeclaration",
+  247: "CxxAttribute",
+  248: "GccAttribute",
+  249: "AlignasAttribute",
+  250: "AlignasTypeAttribute",
+  251: "AsmAttribute",
+  252: "ScopedAttributeToken",
+  253: "SimpleAttributeToken",
 };
 /** @category Enumerations */
 export type SymbolKind =
@@ -12518,6 +12622,7 @@ export type SymbolKind =
   | "TemplateParameters"
   | "Block"
   | "Lambda"
+  | "BlockLiteral"
   | "TypeParameter"
   | "NonTypeParameter"
   | "TemplateTypeParameter"
@@ -12546,15 +12651,16 @@ const symbolKindNames: Record<number, SymbolKind> = {
   15: "TemplateParameters",
   16: "Block",
   17: "Lambda",
-  18: "TypeParameter",
-  19: "NonTypeParameter",
-  20: "TemplateTypeParameter",
-  21: "ConstraintTypeParameter",
-  22: "OverloadSet",
-  23: "BaseClass",
-  24: "InjectedClassName",
-  25: "Unresolved",
-  26: "UsingDeclaration",
+  18: "BlockLiteral",
+  19: "TypeParameter",
+  20: "NonTypeParameter",
+  21: "TemplateTypeParameter",
+  22: "ConstraintTypeParameter",
+  23: "OverloadSet",
+  24: "BaseClass",
+  25: "InjectedClassName",
+  26: "Unresolved",
+  27: "UsingDeclaration",
 };
 /** @category Enumerations */
 export type TypeKind =
@@ -12598,6 +12704,7 @@ export type TypeKind =
   | "ScopedEnum"
   | "MemberObjectPointer"
   | "MemberFunctionPointer"
+  | "BlockPointer"
   | "Namespace"
   | "TypeParameter"
   | "TemplateTypeParameter"
@@ -12661,28 +12768,29 @@ const typeKindNames: Record<number, TypeKind> = {
   37: "ScopedEnum",
   38: "MemberObjectPointer",
   39: "MemberFunctionPointer",
-  40: "Namespace",
-  41: "TypeParameter",
-  42: "TemplateTypeParameter",
-  43: "TemplateTypeParameterSpecialization",
-  44: "PackExpansion",
-  45: "Decltype",
-  46: "UnresolvedName",
-  47: "UnresolvedBoundedArray",
-  48: "UnresolvedUnderlying",
-  49: "UnresolvedPackIndex",
-  50: "UnresolvedBuiltin",
-  51: "OverloadSet",
-  52: "BuiltinVaList",
-  53: "BuiltinMetaInfo",
-  54: "BitInt",
-  55: "UnsignedBitInt",
-  56: "UnresolvedBitInt",
-  57: "Vector",
-  58: "UnresolvedVector",
-  59: "Complex",
-  60: "Atomic",
-  61: "Sve",
+  40: "BlockPointer",
+  41: "Namespace",
+  42: "TypeParameter",
+  43: "TemplateTypeParameter",
+  44: "TemplateTypeParameterSpecialization",
+  45: "PackExpansion",
+  46: "Decltype",
+  47: "UnresolvedName",
+  48: "UnresolvedBoundedArray",
+  49: "UnresolvedUnderlying",
+  50: "UnresolvedPackIndex",
+  51: "UnresolvedBuiltin",
+  52: "OverloadSet",
+  53: "BuiltinVaList",
+  54: "BuiltinMetaInfo",
+  55: "BitInt",
+  56: "UnsignedBitInt",
+  57: "UnresolvedBitInt",
+  58: "Vector",
+  59: "UnresolvedVector",
+  60: "Complex",
+  61: "Atomic",
+  62: "Sve",
 };
 /** @category Enumerations */
 export type NameKind =
@@ -12709,6 +12817,7 @@ export type AttributeKind =
   | "AlwaysInline"
   | "Asm"
   | "Assume"
+  | "Blocks"
   | "Buffer"
   | "Constructor"
   | "Deprecated"
@@ -12729,6 +12838,7 @@ export type AttributeKind =
   | "MaybeUnused"
   | "NoUniqueAddress"
   | "Nodiscard"
+  | "Noescape"
   | "Noinline"
   | "Noreturn"
   | "Nothrow"
@@ -12751,40 +12861,42 @@ const attributeKindNames: Record<number, AttributeKind> = {
   4: "AlwaysInline",
   5: "Asm",
   6: "Assume",
-  7: "Buffer",
-  8: "Constructor",
-  9: "Deprecated",
-  10: "Destructor",
-  11: "EnableIf",
-  12: "ExcludeFromExplicitInstantiation",
-  13: "ExportName",
-  14: "ExtVectorType",
-  15: "Fallthrough",
-  16: "GlobalId",
-  17: "GnuInline",
-  18: "ImportModule",
-  19: "ImportName",
-  20: "Indeterminate",
-  21: "Kernel",
-  22: "Likely",
-  23: "LocalId",
-  24: "MaybeUnused",
-  25: "NoUniqueAddress",
-  26: "Nodiscard",
-  27: "Noinline",
-  28: "Noreturn",
-  29: "Nothrow",
-  30: "Packed",
-  31: "Section",
-  32: "TrivialAbi",
-  33: "Unlikely",
-  34: "Used",
-  35: "UsingIfExists",
-  36: "VectorSize",
-  37: "WarnUnusedResult",
-  38: "Weak",
-  39: "WorkgroupId",
-  40: "WorkgroupSize",
+  7: "Blocks",
+  8: "Buffer",
+  9: "Constructor",
+  10: "Deprecated",
+  11: "Destructor",
+  12: "EnableIf",
+  13: "ExcludeFromExplicitInstantiation",
+  14: "ExportName",
+  15: "ExtVectorType",
+  16: "Fallthrough",
+  17: "GlobalId",
+  18: "GnuInline",
+  19: "ImportModule",
+  20: "ImportName",
+  21: "Indeterminate",
+  22: "Kernel",
+  23: "Likely",
+  24: "LocalId",
+  25: "MaybeUnused",
+  26: "NoUniqueAddress",
+  27: "Nodiscard",
+  28: "Noescape",
+  29: "Noinline",
+  30: "Noreturn",
+  31: "Nothrow",
+  32: "Packed",
+  33: "Section",
+  34: "TrivialAbi",
+  35: "Unlikely",
+  36: "Used",
+  37: "UsingIfExists",
+  38: "VectorSize",
+  39: "WarnUnusedResult",
+  40: "Weak",
+  41: "WorkgroupId",
+  42: "WorkgroupSize",
 };
 /** @category Enumerations */
 export type ValueCategory = "None" | "LValue" | "XValue" | "PrValue";
@@ -12821,7 +12933,8 @@ export type ImplicitCastKind =
   | "ComplexConversion"
   | "TemporaryMaterializationConversion"
   | "UserDefinedConversion"
-  | "AddressSpaceConversion";
+  | "AddressSpaceConversion"
+  | "BlockPointerConversion";
 const implicitCastKindNames: Record<number, ImplicitCastKind> = {
   0: "Identity",
   1: "LValueToRValueConversion",
@@ -12849,6 +12962,7 @@ const implicitCastKindNames: Record<number, ImplicitCastKind> = {
   23: "TemporaryMaterializationConversion",
   24: "UserDefinedConversion",
   25: "AddressSpaceConversion",
+  26: "BlockPointerConversion",
 };
 /** @category Enumerations */
 export type ConstantEvaluationKind =
@@ -14920,6 +15034,7 @@ const astConstructors: Record<
   NestedExpression: NestedExpressionAST,
   IdExpression: IdExpressionAST,
   LambdaExpression: LambdaExpressionAST,
+  BlockLiteralExpression: BlockLiteralExpressionAST,
   FoldExpression: FoldExpressionAST,
   RightFoldExpression: RightFoldExpressionAST,
   LeftFoldExpression: LeftFoldExpressionAST,
@@ -15028,6 +15143,7 @@ const astConstructors: Record<
   PointerOperator: PointerOperatorAST,
   ReferenceOperator: ReferenceOperatorAST,
   PtrToMemberOperator: PtrToMemberOperatorAST,
+  BlockPointerOperator: BlockPointerOperatorAST,
   BitfieldDeclarator: BitfieldDeclaratorAST,
   ParameterPack: ParameterPackAST,
   IdDeclarator: IdDeclaratorAST,
@@ -15097,6 +15213,7 @@ const symbolConstructors: Record<
   Function: FunctionSymbol,
   OverloadSet: OverloadSetSymbol,
   Lambda: LambdaSymbol,
+  BlockLiteral: BlockLiteralSymbol,
   FunctionParameters: FunctionParametersSymbol,
   TemplateParameters: TemplateParametersSymbol,
   Block: BlockSymbol,
@@ -15160,6 +15277,7 @@ const typeConstructors: Record<
   ScopedEnum: ScopedEnumType,
   MemberObjectPointer: MemberObjectPointerType,
   MemberFunctionPointer: MemberFunctionPointerType,
+  BlockPointer: BlockPointerType,
   Namespace: NamespaceType,
   TypeParameter: TypeParameterType,
   TemplateTypeParameter: TemplateTypeParameterType,
@@ -15523,6 +15641,12 @@ const childSlots: Partial<
     [LambdaExpressionASTSlotBase + 17, false, "requiresClause"],
     [LambdaExpressionASTSlotBase + 18, false, "statement"],
   ],
+  BlockLiteralExpression: [
+    [BlockLiteralExpressionASTSlotBase + 1, true, "typeSpecifierList"],
+    [BlockLiteralExpressionASTSlotBase + 2, false, "declarator"],
+    [BlockLiteralExpressionASTSlotBase + 3, true, "attributeList"],
+    [BlockLiteralExpressionASTSlotBase + 4, false, "statement"],
+  ],
   FoldExpression: [
     [FoldExpressionASTSlotBase + 1, false, "leftExpression"],
     [FoldExpressionASTSlotBase + 5, false, "rightExpression"],
@@ -15795,6 +15919,10 @@ const childSlots: Partial<
     [PtrToMemberOperatorASTSlotBase + 0, false, "nestedNameSpecifier"],
     [PtrToMemberOperatorASTSlotBase + 2, true, "attributeList"],
     [PtrToMemberOperatorASTSlotBase + 3, true, "cvQualifierList"],
+  ],
+  BlockPointerOperator: [
+    [BlockPointerOperatorASTSlotBase + 1, true, "attributeList"],
+    [BlockPointerOperatorASTSlotBase + 2, true, "cvQualifierList"],
   ],
   BitfieldDeclarator: [
     [BitfieldDeclaratorASTSlotBase + 0, false, "unqualifiedId"],

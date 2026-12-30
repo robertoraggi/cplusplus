@@ -2125,11 +2125,6 @@ class LambdaSymbol final : public ScopeSymbol {
   }
   void setClosureType(ClassSymbol* closureType) { closureType_ = closureType; }
 
-  [[nodiscard]] auto enclosingLambda() const -> LambdaSymbol* {
-    return enclosingLambda_;
-  }
-  void setEnclosingLambda(LambdaSymbol* lambda) { enclosingLambda_ = lambda; }
-
   [[nodiscard]] auto containingFunction() const -> FunctionSymbol* {
     return containingFunction_;
   }
@@ -2153,7 +2148,6 @@ class LambdaSymbol final : public ScopeSymbol {
  private:
   ClassSymbol* closureType_ = nullptr;
   LambdaExpressionAST* declaration_ = nullptr;
-  LambdaSymbol* enclosingLambda_ = nullptr;
   FunctionSymbol* containingFunction_ = nullptr;
   const Type* thisType_ = nullptr;
   Symbol* initializerOwner_ = nullptr;
@@ -2170,6 +2164,40 @@ class LambdaSymbol final : public ScopeSymbol {
       std::uint32_t isThisOdrUsable_ : 1;
     };
   };
+};
+
+class BlockLiteralSymbol final : public ScopeSymbol {
+ public:
+  constexpr static auto Kind = SymbolKind::kBlockLiteral;
+
+  explicit BlockLiteralSymbol(ScopeSymbol* enclosingScope);
+  ~BlockLiteralSymbol() override;
+
+  [[nodiscard]] auto declaration() const -> BlockLiteralExpressionAST* {
+    return declaration_;
+  }
+  void setDeclaration(BlockLiteralExpressionAST* declaration) {
+    declaration_ = declaration;
+  }
+
+  [[nodiscard]] auto functionParameters() const -> FunctionParametersSymbol*;
+
+  [[nodiscard]] auto capturedEntities() const -> std::span<Symbol* const> {
+    return capturedEntities_;
+  }
+  [[nodiscard]] auto captures(Symbol* entity) const -> bool;
+  void addCapturedEntity(Symbol* entity);
+  void setCapturedEntities(std::vector<Symbol*> capturedEntities) {
+    capturedEntities_ = std::move(capturedEntities);
+  }
+
+  [[nodiscard]] auto capturesThis() const -> bool { return capturesThis_; }
+  void setCapturesThis(bool capturesThis) { capturesThis_ = capturesThis; }
+
+ private:
+  BlockLiteralExpressionAST* declaration_ = nullptr;
+  std::vector<Symbol*> capturedEntities_;
+  bool capturesThis_ = false;
 };
 
 class FunctionParametersSymbol final : public ScopeSymbol {

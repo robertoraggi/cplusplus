@@ -280,6 +280,10 @@ std::vector<CLIOptionDescr> options{
 
     {"-fno-rtti", "Disable run-time type information"},
 
+    {"-fblocks", "Enable block pointers and literals (the default on Darwin)"},
+
+    {"-fno-blocks", "Disable block pointers and literals"},
+
     {"-fPIC", "Generate position-independent code"},
 
     {"-fpic", "Generate position-independent code (small GOT)"},
@@ -524,6 +528,14 @@ auto CLI::exceptionsEnabled(bool defaults) const -> bool {
   });
   if (!flag) return defaults;
   return flag == "-fexceptions";
+}
+
+auto CLI::blocksEnabled(bool defaults) const -> bool {
+  auto flag = lastFlag([](std::string_view name) {
+    return name == "-fblocks" || name == "-fno-blocks";
+  });
+  if (!flag) return defaults;
+  return flag == "-fblocks";
 }
 
 auto CLI::stopsBeforeLink() const -> bool {

@@ -98,6 +98,10 @@ struct ContainsPlaceholderType {
     return (*this)(type->functionType());
   }
 
+  auto operator()(const BlockPointerType* type) const -> bool {
+    return (*this)(type->functionType());
+  }
+
   template <typename T>
   auto operator()(const T*) const -> bool {
     return false;

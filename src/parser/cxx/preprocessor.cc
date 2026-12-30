@@ -80,6 +80,7 @@ enum class FeatureCondition : std::uint8_t {
   kCxx,
   kCxxExceptions,
   kCxxRtti,
+  kBlocks,
   kAttribute,
 };
 
@@ -97,6 +98,7 @@ constexpr FeatureTest featureTests[] = {
      FeatureCondition::kNever, "deprecated"},
     {"attribute_ext_vector_type", FeatureCondition::kAttribute,
      FeatureCondition::kNever, "ext_vector_type"},
+    {"blocks", FeatureCondition::kBlocks},
     {"c_alignas", FeatureCondition::kC, FeatureCondition::kAlways},
     {"c_alignof", FeatureCondition::kC, FeatureCondition::kAlways},
     {"c_atomic", FeatureCondition::kC, FeatureCondition::kAlways},
@@ -804,6 +806,7 @@ struct Preprocessor::Private {
   TripleArch targetArch_ = TripleArch::kUnknown;
   bool exceptionsEnabled_ = true;
   bool rttiEnabled_ = true;
+  bool blocksEnabled_ = false;
   bool disableCurrentDirSearch_ = false;
   struct PendingConcatenation {
     std::string spelling;
@@ -960,6 +963,8 @@ struct Preprocessor::Private {
         return language_ == LanguageKind::kCXX && exceptionsEnabled_;
       case FeatureCondition::kCxxRtti:
         return language_ == LanguageKind::kCXX && rttiEnabled_;
+      case FeatureCondition::kBlocks:
+        return blocksEnabled_;
       case FeatureCondition::kAttribute:
         return supportsGnuAttribute(test.attribute, *control_->memoryLayout());
     }
@@ -4661,6 +4666,10 @@ void Preprocessor::setExceptionsEnabled(bool exceptionsEnabled) {
 
 void Preprocessor::setRttiEnabled(bool rttiEnabled) {
   d->rttiEnabled_ = rttiEnabled;
+}
+
+void Preprocessor::setBlocksEnabled(bool blocksEnabled) {
+  d->blocksEnabled_ = blocksEnabled;
 }
 
 auto Preprocessor::preprocessorDelegate() const -> PreprocessorDelegate* {

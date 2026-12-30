@@ -202,6 +202,9 @@ class [[nodiscard]] ASTRewriter {
   static void requireCompleteDefinitionTypes(TranslationUnit* unit,
                                              FunctionSymbol* function);
 
+  static void requireCompleteDefinitionTypes(TranslationUnit* unit,
+                                             BlockLiteralSymbol* block);
+
   static void requireDestructorOfType(TranslationUnit* unit, const Type* type);
 
   static void requireFunctionDefinition(TranslationUnit* unit,
@@ -307,7 +310,8 @@ class [[nodiscard]] ASTRewriter {
   static void requireCompleteDefinitionType(TranslationUnit* unit,
                                             std::string_view role,
                                             const Type* type,
-                                            SourceLocation location);
+                                            SourceLocation location,
+                                            std::string_view definitionKind);
 
   [[nodiscard]] auto instantiateSeparately(ExpressionAST* pattern,
                                            Symbol* owner,

@@ -101,6 +101,7 @@ struct Codegen::DebugScopeVisitor {
     auto parentScope = gen.getOrCreateDebugScope(parent);
     if (symbol_cast<FunctionParametersSymbol>(parent)) return parentScope;
     if (symbol_cast<FunctionSymbol>(parent)) return parentScope;
+    if (symbol_cast<BlockLiteralSymbol>(parent)) return parentScope;
     if (!parentScope) return {};
     return gen.debugEmitter_->lexicalBlock(
         parentScope, gen.debugLocation(block->location()));
@@ -198,6 +199,21 @@ void Codegen::buildSubprogramAttr(FunctionSymbol* symbol,
                                    objectType),
        .location = location,
        .scopeLine = scopeLine});
+}
+
+void Codegen::buildBlockSubprogram(BlockLiteralSymbol* block,
+                                   ir::FunctionRef function) {
+  auto debug = debugEmitter();
+  if (!debug) return;
+  auto loc = block->declaration()->caretLoc;
+  auto location = debugLocation(loc);
+  debugScopes_[block] = debug->defineFunction(
+      function, loc,
+      {.name = functionName(function),
+       .type =
+           debugSubroutineType(type_cast<FunctionType>(block->type()), nullptr),
+       .location = location,
+       .scopeLine = location.line});
 }
 
 }  // namespace cxx

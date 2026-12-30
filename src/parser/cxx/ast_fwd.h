@@ -64,6 +64,7 @@ enum class ImplicitCastKind {
   kTemporaryMaterializationConversion,
   kUserDefinedConversion,
   kAddressSpaceConversion,
+  kBlockPointerConversion,
 };
 
 class AttributeSpecifierAST;
@@ -191,6 +192,7 @@ class DefaultInitializerExpressionAST;
 class NestedExpressionAST;
 class IdExpressionAST;
 class LambdaExpressionAST;
+class BlockLiteralExpressionAST;
 class FoldExpressionAST;
 class RightFoldExpressionAST;
 class LeftFoldExpressionAST;
@@ -309,6 +311,7 @@ class SplicerTypeSpecifierAST;
 class PointerOperatorAST;
 class ReferenceOperatorAST;
 class PtrToMemberOperatorAST;
+class BlockPointerOperatorAST;
 
 // CoreDeclaratorAST
 class BitfieldDeclaratorAST;

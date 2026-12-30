@@ -153,6 +153,7 @@ Toolchain::Toolchain(Preprocessor* preprocessor, Triple triple)
   preprocessor_->setTargetArch(triple_.arch());
   preprocessor_->setExceptionsEnabled(exceptionsEnabled_);
   preprocessor_->setRttiEnabled(rttiEnabled_);
+  preprocessor_->setBlocksEnabled(blocksEnabled_);
 }
 
 Toolchain::~Toolchain() = default;
@@ -191,6 +192,11 @@ void Toolchain::setExceptionsEnabled(bool exceptionsEnabled) {
 void Toolchain::setRttiEnabled(bool rttiEnabled) {
   rttiEnabled_ = rttiEnabled;
   if (preprocessor_) preprocessor_->setRttiEnabled(rttiEnabled);
+}
+
+void Toolchain::setBlocksEnabled(bool blocksEnabled) {
+  blocksEnabled_ = blocksEnabled;
+  if (preprocessor_) preprocessor_->setBlocksEnabled(blocksEnabled);
 }
 
 void Toolchain::setLanguageStandard(const LanguageStandard* languageStandard) {
@@ -492,6 +498,10 @@ void Toolchain::addCommonMacros() {
   defineMacro("__clang_patchlevel__", "5");
   defineMacro("__clang_version__", "\"23.1.5 \"");
   defineMacro("__llvm__", "1");
+  if (blocksEnabled()) {
+    defineMacro("__BLOCKS__", "1");
+    defineMacro("__block", "__attribute__((__blocks__(byref)))");
+  }
 }
 
 void Toolchain::addCommonC23Macros() {

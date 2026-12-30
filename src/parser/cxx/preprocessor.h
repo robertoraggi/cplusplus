@@ -78,6 +78,7 @@ class Preprocessor final : public SourceResolver {
 
   void setExceptionsEnabled(bool exceptionsEnabled);
   void setRttiEnabled(bool rttiEnabled);
+  void setBlocksEnabled(bool blocksEnabled);
 
   [[nodiscard]] auto preprocessorDelegate() const -> PreprocessorDelegate*;
 

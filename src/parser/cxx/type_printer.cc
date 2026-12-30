@@ -29,6 +29,7 @@
 #include <cxx/views/symbols.h>
 
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace cxx {
@@ -352,9 +353,8 @@ class TypePrinter {
       accept(alias_->type());
       return;
     }
-    auto ptrTy = type_cast<PointerType>(type->elementType());
-    if (ptrTy && (!alias_ || ptrTy != alias_->type())) {
-      std::string op = "*";
+    if (auto declarator = pointerDeclaratorOf(type->elementType())) {
+      std::string op{declarator->first};
 
       if (type->isConst()) {
         op += " const";
@@ -369,7 +369,7 @@ class TypePrinter {
       }
 
       ptrOps_ = op + ptrOps_;
-      accept(ptrTy->elementType());
+      accept(declarator->second);
 
       return;
     }
@@ -389,9 +389,25 @@ class TypePrinter {
     accept(type->elementType());
   }
 
+  [[nodiscard]] auto pointerDeclaratorOf(const Type* type) const
+      -> std::optional<std::pair<std::string_view, const Type*>> {
+    if (alias_ && type == alias_->type()) return std::nullopt;
+    if (auto pointer = type_cast<PointerType>(type))
+      return std::pair{std::string_view{"*"}, pointer->elementType()};
+    if (auto block = type_cast<BlockPointerType>(type))
+      return std::pair{std::string_view{"^"},
+                       static_cast<const Type*>(block->functionType())};
+    return std::nullopt;
+  }
+
   void operator()(const PointerType* type) {
     ptrOps_ = "*" + ptrOps_;
     accept(type->elementType());
+  }
+
+  void operator()(const BlockPointerType* type) {
+    ptrOps_ = "^" + ptrOps_;
+    accept(type->functionType());
   }
 
   void operator()(const LvalueReferenceType* type) {

@@ -77,6 +77,10 @@ class Toolchain {
 
   void setExceptionsEnabled(bool exceptionsEnabled);
 
+  [[nodiscard]] auto blocksEnabled() const -> bool { return blocksEnabled_; }
+
+  void setBlocksEnabled(bool blocksEnabled);
+
   [[nodiscard]] auto supportsPositionIndependence() const -> bool;
 
   [[nodiscard]] auto defaultPositionIndependence() const
@@ -182,5 +186,6 @@ class Toolchain {
   const LanguageStandard* languageStandard_ = nullptr;
   bool exceptionsEnabled_ = false;
   bool rttiEnabled_ = true;
+  bool blocksEnabled_ = false;
 };
 }  // namespace cxx

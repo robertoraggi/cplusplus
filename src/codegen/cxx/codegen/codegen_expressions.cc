@@ -149,6 +149,7 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   auto operator()(NestedExpressionAST* ast) -> ExpressionResult;
   auto operator()(IdExpressionAST* ast) -> ExpressionResult;
   auto operator()(LambdaExpressionAST* ast) -> ExpressionResult;
+  auto operator()(BlockLiteralExpressionAST* ast) -> ExpressionResult;
   auto operator()(FoldExpressionAST* ast) -> ExpressionResult;
   auto operator()(RightFoldExpressionAST* ast) -> ExpressionResult;
   auto operator()(LeftFoldExpressionAST* ast) -> ExpressionResult;
@@ -447,6 +448,8 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   auto emitMemberPointerAccess(BinaryExpressionAST* ast) -> ExpressionResult;
   auto emitMemberFunctionPointerCall(CallExpressionAST* ast,
                                      BinaryExpressionAST* access)
+      -> ExpressionResult;
+  auto emitBlockCall(CallExpressionAST* ast, const BlockPointerType* blockType)
       -> ExpressionResult;
   auto codegenBuiltinAssumeDereferenceable(CallExpressionAST* ast)
       -> ExpressionResult;
@@ -993,6 +996,19 @@ auto Codegen::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
   return {op};
 }
 
+auto Codegen::ExpressionVisitor::operator()(BlockLiteralExpressionAST* ast)
+    -> ExpressionResult {
+  auto block = ast->symbol;
+  if (!block->capturedEntities().empty() || block->capturesThis()) {
+    auto op =
+        gen.emitTodoExpr(ast->firstSourceLocation(), to_string(ast->kind()));
+    return {op};
+  }
+  return {gen.emitter_.addressOfSymbol(ast->caretLoc,
+                                       gen.convertType(ast->type),
+                                       gen.globalBlockLiteral(block))};
+}
+
 auto Codegen::ExpressionVisitor::operator()(FoldExpressionAST* ast)
     -> ExpressionResult {
   auto op =
@@ -1261,6 +1277,10 @@ auto Codegen::ExpressionVisitor::operator()(CallExpressionAST* ast)
       return emitBuiltinCall(ast, builtinKind);
     }
   }
+
+  if (auto blockType =
+          unqualified_cast<BlockPointerType>(ast->baseExpression->type))
+    return emitBlockCall(ast, blockType);
 
   if (auto access = ast_cast<BinaryExpressionAST>(func);
       access && !access->symbol &&
@@ -3821,6 +3841,7 @@ auto Codegen::ExpressionVisitor::emitPointerConversion(
     case ImplicitCastKind::kFunctionToPointerConversion:
     case ImplicitCastKind::kFunctionPointerConversion:
     case ImplicitCastKind::kQualificationConversion:
+    case ImplicitCastKind::kBlockPointerConversion:
       return expressionResult;
 
     case ImplicitCastKind::kPointerConversion: {
@@ -3870,7 +3891,9 @@ auto Codegen::ExpressionVisitor::emitPointerConversion(
         return {gen.emitter_.compareInt(loc, ir::IntPredicate::NotEqual, value,
                                         null)};
       }
-      if (!gen.traits.is_pointer(ast->expression->type)) break;
+      if (!gen.traits.is_pointer(ast->expression->type) &&
+          !gen.traits.is_block_pointer(ast->expression->type))
+        break;
       auto ptrIntTy = gen.emitter_.integerType(64);
       auto ptrInt =
           gen.emitter_.pointerToInt(loc, ptrIntTy, expressionResult.value);
@@ -4104,6 +4127,7 @@ auto Codegen::ExpressionVisitor::operator()(ImplicitCastExpressionAST* ast)
     case ImplicitCastKind::kArrayToPointerConversion:
     case ImplicitCastKind::kQualificationConversion:
     case ImplicitCastKind::kPointerConversion:
+    case ImplicitCastKind::kBlockPointerConversion:
       return emitPointerConversion(ast);
 
     case ImplicitCastKind::kAtomicToNonAtomic:
@@ -4838,7 +4862,8 @@ auto Codegen::ExpressionVisitor::emitBinaryComparisonOp(
     return emitBinaryComparisonOpFloat(loc, op, resultType, left, right);
   }
 
-  if (gen.traits.is_pointer(leftType)) {
+  if (gen.traits.is_pointer(leftType) ||
+      gen.traits.is_block_pointer(leftType)) {
     return emitBinaryComparisonOpPointer(loc, op, resultType, leftType, left,
                                          right);
   }
@@ -7092,6 +7117,34 @@ auto Codegen::ExpressionVisitor::emitMemberFunctionPointerCall(
                       objectArgument, std::move(callArguments),
                       gen.takeIndirectResultObject(ast, functionType),
                       calleeArgument);
+}
+
+auto Codegen::ExpressionVisitor::emitBlockCall(
+    CallExpressionAST* ast, const BlockPointerType* blockType)
+    -> ExpressionResult {
+  auto functionType = type_cast<FunctionType>(
+      gen.traits.remove_noexcept(blockType->functionType()));
+  auto loc = ast->firstSourceLocation();
+
+  auto literal = gen.expression(ast->baseExpression);
+  if (!literal.value) return {};
+
+  std::vector<ExpressionResult> callArguments;
+  for (auto node : ListView{ast->expressionList}) {
+    callArguments.push_back(gen.expression(node));
+  }
+
+  auto i8PtrType = gen.emitter_.pointerType(gen.emitter_.integerType(8));
+  auto invokeAddress =
+      gen.memberAddress(loc, literal.value, i8PtrType,
+                        std::to_underlying(BlockLiteralField::kInvoke));
+  auto invoke = gen.emitter_.load(loc, i8PtrType, invokeAddress,
+                                  static_cast<int>(gen.pointerSize()));
+
+  return gen.emitCall(ast->lparenLoc, functionType, nullptr, false,
+                      ExpressionResult{.value = literal.value},
+                      std::move(callArguments),
+                      gen.takeIndirectResultObject(ast, functionType), invoke);
 }
 
 auto Codegen::ExpressionVisitor::emitMemberFunctionPointerFormation(

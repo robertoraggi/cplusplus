@@ -96,7 +96,7 @@ class TypeChecker {
   void check_return_statement(ReturnStatementAST* ast,
                               bool isDiscarded = false);
 
-  void check_closing_brace(FunctionSymbol* function, SourceLocation location);
+  void check_closing_brace(ScopeSymbol* function, SourceLocation location);
 
   void treatMoveEligibleOperandAsRvalue(ExpressionAST* expr,
                                         bool isThrowOperand);

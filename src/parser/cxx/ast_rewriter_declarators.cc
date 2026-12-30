@@ -101,6 +101,9 @@ struct ASTRewriter::PtrOperatorVisitor : VisitorBase {
   [[nodiscard]] auto operator()(ReferenceOperatorAST* ast) -> PtrOperatorAST*;
 
   [[nodiscard]] auto operator()(PtrToMemberOperatorAST* ast) -> PtrOperatorAST*;
+
+  [[nodiscard]] auto operator()(BlockPointerOperatorAST* ast)
+      -> PtrOperatorAST*;
 };
 
 struct ASTRewriter::DesignatorVisitor : VisitorBase {
@@ -741,6 +744,20 @@ auto ASTRewriter::PtrOperatorVisitor::operator()(PtrToMemberOperatorAST* ast)
   copy->nestedNameSpecifier =
       rewrite.memberPointerClass(ast->nestedNameSpecifier);
   copy->starLoc = ast->starLoc;
+
+  copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
+
+  copy->cvQualifierList =
+      rewrite.rewriteList(ast->cvQualifierList, &ASTRewriter::specifier);
+
+  return copy;
+}
+
+auto ASTRewriter::PtrOperatorVisitor::operator()(BlockPointerOperatorAST* ast)
+    -> PtrOperatorAST* {
+  auto copy = BlockPointerOperatorAST::create(arena());
+
+  copy->caretLoc = ast->caretLoc;
 
   copy->attributeList = rewrite.attributeSpecifierList(ast->attributeList);
 

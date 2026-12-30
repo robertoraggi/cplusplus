@@ -142,6 +142,7 @@ class ASTPrinter : ASTVisitor {
   void visit(NestedExpressionAST* ast) override;
   void visit(IdExpressionAST* ast) override;
   void visit(LambdaExpressionAST* ast) override;
+  void visit(BlockLiteralExpressionAST* ast) override;
   void visit(FoldExpressionAST* ast) override;
   void visit(RightFoldExpressionAST* ast) override;
   void visit(LeftFoldExpressionAST* ast) override;
@@ -255,6 +256,7 @@ class ASTPrinter : ASTVisitor {
   void visit(PointerOperatorAST* ast) override;
   void visit(ReferenceOperatorAST* ast) override;
   void visit(PtrToMemberOperatorAST* ast) override;
+  void visit(BlockPointerOperatorAST* ast) override;
 
   void visit(BitfieldDeclaratorAST* ast) override;
   void visit(ParameterPackAST* ast) override;

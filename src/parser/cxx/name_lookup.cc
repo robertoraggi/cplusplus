@@ -179,6 +179,10 @@ struct AssociatedNamespaceCollector {
     collect(type->functionType());
   }
 
+  void operator()(const BlockPointerType* type) {
+    collect(type->functionType());
+  }
+
   void operator()(const Type*) {}
 };
 }  // namespace

@@ -340,6 +340,11 @@ struct SizeOf {
     return 2 * memoryLayout.sizeOfPointer();
   }
 
+  auto operator()(const BlockPointerType* type) const
+      -> std::optional<std::size_t> {
+    return memoryLayout.sizeOfPointer();
+  }
+
   auto operator()(const NamespaceType* type) const
       -> std::optional<std::size_t> {
     return std::nullopt;
@@ -495,6 +500,11 @@ struct AlignmentOf {
   }
 
   auto operator()(const MemberFunctionPointerType* type) const
+      -> std::optional<std::size_t> {
+    return memoryLayout.sizeOfPointer();
+  }
+
+  auto operator()(const BlockPointerType* type) const
       -> std::optional<std::size_t> {
     return memoryLayout.sizeOfPointer();
   }

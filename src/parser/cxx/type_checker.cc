@@ -108,6 +108,27 @@ constexpr std::uintmax_t kMaximumAlignment = 1ULL << 32;
 struct IsPotentiallyThrowing {
   TranslationUnit* unit = nullptr;
 
+  struct CalleeFunctionType {
+    [[nodiscard]] auto operator()(const FunctionType* type) const
+        -> const FunctionType* {
+      return type;
+    }
+
+    [[nodiscard]] auto operator()(const PointerType* type) const
+        -> const FunctionType* {
+      return type_cast<FunctionType>(type->elementType());
+    }
+
+    [[nodiscard]] auto operator()(const BlockPointerType* type) const
+        -> const FunctionType* {
+      return type->functionType();
+    }
+
+    [[nodiscard]] auto operator()(const Type*) const -> const FunctionType* {
+      return nullptr;
+    }
+  };
+
   auto operator()(ExpressionAST*) -> bool { return false; }
 
   auto operator()(ThrowExpressionAST*) -> bool { return true; }
@@ -130,10 +151,7 @@ struct IsPotentiallyThrowing {
         ASTRewriter::completePendingExceptionSpecification(unit, function);
       ft = type_cast<FunctionType>(function->type());
     }
-    if (!ft) ft = type_cast<FunctionType>(base->type);
-    if (!ft)
-      if (auto pt = type_cast<PointerType>(base->type))
-        ft = type_cast<FunctionType>(pt->elementType());
+    if (!ft && base->type) ft = visit(CalleeFunctionType{}, base->type);
     if (!ft || !ft->isNoexcept()) return true;
     for (auto it = ast->expressionList; it; it = it->next)
       if (apply(it->value)) return true;
@@ -627,9 +645,11 @@ struct TypeChecker::Visitor {
                                             const Type* targetType,
                                             ValueCategory targetVC) -> bool;
 
-  [[nodiscard]] auto check_reinterpret_cast_permissive(
-      ExpressionAST*& expression, const Type* targetType,
-      ValueCategory targetVC) -> bool;
+  [[nodiscard]] auto reinterpret_cast_conversion(ExpressionAST*& expression,
+                                                 const Type* targetType,
+                                                 ValueCategory targetVC,
+                                                 bool castsAwayConstness)
+      -> bool;
 
   [[nodiscard]] auto casts_away_constness(const Type* sourceType,
                                           const Type* targetType) -> bool;
@@ -644,6 +664,8 @@ struct TypeChecker::Visitor {
   [[nodiscard]] auto check_function_address(ExpressionAST* expression,
                                             SourceLocation loc) -> bool;
   void check_unary_promote(UnaryExpressionAST* ast);
+  void report_invalid_unary_operand(UnaryExpressionAST* ast,
+                                    ExpressionAST* operand);
   void check_relational(BinaryExpressionAST* ast);
   [[nodiscard]] auto vector_comparison_type(const Type* type) -> const Type*;
   [[nodiscard]] auto element_type_of(const Type* type) -> const Type*;
@@ -866,6 +888,7 @@ struct TypeChecker::Visitor {
   void operator()(NestedExpressionAST* ast);
   void operator()(IdExpressionAST* ast);
   void operator()(LambdaExpressionAST* ast);
+  void operator()(BlockLiteralExpressionAST* ast);
   void operator()(FoldExpressionAST* ast);
   void operator()(RightFoldExpressionAST* ast);
   void operator()(LeftFoldExpressionAST* ast);
@@ -1376,6 +1399,12 @@ void TypeChecker::Visitor::operator()(LambdaExpressionAST* ast) {
 
   error(ast->lbracketLoc, "closure type was not built for this lambda");
   ast->type = nullptr;
+}
+
+void TypeChecker::Visitor::operator()(BlockLiteralExpressionAST* ast) {
+  ast->valueCategory = ValueCategory::kPrValue;
+  if (ast->type || !in_template()) return;
+  ast->type = dependent_type();
 }
 
 void TypeChecker::Visitor::operator()(FoldExpressionAST* ast) {
@@ -2268,6 +2297,13 @@ auto TypeChecker::Visitor::resolve_function_type(CallExpressionAST* ast,
     functionType = type_cast<FunctionType>(
         traits.get_element_type(ast->baseExpression->type));
     if (functionType) stdconv_.prepareOperand(ast->baseExpression);
+  }
+
+  if (auto block =
+          unqualified_cast<BlockPointerType>(ast->baseExpression->type);
+      !functionType && block) {
+    functionType = block->functionType();
+    stdconv_.prepareOperand(ast->baseExpression);
   }
 
   if (!functionType) functionType = resolve_call_operator(ast, diagnosed);
@@ -5248,6 +5284,13 @@ auto TypeChecker::Visitor::check_reinterpret_cast(ExpressionAST*& expression,
                                                   const Type* targetType,
                                                   ValueCategory targetVC)
     -> bool {
+  return reinterpret_cast_conversion(expression, targetType, targetVC,
+                                     /*castsAwayConstness=*/false);
+}
+
+auto TypeChecker::Visitor::reinterpret_cast_conversion(
+    ExpressionAST*& expression, const Type* targetType, ValueCategory targetVC,
+    bool castsAwayConstness) -> bool {
   if (!expression || !expression->type) return false;
   if (changesAddressSpace(traits, expression->type, targetType, targetVC))
     return false;
@@ -5257,15 +5300,11 @@ auto TypeChecker::Visitor::check_reinterpret_cast(ExpressionAST*& expression,
   if (targetVC == ValueCategory::kLValue ||
       targetVC == ValueCategory::kXValue) {
     if (!is_glvalue(expression)) return false;
-    auto ptrToSource = traits.add_pointer(sourceType);
-    auto ptrToTarget = traits.add_pointer(targetType);
-    (void)ptrToSource;
-    (void)ptrToTarget;
     if ((traits.is_object(traits.remove_cv(sourceType)) &&
          traits.is_object(traits.remove_cv(targetType))) ||
         (traits.is_function(sourceType) && traits.is_function(targetType))) {
-      if (casts_away_constness(sourceType, targetType)) return false;
-      return true;
+      if (castsAwayConstness) return true;
+      return !casts_away_constness(sourceType, targetType);
     }
     return false;
   }
@@ -5277,7 +5316,18 @@ auto TypeChecker::Visitor::check_reinterpret_cast(ExpressionAST*& expression,
                      traits.remove_cv(targetType)))
     return true;
 
-  if (traits.is_pointer(sourceType) && traits.is_integral(targetType)) {
+  auto isPointer = [this](const Type* type) {
+    return traits.is_pointer(type) || traits.is_block_pointer(type);
+  };
+
+  auto holdsPointerValues = [this, sourceType](const Type* type) {
+    if (isC()) return true;
+    auto memoryLayout = control()->memoryLayout();
+    return memoryLayout->sizeOf(type) >= memoryLayout->sizeOf(sourceType);
+  };
+
+  if (isPointer(sourceType) && traits.is_integral(targetType)) {
+    if (!holdsPointerValues(targetType)) return false;
     emit_implicit_cast(expression, expression, targetType,
                        ImplicitCastKind::kIntegralConversion);
     return true;
@@ -5285,16 +5335,16 @@ auto TypeChecker::Visitor::check_reinterpret_cast(ExpressionAST*& expression,
 
   if ((traits.is_integral(sourceType) || traits.is_enum(sourceType) ||
        traits.is_scoped_enum(sourceType)) &&
-      traits.is_pointer(targetType)) {
+      isPointer(targetType)) {
     emit_implicit_cast(expression, expression, targetType,
                        ImplicitCastKind::kPointerConversion);
     return true;
   }
 
-  if (traits.is_pointer(sourceType) && traits.is_pointer(targetType)) {
+  if (isPointer(sourceType) && isPointer(targetType)) {
     auto srcPtr = unqualified_cast<PointerType>(sourceType);
     auto tgtPtr = unqualified_cast<PointerType>(targetType);
-    if (srcPtr && tgtPtr &&
+    if (!castsAwayConstness && srcPtr && tgtPtr &&
         casts_away_constness(srcPtr->elementType(), tgtPtr->elementType()))
       return false;
     if (!traits.is_same(traits.remove_cv(sourceType),
@@ -5310,7 +5360,7 @@ auto TypeChecker::Visitor::check_reinterpret_cast(ExpressionAST*& expression,
   }
 
   if (traits.is_null_pointer(sourceType) && traits.is_integral(targetType))
-    return true;
+    return holdsPointerValues(targetType);
 
   if (traits.is_vector(sourceType) && traits.is_vector(targetType)) {
     const auto width = traits.vector_width_in_bytes(sourceType);
@@ -6073,10 +6123,7 @@ void TypeChecker::Visitor::check_unary_promote(UnaryExpressionAST* ast) {
                            ? traits.is_integral(elementType)
                            : traits.is_arithmetic(elementType);
     if (!valid) {
-      error(ast->firstSourceLocation(),
-            std::format("invalid argument type '{}' to unary expression",
-                        to_diag_string(expr->type, "",
-                                       check.diagnosticPrintOptions())));
+      report_invalid_unary_operand(ast, expr);
       return;
     }
     ast->expression = expr;
@@ -6102,13 +6149,25 @@ void TypeChecker::Visitor::check_unary_promote(UnaryExpressionAST* ast) {
       return;
   }
 
-  if (!valid) return;
+  if (!valid) {
+    report_invalid_unary_operand(ast, expr);
+    return;
+  }
 
   (void)stdconv_.arithmeticPromotion(expr);
 
   ast->expression = expr;
   ast->type = expr->type;
   ast->valueCategory = ValueCategory::kPrValue;
+}
+
+void TypeChecker::Visitor::report_invalid_unary_operand(
+    UnaryExpressionAST* ast, ExpressionAST* operand) {
+  if (isDependent(check.unit_, operand)) return;
+  error(ast->firstSourceLocation(),
+        std::format(
+            "invalid argument type '{}' to unary expression",
+            to_diag_string(operand->type, "", check.diagnosticPrintOptions())));
 }
 
 void TypeChecker::Visitor::check_real_imag(UnaryExpressionAST* ast) {
@@ -6213,13 +6272,8 @@ void TypeChecker::Visitor::operator()(UnaryExpressionAST* ast) {
         ast->valueCategory = ValueCategory::kPrValue;
         break;
       }
-      if (!contextual_conversion_to_bool(ast->expression) &&
-          !isDependent(check.unit_, ast->expression)) {
-        error(ast->firstSourceLocation(),
-              std::format("invalid argument type '{}' to unary expression",
-                          to_diag_string(ast->expression->type, "",
-                                         check.diagnosticPrintOptions())));
-      }
+      if (!contextual_conversion_to_bool(ast->expression))
+        report_invalid_unary_operand(ast, ast->expression);
       ast->type = control()->getBoolType();
       ast->valueCategory = ValueCategory::kPrValue;
       break;
@@ -6885,10 +6939,8 @@ auto TypeChecker::Visitor::check_c_style_cast(ExpressionAST*& expr,
   if (CheckStaticCast{*this, expr, targetType, targetVC,
                       StaticCastMode::kCStyle}())
     return true;
-  if (check_reinterpret_cast(expr, targetType, targetVC)) return true;
-  if (check_reinterpret_cast_permissive(expr, targetType, targetVC))
-    return true;
-  return false;
+  return reinterpret_cast_conversion(expr, targetType, targetVC,
+                                     /*castsAwayConstness=*/true);
 }
 
 void TypeChecker::Visitor::operator()(CastExpressionAST* ast) {
@@ -6922,57 +6974,6 @@ void TypeChecker::Visitor::report_invalid_cast(SourceLocation loc,
             "invalid {} of '{}' to '{}'", cast,
             to_diag_string(sourceType, "", check.diagnosticPrintOptions()),
             to_diag_string(targetType, "", check.diagnosticPrintOptions())));
-}
-
-auto TypeChecker::Visitor::check_reinterpret_cast_permissive(
-    ExpressionAST*& expression, const Type* targetType, ValueCategory targetVC)
-    -> bool {
-  if (!expression || !expression->type) return false;
-
-  auto sourceType = expression->type;
-
-  if (targetVC == ValueCategory::kLValue ||
-      targetVC == ValueCategory::kXValue) {
-    if (!is_glvalue(expression)) return false;
-    if ((traits.is_object(traits.remove_cv(sourceType)) &&
-         traits.is_object(traits.remove_cv(targetType))) ||
-        (traits.is_function(sourceType) && traits.is_function(targetType))) {
-      return true;
-    }
-    return false;
-  }
-
-  stdconv_.prepareOperand(expression);
-  sourceType = expression->type;
-
-  if (traits.is_same(traits.remove_cv(sourceType),
-                     traits.remove_cv(targetType)))
-    return true;
-
-  if (traits.is_pointer(sourceType) && traits.is_integral(targetType))
-    return true;
-
-  if ((traits.is_integral(sourceType) || traits.is_enum(sourceType) ||
-       traits.is_scoped_enum(sourceType)) &&
-      traits.is_pointer(targetType))
-    return true;
-
-  if (traits.is_pointer(sourceType) && traits.is_pointer(targetType)) {
-    if (!traits.is_same(traits.remove_cv(sourceType),
-                        traits.remove_cv(targetType)))
-      emit_implicit_cast(expression, expression, targetType,
-                         ImplicitCastKind::kPointerConversion);
-    return true;
-  }
-
-  if (traits.is_member_pointer(sourceType) &&
-      traits.is_member_pointer(targetType))
-    return true;
-
-  if (traits.is_null_pointer(sourceType) && traits.is_integral(targetType))
-    return true;
-
-  return false;
 }
 
 void TypeChecker::Visitor::operator()(ImplicitCastExpressionAST* ast) {
@@ -7355,6 +7356,7 @@ void TypeChecker::Visitor::check_equality(BinaryExpressionAST* ast) {
   auto isEqualityComparablePointerOperand = [&](ExpressionAST* expr) {
     if (traits.is_pointer(expr->type)) return true;
     if (traits.is_member_pointer(expr->type)) return true;
+    if (traits.is_block_pointer(expr->type)) return true;
     return stdconv_.isNullPointerConstant(expr);
   };
 
@@ -8029,10 +8031,14 @@ auto TypeChecker::Visitor::CheckConditionalExpression::checkArithmeticOperands()
 
 auto TypeChecker::Visitor::CheckConditionalExpression::checkCompatiblePointers()
     -> bool {
-  if (!traits.is_pointer(ast->iftrueExpression->type) &&
-      !traits.is_pointer(ast->iffalseExpression->type) &&
-      !traits.is_member_pointer(ast->iftrueExpression->type) &&
-      !traits.is_member_pointer(ast->iffalseExpression->type))
+  auto isPointerOperand = [this](ExpressionAST* operand) {
+    if (traits.is_pointer(operand->type)) return true;
+    if (traits.is_member_pointer(operand->type)) return true;
+    return visitor.isC() && traits.is_block_pointer(operand->type);
+  };
+
+  if (!isPointerOperand(ast->iftrueExpression) &&
+      !isPointerOperand(ast->iffalseExpression))
     return false;
 
   stdconv.prepareOperand(ast->iftrueExpression);
@@ -8593,6 +8599,46 @@ struct DesignatesVolatileOperand {
     if (ast->op == TokenKind::T_DOT_STAR)
       return isVolatile(ast->leftExpression);
     return false;
+  }
+};
+
+struct DesignatesAutomaticBlockLiteral {
+  const TypeTraits& traits;
+
+  [[nodiscard]] auto designates(ExpressionAST* operand) const -> bool {
+    return operand && visit(*this, operand);
+  }
+
+  [[nodiscard]] auto operator()(ExpressionAST*) const -> bool { return false; }
+
+  [[nodiscard]] auto operator()(BlockLiteralExpressionAST* ast) const -> bool {
+    return ast->symbol && !traits.has_static_storage_duration(ast->symbol);
+  }
+
+  [[nodiscard]] auto operator()(NestedExpressionAST* ast) const -> bool {
+    return designates(ast->expression);
+  }
+
+  [[nodiscard]] auto operator()(ImplicitCastExpressionAST* ast) const -> bool {
+    return designates(ast->expression);
+  }
+
+  [[nodiscard]] auto operator()(CastExpressionAST* ast) const -> bool {
+    return designates(ast->expression);
+  }
+
+  [[nodiscard]] auto operator()(CppCastExpressionAST* ast) const -> bool {
+    return designates(ast->expression);
+  }
+
+  [[nodiscard]] auto operator()(ConditionalExpressionAST* ast) const -> bool {
+    if (designates(ast->iftrueExpression)) return true;
+    return designates(ast->iffalseExpression);
+  }
+
+  [[nodiscard]] auto operator()(BinaryExpressionAST* ast) const -> bool {
+    if (ast->op != TokenKind::T_COMMA) return false;
+    return designates(ast->rightExpression);
   }
 };
 
@@ -10659,7 +10705,7 @@ void TypeChecker::recordReturnTypeDeduction(ScopeSymbol* function,
   }
 }
 
-void TypeChecker::check_closing_brace(FunctionSymbol* function,
+void TypeChecker::check_closing_brace(ScopeSymbol* function,
                                       SourceLocation location) {
   if (function->placeholderDeduction() != PlaceholderDeduction::kNone) return;
   auto functionType = type_cast<FunctionType>(function->type());
@@ -10676,7 +10722,8 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
   ScopeSymbol* functionScope = nullptr;
   for (auto current = scope_; current; current = current->parent()) {
     if (!current) continue;
-    if (current->isFunction() || current->isLambda()) {
+    if (current->isFunction() || current->isLambda() ||
+        current->isBlockLiteral()) {
       if (auto functionType = type_cast<FunctionType>(current->type())) {
         targetType = functionType->returnType();
         functionScope = current;
@@ -10812,6 +10859,11 @@ void TypeChecker::check_return_statement(ReturnStatementAST* ast,
 
   diagnoseAmbiguousConversion(seq, ast->expression);
   applyImplicitConversion(seq, ast->expression);
+
+  if (DesignatesAutomaticBlockLiteral{traits}.designates(ast->expression))
+    error(ast->expression->firstSourceLocation(),
+          "a block literal that captures entities has automatic storage "
+          "duration and cannot be returned");
   useConversionFunction(ast->expression);
   checkPotentiallyInvokedDestructor(targetType,
                                     ast->expression->firstSourceLocation());

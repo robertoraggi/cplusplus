@@ -1069,6 +1069,24 @@ auto StandardConversion::convertArithmetic(ExpressionAST*& expr,
   return true;
 }
 
+auto StandardConversion::compositeBlockPointerType(const Type* left,
+                                                   const Type* right)
+    -> const Type* {
+  auto leftBlock = traits.remove_cv(left);
+  auto rightBlock = traits.remove_cv(right);
+  if (traits.is_block_pointer(leftBlock) &&
+      traits.is_block_pointer(rightBlock)) {
+    if (traits.is_same(leftBlock, rightBlock)) return leftBlock;
+    if (isC_ && traits.is_compatible(leftBlock, rightBlock)) return leftBlock;
+    return nullptr;
+  }
+  if (!isC_) return nullptr;
+  auto pointer = unqualified_cast<PointerType>(
+      traits.is_block_pointer(leftBlock) ? rightBlock : leftBlock);
+  if (!pointer || !traits.is_void(pointer->elementType())) return nullptr;
+  return control_->getPointerType(control_->getVoidType());
+}
+
 auto StandardConversion::compositeVoidPointerType(const Type* left,
                                                   const Type* right)
     -> const Type* {
@@ -1205,6 +1223,9 @@ auto StandardConversion::compositePointerType(ExpressionAST*& expr,
 auto StandardConversion::compositePointerType(const Type* left,
                                               const Type* right)
     -> const Type* {
+  if (traits.is_block_pointer(left) || traits.is_block_pointer(right))
+    return compositeBlockPointerType(left, right);
+
   if (auto type = compositeVoidPointerType(left, right)) return type;
 
   normalizeCompositePointerClass(left, right);
@@ -1746,6 +1767,46 @@ auto StandardConversion::memberPointerConversionSequence(
   return completedSequence(std::move(sequence), kind, targetType);
 }
 
+auto StandardConversion::hasBooleanConversion(
+    const Type* sourceType, InitializationKind initializationKind) const
+    -> bool {
+  if (traits.is_arithmetic_or_unscoped_enum(sourceType)) return true;
+  if (traits.is_pointer(sourceType)) return true;
+  if (traits.is_member_pointer(sourceType)) return true;
+  if (!traits.is_block_pointer(sourceType)) return false;
+  return !isC_ || isDirectInitialization(initializationKind);
+}
+
+auto StandardConversion::blockPointerConversionSequence(
+    ImplicitConversionSequence sequence, ExpressionAST* expr,
+    const Type* sourceType, const Type* targetType)
+    -> std::optional<ImplicitConversionSequence> {
+  auto targetUnqualified = traits.remove_cv(targetType);
+  auto sourceVoidPointer = unqualified_cast<PointerType>(sourceType);
+  auto targetVoidPointer = unqualified_cast<PointerType>(targetUnqualified);
+  if (traits.is_block_pointer(targetUnqualified)) {
+    if (traits.is_block_pointer_convertible(sourceType, targetUnqualified))
+      return completedSequence(std::move(sequence),
+                               ImplicitCastKind::kBlockPointerConversion,
+                               targetType);
+    if (traits.is_null_pointer(sourceType) || isNullPointerConstant(expr))
+      return completedSequence(std::move(sequence),
+                               ImplicitCastKind::kPointerConversion,
+                               targetType);
+    if (isC_ && sourceVoidPointer &&
+        traits.is_void(sourceVoidPointer->elementType()))
+      return completedSequence(std::move(sequence),
+                               ImplicitCastKind::kPointerConversion,
+                               targetType);
+    return sequence;
+  }
+  if (!traits.is_block_pointer(sourceType)) return std::nullopt;
+  if (targetVoidPointer && traits.is_void(targetVoidPointer->elementType()))
+    return completedSequence(std::move(sequence),
+                             ImplicitCastKind::kPointerConversion, targetType);
+  return std::nullopt;
+}
+
 auto StandardConversion::computeConversionSequenceSteps(
     ExpressionAST* expr, const Type* targetType,
     InitializationKind initializationKind, ConversionContext context)
@@ -1914,6 +1975,10 @@ auto StandardConversion::computeConversionSequenceSteps(
 
   if (unqualified_cast<VectorType>(unqualFrom)) return seq;
 
+  if (auto block = blockPointerConversionSequence(seq, expr, unqualFrom,
+                                                  comparisonTargetType))
+    return *block;
+
   if (isNullPointerConstant(expr) && traits.is_null_pointer(unqualTo)) {
     return completedSequence(std::move(seq),
                              ImplicitCastKind::kPointerConversion,
@@ -1936,13 +2001,11 @@ auto StandardConversion::computeConversionSequenceSteps(
           pointerConversionSequence(seq, unqualFrom, comparisonTargetType))
     return *pointer;
 
-  if (traits.is_same(unqualTo, control_->getBoolType())) {
-    if (traits.is_arithmetic_or_unscoped_enum(unqualFrom) ||
-        traits.is_pointer(unqualFrom) || traits.is_member_pointer(unqualFrom)) {
-      return completedSequence(std::move(seq),
-                               ImplicitCastKind::kBooleanConversion,
-                               comparisonTargetType);
-    }
+  if (traits.is_same(unqualTo, control_->getBoolType()) &&
+      hasBooleanConversion(unqualFrom, initializationKind)) {
+    return completedSequence(std::move(seq),
+                             ImplicitCastKind::kBooleanConversion,
+                             comparisonTargetType);
   }
 
   if (auto kind = arithmeticConversionKind(unqualFrom, unqualTo))

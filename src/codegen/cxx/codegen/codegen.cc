@@ -1030,7 +1030,8 @@ auto Codegen::constValueToInitializer(const ConstValue& value, const Type* type,
     return *attr;
   }
 
-  if (traits.is_pointer(type) || traits.is_reference(type)) {
+  if (traits.is_pointer(type) || traits.is_block_pointer(type) ||
+      traits.is_reference(type)) {
     if (std::get_if<std::shared_ptr<ConstLabelAddress>>(&value))
       return std::nullopt;
     if (auto intVal = std::get_if<ConstInt>(&value)) {
@@ -1400,11 +1401,14 @@ auto Codegen::emitConstInitValue(SourceLocation loc, const Type* type,
     return emitter_.constantLiteral(loc, convertType(type), *initializer);
   }
 
-  if (traits.is_pointer(type) || traits.is_reference(type)) {
+  if (traits.is_pointer(type) || traits.is_block_pointer(type) ||
+      traits.is_reference(type)) {
     auto ptrType = convertType(type);
     auto irPtrType = ptrType;
 
     if (auto addrPtr = std::get_if<std::shared_ptr<ConstAddress>>(&value)) {
+      if (auto block = symbol_cast<BlockLiteralSymbol>((*addrPtr)->symbol()))
+        return constantBlockLiteralAddress(loc, block, irPtrType);
       if (auto typeInfoFor = (*addrPtr)->typeInfoFor()) {
         auto typeInfoName = findOrCreateTypeInfo(typeInfoFor);
         return emitter_.addressOfSymbol(loc, irPtrType, typeInfoName);
@@ -3332,6 +3336,31 @@ auto Codegen::isPassedWidenedToInt(const Type* integerType) const -> bool {
                          integerType);
 }
 
+struct Codegen::ImplicitObjectArgumentType {
+  Codegen& gen;
+
+  template <typename T>
+  [[nodiscard]] auto operator()(T*) -> ir::TypeRef {
+    return {};
+  }
+
+  [[nodiscard]] auto operator()(FunctionSymbol* function) -> ir::TypeRef {
+    if (!function->isImplicitObjectMemberFunction()) return {};
+    return gen.emitter_.pointerType(
+        gen.convertType(function->parent()->type()));
+  }
+
+  [[nodiscard]] auto operator()(BlockLiteralSymbol*) -> ir::TypeRef {
+    return gen.emitter_.pointerType(gen.emitter_.integerType(8));
+  }
+};
+
+auto Codegen::implicitObjectArgumentType(ScopeSymbol* definition)
+    -> ir::TypeRef {
+  if (!definition) return {};
+  return visit(ImplicitObjectArgumentType{*this}, definition);
+}
+
 auto Codegen::loweredFunctionType(FunctionSymbol* function) const
     -> const FunctionType* {
   auto type = type_cast<FunctionType>(function->type());
@@ -3345,22 +3374,23 @@ auto Codegen::loweredFunctionType(FunctionSymbol* function) const
 auto Codegen::computeFunctionAbi(const FunctionType* functionType,
                                  FunctionSymbol* functionSymbol)
     -> FunctionAbi {
-  const Type* implicitObjectType = nullptr;
-  if (functionSymbol && functionSymbol->isImplicitObjectMemberFunction())
-    implicitObjectType = functionSymbol->parent()->type();
-  return computeFunctionAbi(functionType, functionSymbol, implicitObjectType);
+  return computeFunctionAbi(functionType, functionSymbol,
+                            implicitObjectArgumentType(functionSymbol));
 }
 
 auto Codegen::calleeAbi(const FunctionType* functionType,
                         FunctionSymbol* symbol,
                         const ExpressionResult& thisValue) -> FunctionAbi {
   if (symbol) return computeFunctionAbi(functionType, symbol);
-  return computeFunctionAbi(functionType, nullptr, thisValue.type);
+  ir::TypeRef implicitObjectArgumentType;
+  if (thisValue.value)
+    implicitObjectArgumentType = emitter_.typeOf(thisValue.value);
+  return computeFunctionAbi(functionType, nullptr, implicitObjectArgumentType);
 }
 
 auto Codegen::computeFunctionAbi(const FunctionType* functionType,
                                  FunctionSymbol* functionSymbol,
-                                 const Type* implicitObjectType)
+                                 ir::TypeRef implicitObjectArgumentType)
     -> FunctionAbi {
   FunctionAbi abi;
 
@@ -3392,8 +3422,8 @@ auto Codegen::computeFunctionAbi(const FunctionType* functionType,
                                     .alignment = returnAbi.indirectAlignment});
   }
 
-  if (implicitObjectType) {
-    addInput(emitter_.pointerType(convertType(implicitObjectType)));
+  if (implicitObjectArgumentType) {
+    addInput(implicitObjectArgumentType);
     if (takesVTTParameter(functionSymbol)) {
       auto i8PtrType = emitter_.pointerType(emitter_.integerType(8));
       addInput(emitter_.pointerType(i8PtrType));
@@ -4038,6 +4068,10 @@ auto Codegen::findOrCreateGlobal(Symbol* symbol)
                                 .addressSpace = address_space(defVar->type())});
 
   globalOps_.insert_or_assign(canonicalVar, var);
+
+  if (!isExternalOnly && defVar->initializer() &&
+      !is_block_variable(variableSymbol))
+    initializedGlobal_ = canonicalVar;
 
   if (needsRegionInit && value.has_value()) {
     auto initGuard = ir::InsertionGuard(emitter_);
@@ -4686,6 +4720,7 @@ void Codegen::emitGlobalInit(Symbol* symbol, const Type* type,
     emitter_.globalConstructor(loc, func);
   }
 
+  auto naming = BlockNamingContext{*this, std::nullopt};
   auto scope = FunctionEmissionScope{*this, func};
 
   auto guardBlock = emitter_.createBlock(func);

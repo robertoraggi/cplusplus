@@ -510,6 +510,7 @@ class Binder {
   void bind(DeductionGuideAST* ast, TemplateDeclarationAST* templateHead);
 
   void bind(LambdaExpressionAST* ast);
+  void bind(BlockLiteralExpressionAST* ast);
 
   void checkLambdaSpecifiers(LambdaExpressionAST* ast);
   void bindLambdaSpecifiers(LambdaExpressionAST* ast);
@@ -520,6 +521,10 @@ class Binder {
   [[nodiscard]] auto constantCaptureSource(FieldSymbol* field) const -> Symbol*;
 
   void complete(LambdaExpressionAST* ast);
+  void complete(BlockLiteralExpressionAST* ast, const DeclSpecs& specs);
+  [[nodiscard]] auto blockLiteralType(BlockLiteralExpressionAST* ast,
+                                      const DeclSpecs& specs)
+      -> const FunctionType*;
 
   [[nodiscard]] static auto lambdaTemplateParameters(LambdaExpressionAST* ast)
       -> TemplateParametersSymbol*;
@@ -554,6 +559,13 @@ class Binder {
   void recordMemberEnumerationDefinition(EnumSpecifierAST* ast,
                                          TemplateDeclarationAST* templateHead);
   void completeLambdaBody(LambdaExpressionAST* ast);
+  void completeBlockLiteralBody(BlockLiteralExpressionAST* ast);
+  void captureBlockLiteralEntities(BlockLiteralExpressionAST* ast);
+  [[nodiscard]] auto checkBlockCapture(BlockLiteralSymbol* block,
+                                       Symbol* entity, SourceLocation location)
+      -> bool;
+  [[nodiscard]] auto blockCapturesByReference(BlockLiteralSymbol* block,
+                                              Symbol* entity) -> bool;
 
   [[nodiscard]] auto bind(ConstevalBlockDeclarationAST* ast)
       -> LambdaExpressionAST*;
@@ -791,8 +803,6 @@ class Binder {
 
   void recordLambdaContext(LambdaSymbol* lambda);
 
-  [[nodiscard]] static auto introducingFunctionScope(Symbol* entity) -> Symbol*;
-
   [[nodiscard]] auto lambdaThisType(LambdaSymbol* lambda) -> const Type*;
 
   [[nodiscard]] auto memberFunctionThisType(FunctionSymbol* function)
@@ -977,6 +987,7 @@ class Binder {
 
   struct CopyCapture {
     LambdaExpressionAST* lambda = nullptr;
+    BlockLiteralSymbol* block = nullptr;
     FunctionSymbol* callOperator = nullptr;
     bool inTemplateHead = false;
 
@@ -984,6 +995,17 @@ class Binder {
         SourceLocation point) const -> bool;
     [[nodiscard]] auto objectParameter() const -> ParameterSymbol*;
   };
+
+  struct CaptureSegment {
+    ScopeSymbol* functionScope = nullptr;
+    BlockLiteralSymbol* blockLiteral = nullptr;
+    FunctionParametersSymbol* parameters = nullptr;
+    bool passedTemplateParameters = false;
+    bool introducesEntity = false;
+  };
+
+  [[nodiscard]] static auto captureSegment(Symbol* entity, ScopeSymbol* scope)
+      -> CaptureSegment;
 
   [[nodiscard]] auto innermostCopyCapture(Symbol* entity, ScopeSymbol* scope)
       -> CopyCapture;

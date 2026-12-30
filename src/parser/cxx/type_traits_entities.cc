@@ -601,6 +601,8 @@ auto TypeTraits::is_explicit(Symbol* symbol) const -> bool {
 auto TypeTraits::has_static_storage_duration(Symbol* symbol) const -> bool {
   if (auto field = symbol_cast<FieldSymbol>(symbol))
     return field->isStatic() && !field->isThreadLocal();
+  if (auto block = symbol_cast<BlockLiteralSymbol>(symbol))
+    return block->capturedEntities().empty() && !block->capturesThis();
   auto variable = symbol_cast<VariableSymbol>(symbol);
   if (!variable || variable->isThreadLocal()) return false;
   if (variable->isStatic() || variable->isExtern()) return true;
@@ -979,6 +981,10 @@ class TranslationUnitLocal {
 
   [[nodiscard]] auto operator()(const MemberFunctionPointerType* type) -> bool {
     if (checkType(type->classType())) return true;
+    return checkType(type->functionType());
+  }
+
+  [[nodiscard]] auto operator()(const BlockPointerType* type) -> bool {
     return checkType(type->functionType());
   }
 

@@ -240,16 +240,42 @@ struct GetDeclaratorType {
     formedReference_ = false;
     type_ = control()->getPointerType(type_);
 
-    for (auto it = ast->cvQualifierList; it; it = it->next) {
+    applyCvQualifiers(ast->cvQualifierList);
+
+    type_ = applyTypeAttributes(unit, ast->attributeList, type_,
+                                ast->firstSourceLocation(), diagnoses);
+  }
+
+  void operator()(BlockPointerOperatorAST* ast) {
+    formedReference_ = false;
+
+    auto functionType = unqualified_cast<FunctionType>(type_);
+    if (!functionType) {
+      if (diagnoses && type_) {
+        unit->error(ast->caretLoc,
+                    std::format("a block pointer requires a function type, "
+                                "not '{}'",
+                                to_diag_string(type_)));
+      }
+      return;
+    }
+
+    type_ = control()->getBlockPointerType(functionType);
+
+    applyCvQualifiers(ast->cvQualifierList);
+
+    type_ = applyTypeAttributes(unit, ast->attributeList, type_,
+                                ast->firstSourceLocation(), diagnoses);
+  }
+
+  void applyCvQualifiers(List<SpecifierAST*>* cvQualifierList) {
+    for (auto it = cvQualifierList; it; it = it->next) {
       if (ast_cast<ConstQualifierAST>(it->value)) {
         type_ = unit->typeTraits().add_const(type_);
       } else if (ast_cast<VolatileQualifierAST>(it->value)) {
         type_ = unit->typeTraits().add_volatile(type_);
       }
     }
-
-    type_ = applyTypeAttributes(unit, ast->attributeList, type_,
-                                ast->firstSourceLocation(), diagnoses);
   }
 
   void operator()(ReferenceOperatorAST* ast) {
@@ -318,13 +344,7 @@ struct GetDeclaratorType {
 
     type_ = control()->getMemberPointerType(classType, type_);
 
-    for (auto it = ast->cvQualifierList; it; it = it->next) {
-      if (ast_cast<ConstQualifierAST>(it->value)) {
-        type_ = unit->typeTraits().add_const(type_);
-      } else if (ast_cast<VolatileQualifierAST>(it->value)) {
-        type_ = unit->typeTraits().add_volatile(type_);
-      }
-    }
+    applyCvQualifiers(ast->cvQualifierList);
 
     type_ = applyTypeAttributes(unit, ast->attributeList, type_,
                                 ast->firstSourceLocation(), diagnoses);
