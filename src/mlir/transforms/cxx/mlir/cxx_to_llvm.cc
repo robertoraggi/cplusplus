@@ -1841,7 +1841,16 @@ class AtomicOpLowering : public OpConversionPattern<Op> {
 
   [[nodiscard]] auto memoryType(Value address) const -> Type {
     auto element = elementType(address);
-    if (!element || !isAggregateType(element)) return element;
+    if (!element) return element;
+    if (auto integer = dyn_cast<IntegerType>(element)) {
+      const auto width = dataLayout_.getTypeSizeInBits(integer);
+      const auto size =
+          8 * llvm::alignTo(dataLayout_.getTypeSize(integer),
+                            dataLayout_.getTypeABIAlignment(integer));
+      if (width == size) return element;
+      return IntegerType::get(this->getContext(), static_cast<unsigned>(size));
+    }
+    if (!isAggregateType(element)) return element;
     auto integer = atomicIntegerType(element, this->getContext(), dataLayout_);
     if (!integer) return {};
     return *integer;
@@ -1860,7 +1869,7 @@ class AtomicOpLowering : public OpConversionPattern<Op> {
     if (value.getType() == memory) return value;
     if (isAggregateType(value.getType()))
       return reinterpretThroughMemory(value, memory, loc, rewriter);
-    if (value.getType().isInteger(1))
+    if (isa<IntegerType>(value.getType()) && isa<IntegerType>(memory))
       return LLVM::ZExtOp::create(rewriter, loc, memory, value);
     return LLVM::BitcastOp::create(rewriter, loc, memory, value);
   }
@@ -1871,7 +1880,7 @@ class AtomicOpLowering : public OpConversionPattern<Op> {
     if (value.getType() == type) return value;
     if (isAggregateType(type))
       return reinterpretThroughMemory(value, type, loc, rewriter);
-    if (type.isInteger(1))
+    if (isa<IntegerType>(value.getType()) && isa<IntegerType>(type))
       return LLVM::TruncOp::create(rewriter, loc, type, value);
     return LLVM::BitcastOp::create(rewriter, loc, type, value);
   }

@@ -974,8 +974,14 @@ auto StandardConversion::usualArithmeticConversion(ExpressionAST*& expr,
   auto common = commonArithmeticType(expr->type, other->type);
   if (!common) return nullptr;
 
-  if (!convertArithmetic(expr, common) || !convertArithmetic(other, common))
-    return nullptr;
+  const auto operandType = [&](ExpressionAST* operand) {
+    if (traits.is_complex(operand->type)) return common;
+    return traits.is_complex(common) ? traits.complex_element_type(common)
+                                     : common;
+  };
+
+  if (!convertArithmetic(expr, operandType(expr))) return nullptr;
+  if (!convertArithmetic(other, operandType(other))) return nullptr;
 
   return common;
 }
@@ -1857,14 +1863,17 @@ auto StandardConversion::computeConversionSequenceSteps(
                                comparisonTargetType);
     }
 
-    if (traits.is_same(unqualTo, control_->getBoolType())) {
+    auto realTo = unqualTo;
+    if (isC_ && traits.is_enum(realTo)) realTo = traits.underlying_type(realTo);
+
+    if (traits.is_bool(realTo)) {
       return completedSequence(std::move(seq),
                                ImplicitCastKind::kBooleanConversion,
                                comparisonTargetType);
     }
 
     if (!isC_ && context != ConversionContext::kStandardOnly) return seq;
-    if (!traits.is_arithmetic(unqualTo)) return seq;
+    if (!traits.is_arithmetic(realTo)) return seq;
     return completedSequence(std::move(seq),
                              ImplicitCastKind::kComplexToRealConversion,
                              comparisonTargetType);
@@ -1949,11 +1958,14 @@ auto StandardConversion::computeConversionSequenceSteps(
                              comparisonTargetType);
   }
 
-  if (isC_ && traits.is_integral_or_unscoped_enum(unqualFrom) &&
-      traits.is_enum(unqualTo) && !traits.is_scoped_enum(unqualTo)) {
-    return completedSequence(std::move(seq),
-                             ImplicitCastKind::kIntegralConversion,
-                             comparisonTargetType);
+  if (isC_ && traits.is_enum(unqualTo) && !traits.is_scoped_enum(unqualTo)) {
+    auto kind =
+        arithmeticConversionKind(unqualFrom, traits.underlying_type(unqualTo));
+    if (kind == ImplicitCastKind::kIdentity ||
+        kind == ImplicitCastKind::kIntegralPromotion)
+      kind = ImplicitCastKind::kIntegralConversion;
+    if (kind)
+      return completedSequence(std::move(seq), *kind, comparisonTargetType);
   }
 
   return seq;

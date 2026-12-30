@@ -516,6 +516,12 @@ auto ASTInterpreter::toIntegralType(const ConstValue& value, const Type* type)
   auto representation = traits.integral_representation(type);
   if (!representation) return std::nullopt;
 
+  if (traits.is_bool(traits.underlying_type(type))) {
+    auto truth = toBool(value);
+    if (!truth) return std::nullopt;
+    return ConstValue{*traits.integral_constant(type, *truth ? 1 : 0)};
+  }
+
   auto floating = std::visit(
       [](const auto& stored) -> std::optional<long double> {
         using T = std::decay_t<decltype(stored)>;

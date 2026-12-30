@@ -375,6 +375,14 @@ class Codegen {
       SourceLocation loc, ir::AtomicOperation operation, const Type* objectType,
       ir::ValueRef address, ir::ValueRef operand,
       const ir::AtomicAccess& access, AtomicResult result) -> ir::ValueRef;
+  struct AtomicValues {
+    ir::ValueRef previous;
+    ir::ValueRef updated;
+  };
+  [[nodiscard]] auto emitAtomicUpdateLoop(
+      SourceLocation loc, const Type* objectType, ir::ValueRef address,
+      bool isVolatile, const std::function<ir::ValueRef(ir::ValueRef)>& update)
+      -> AtomicValues;
   [[nodiscard]] auto atomicUpdatedValue(SourceLocation loc,
                                         ir::AtomicOperation operation,
                                         const Type* objectType,
@@ -382,7 +390,12 @@ class Codegen {
       -> ir::ValueRef;
   [[nodiscard]] auto scaledAtomicOperand(SourceLocation loc,
                                          const Type* objectType,
+                                         const Type* operandType,
                                          ir::ValueRef operand) -> ir::ValueRef;
+  [[nodiscard]] auto pointerOffset(SourceLocation loc, const Type* type,
+                                   ir::ValueRef index) -> ir::ValueRef;
+  [[nodiscard]] auto pointerIndex(SourceLocation loc, const Type* type,
+                                  ir::ValueRef index) -> ir::ValueRef;
   [[nodiscard]] auto builtinOperand(ExpressionAST* expression,
                                     ir::ValueRef value) -> ir::ValueRef;
   [[nodiscard]] auto emitPointerVaArg(SourceLocation loc, ir::ValueRef list,
@@ -1400,6 +1413,19 @@ class Codegen {
                            bool exceptional);
   void emitCleanupCall(SourceLocation loc, const CleanupScope::Entry& cleanup,
                        bool exceptional);
+
+  class LeftExceptionScopes {
+   public:
+    LeftExceptionScopes(Codegen& gen, const CleanupScope::Entry& cleanup);
+    ~LeftExceptionScopes();
+
+    LeftExceptionScopes(const LeftExceptionScopes&) = delete;
+    auto operator=(const LeftExceptionScopes&) -> LeftExceptionScopes& = delete;
+
+   private:
+    Codegen& gen_;
+    std::vector<ExceptionScope> scopes_;
+  };
   void ensureExceptionSlots(SourceLocation loc);
   [[nodiscard]] auto loadExceptionSlots(SourceLocation loc)
       -> std::pair<ir::ValueRef, ir::ValueRef>;

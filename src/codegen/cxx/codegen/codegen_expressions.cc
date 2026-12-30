@@ -60,6 +60,8 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   [[nodiscard]] auto incrementedValue(SourceLocation loc, const Type* type,
                                       TokenKind op, ir::ValueRef value)
       -> ir::ValueRef;
+  [[nodiscard]] auto stepValue(SourceLocation loc, const Type* type, int step)
+      -> ir::ValueRef;
 
   [[nodiscard]] auto emitMemberAccess(MemberExpressionAST* ast)
       -> std::optional<std::pair<ir::ValueRef, ClassLayout::MemberInfo>>;
@@ -245,6 +247,8 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
                                       const Type* leftType, ir::ValueRef left,
                                       ir::ValueRef right) -> ExpressionResult;
   auto emitBinaryArithmeticOpPointer(SourceLocation loc, TokenKind op,
+                                     const Type* leftType,
+                                     const Type* rightType,
                                      ir::TypeRef resultType, ir::ValueRef left,
                                      ir::ValueRef right) -> ExpressionResult;
 
@@ -344,10 +348,14 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
   void emitAtomicStore(SourceLocation loc, ir::ValueRef address,
                        ir::ValueRef value, bool isVolatile);
 
-  auto emitAtomicReadModifyWrite(SourceLocation loc, TokenKind binaryOp,
-                                 const Type* valueType, ir::ValueRef address,
-                                 ir::ValueRef operand, bool isVolatile)
-      -> ir::ValueRef;
+  [[nodiscard]] auto atomicOperation(TokenKind binaryOp, const Type* objectType,
+                                     const Type* operationType)
+      -> std::optional<ir::AtomicOperation>;
+
+  [[nodiscard]] auto emitAtomicPointerStep(
+      SourceLocation loc, TokenKind binaryOp, const Type* pointerType,
+      const Type* stepType, ir::ValueRef address, ir::ValueRef step,
+      bool isVolatile, AtomicResult result) -> ir::ValueRef;
 
   auto emitAtomicIncrDecr(SourceLocation loc, TokenKind op,
                           const Type* atomicType, ir::ValueRef address,
@@ -355,14 +363,44 @@ struct [[nodiscard]] Codegen::ExpressionVisitor {
 
   auto emitRealImag(UnaryExpressionAST* ast) -> ExpressionResult;
 
-  auto emitComplexArithmeticOp(SourceLocation loc, TokenKind op,
-                               const ComplexType* complexType,
-                               ir::ValueRef left, ir::ValueRef right)
+  struct ComplexOperand {
+    ir::ValueRef real;
+    ir::ValueRef imag;
+  };
+
+  [[nodiscard]] auto complexOperand(SourceLocation loc, const Type* type,
+                                    ir::ValueRef value) -> ComplexOperand;
+
+  [[nodiscard]] auto emitComplexOperation(SourceLocation loc, TokenKind op,
+                                          ExpressionAST* leftExpression,
+                                          ExpressionAST* rightExpression,
+                                          ir::ValueRef left, ir::ValueRef right)
       -> ExpressionResult;
 
-  auto emitComplexComparisonOp(SourceLocation loc, TokenKind op,
-                               const ComplexType* complexType,
-                               ir::ValueRef left, ir::ValueRef right)
+  [[nodiscard]] auto emitComplexArithmeticOp(SourceLocation loc, TokenKind op,
+                                             const ComplexType* complexType,
+                                             const ComplexOperand& left,
+                                             const ComplexOperand& right)
+      -> ExpressionResult;
+
+  [[nodiscard]] auto emitComplexProductRecovery(SourceLocation loc,
+                                                const ComplexType* complexType,
+                                                const ComplexOperand& left,
+                                                const ComplexOperand& right,
+                                                const ComplexOperand& product)
+      -> ExpressionResult;
+
+  [[nodiscard]] auto complexRuntimeCall(SourceLocation loc,
+                                        std::string_view operation,
+                                        const ComplexType* complexType,
+                                        const ComplexOperand& left,
+                                        const ComplexOperand& right)
+      -> ir::ValueRef;
+
+  [[nodiscard]] auto emitComplexEquality(SourceLocation loc, TokenKind op,
+                                         const ComplexType* complexType,
+                                         ComplexOperand left,
+                                         ComplexOperand right)
       -> ExpressionResult;
 
   auto codegenBuiltinComplex(CallExpressionAST* ast) -> ExpressionResult;
@@ -652,53 +690,8 @@ auto Codegen::ExpressionVisitor::operator()(NullptrLiteralExpressionAST* ast)
 
 auto Codegen::ExpressionVisitor::operator()(StringLiteralExpressionAST* ast)
     -> ExpressionResult {
-  auto loc = ast->literalLoc;
-  auto type = gen.convertType(ast->type);
-  auto resultType = gen.emitter_.pointerType(type);
-
-  auto it = gen.stringLiterals_.find(ast->literal);
-  if (it == gen.stringLiterals_.end()) {
-    std::string str(ast->literal->stringValue());
-
-    switch (ast->literal->encoding()) {
-      case StringLiteralEncoding::kUtf16:
-        str.push_back('\0');
-        str.push_back('\0');
-        break;
-      case StringLiteralEncoding::kUtf32:
-      case StringLiteralEncoding::kWide:
-        str.push_back('\0');
-        str.push_back('\0');
-        str.push_back('\0');
-        str.push_back('\0');
-        break;
-      default:
-        str.push_back('\0');
-        break;
-    }
-
-    auto initializer =
-        ir::Initializer::byteString(std::string_view(str.data(), str.size()));
-
-    auto name = gen.newUniqueSymbolName(".str");
-
-    auto insertionGuard = ir::InsertionGuard(gen.emitter_);
-    gen.emitter_.setModuleInsertionPoint(false);
-    auto linkage = ir::Linkage::Internal;
-    (void)gen.declareGlobal(loc, {.name = name,
-                                  .type = type,
-                                  .linkage = linkage,
-                                  .isConstant = true,
-                                  .alignment = static_cast<std::uint64_t>(0),
-                                  .initializer = initializer,
-                                  .unknownLocation = false});
-
-    it = gen.stringLiterals_.insert_or_assign(ast->literal, name).first;
-  }
-
-  auto op = gen.emitter_.addressOfSymbol(loc, resultType, it->second);
-
-  return {op};
+  auto type = gen.emitter_.pointerType(gen.convertType(ast->type));
+  return {gen.emitStringLiteralAddress(ast->literalLoc, type, ast->literal)};
 }
 
 auto Codegen::ExpressionVisitor::operator()(
@@ -807,18 +800,35 @@ auto Codegen::ExpressionVisitor::operator()(NestedStatementExpressionAST* ast)
       if (last->expression && last->expression->type) lastExprStmt = last;
   }
 
+  const auto loc = ast->firstSourceLocation();
+  const auto yieldsObject = lastExprStmt && gen.holdsClassValue(ast->type);
+  auto object = yieldsObject ? gen.takeResultObject(ast) : ir::ValueRef{};
+  auto subobject = object ? gen.resultObjectSubobject() : nullptr;
+  const auto ownsTemporary = yieldsObject && !object;
+  if (ownsTemporary) object = gen.newTemp(ast->type, loc);
+
   gen.pushCleanup();
 
   auto count = lastExprStmt ? stmts.size() - 1 : stmts.size();
   for (std::size_t i = 0; i < count; ++i) gen.statement(stmts[i]);
 
-  ir::ValueRef result;
-  if (lastExprStmt)
-    result = gen.expression(lastExprStmt->expression, ExpressionFormat::kValue)
-                 .value;
+  auto result = object;
+  if (lastExprStmt) {
+    auto fullExpression =
+        FullExpression{gen, lastExprStmt->lastSourceLocation()};
+    if (yieldsObject) {
+      (void)gen.emitPrvalueInto(object, ast->type, lastExprStmt->expression,
+                                loc, subobject);
+    } else {
+      result =
+          gen.expression(lastExprStmt->expression, ExpressionFormat::kValue)
+              .value;
+    }
+  }
 
   gen.popCleanup(ast->statement->rbraceLoc);
 
+  if (ownsTemporary) gen.addTemporaryCleanup(object, ast->type);
   if (result) return {result};
   return {};
 }
@@ -954,6 +964,7 @@ auto Codegen::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
   if (auto classType = type_cast<ClassType>(ast->type)) {
     auto classSymbol = classType->symbol();
     auto closure = gen.takeResultObject(ast);
+    const auto ownsTemporary = !closure;
     if (!closure) closure = gen.newTemp(classType, ast->firstSourceLocation());
 
     if (ast->constructorSymbol) {
@@ -962,12 +973,17 @@ auto Codegen::ExpressionVisitor::operator()(LambdaExpressionAST* ast)
                              /*completeObject=*/true);
     }
 
-    for (auto captureNode : ListView{ast->captureList}) {
-      auto initExpr = capture_initializer(captureNode);
-      if (!initExpr) continue;
-      gen.emitCaptureInit(classSymbol, closure, captureNode, initExpr);
+    {
+      auto constructionScope =
+          CleanupScopeGuard{gen, ast->lastSourceLocation()};
+      for (auto captureNode : ListView{ast->captureList}) {
+        auto initExpr = capture_initializer(captureNode);
+        if (!initExpr) continue;
+        gen.emitCaptureInit(classSymbol, closure, captureNode, initExpr);
+      }
     }
 
+    if (ownsTemporary) gen.addTemporaryCleanup(closure, classType);
     return {closure};
   }
 
@@ -1094,6 +1110,8 @@ auto Codegen::ExpressionVisitor::operator()(SubscriptExpressionAST* ast)
     return {element, ValueCategory::kPrValue, /*isRValueMaterialized=*/true};
   }
 
+  index = gen.pointerIndex(loc, indexExpression->type, index);
+
   const Type* strideBaseType = nullptr;
   if (gen.traits.is_pointer(baseType))
     strideBaseType = gen.traits.get_element_type(baseType);
@@ -1132,9 +1150,29 @@ auto Codegen::ExpressionVisitor::operator()(SubscriptExpressionAST* ast)
   }
 
   auto op = gen.emitter_.subscript(loc, resultType, baseExpressionResult.value,
-                                   indexExpressionResult.value);
+                                   index);
 
   return {op};
+}
+
+auto Codegen::pointerOffset(SourceLocation loc, const Type* type,
+                            ir::ValueRef index) -> ir::ValueRef {
+  auto offsetType = pointerSizedIntType();
+  const auto width = emitter_.scalarWidth(emitter_.typeOf(index));
+  const auto offsetWidth = emitter_.scalarWidth(offsetType);
+  if (width == offsetWidth) return index;
+  if (width > offsetWidth) return emitter_.truncate(loc, index, offsetType);
+  auto representation = traits.value_representation(type);
+  if (representation && representation->isSigned)
+    return emitter_.signExtend(loc, index, offsetType);
+  return emitter_.zeroExtend(loc, index, offsetType);
+}
+
+auto Codegen::pointerIndex(SourceLocation loc, const Type* type,
+                           ir::ValueRef index) -> ir::ValueRef {
+  auto representation = traits.value_representation(type);
+  if (!representation || representation->isSigned) return index;
+  return pointerOffset(loc, type, index);
 }
 
 auto Codegen::builtinOperand(ExpressionAST* expression, ir::ValueRef value)
@@ -1742,15 +1780,21 @@ auto Codegen::ExpressionVisitor::incrementedValue(SourceLocation loc,
     return gen.emitter_.binaryOp(loc, ir::BinaryOp::XorInt, value, one);
   }
   const auto step = op == TokenKind::T_MINUS_MINUS ? -1 : 1;
-  if (gen.traits.is_floating_point(type)) {
-    auto amount = gen.emitter_.constantLiteral(
-        loc, valueType,
-        gen.getFloatAttr(ConstValue{static_cast<double>(step)}, type).value());
+  auto amount = stepValue(loc, type, step);
+  if (gen.traits.is_floating_point(type))
     return gen.emitter_.binaryOp(loc, ir::BinaryOp::AddFloat, value, amount);
-  }
-  auto amount = gen.emitter_.constantInt(loc, valueType, step);
   return gen.emitter_.binaryOp(loc, integerOp(type, ir::BinaryOp::AddInt),
                                value, amount);
+}
+
+auto Codegen::ExpressionVisitor::stepValue(SourceLocation loc, const Type* type,
+                                           int step) -> ir::ValueRef {
+  auto valueType = gen.convertType(type);
+  if (!gen.traits.is_floating_point(type))
+    return gen.emitter_.constantInt(loc, valueType, step);
+  return gen.emitter_.constantLiteral(
+      loc, valueType,
+      gen.getFloatAttr(ConstValue{static_cast<double>(step)}, type).value());
 }
 
 auto Codegen::ExpressionVisitor::vectorValue(ExpressionAST* expression,
@@ -3611,6 +3655,14 @@ auto Codegen::ExpressionVisitor::emitLValueToRValueConversion(
     return {expressionResult.value};
   }
 
+  if (gen.traits.is_atomic(ast->type) &&
+      ast_cast<TargetExpressionAST>(ast->expression)) {
+    auto valueType = gen.traits.remove_cv(gen.traits.remove_atomic(ast->type));
+    return {gen.emitter_.load(loc, gen.convertType(valueType),
+                              expressionResult.value,
+                              gen.getAlignment(valueType))};
+  }
+
   if (gen.traits.is_atomic(ast->type)) {
     return {emitAtomicLoad(loc, ast->type, expressionResult.value,
                            gen.lvalueAccess(ast->expression).isVolatile)};
@@ -3629,8 +3681,10 @@ auto Codegen::ExpressionVisitor::emitNumericConversion(
   auto loc = ast->firstSourceLocation();
   auto expressionResult = gen.expression(ast->expression);
   auto resultType = gen.convertType(ast->type);
+  auto targetType = gen.traits.underlying_type(ast->type);
+  if (!targetType) targetType = ast->type;
 
-  if (gen.traits.is_bool(ast->type)) {
+  if (gen.traits.is_bool(targetType)) {
     auto zero = gen.emitter_.constantZero(
         loc, gen.emitter_.typeOf(expressionResult.value));
     if (gen.traits.is_floating_point(ast->expression->type))
@@ -3703,7 +3757,7 @@ auto Codegen::ExpressionVisitor::emitNumericConversion(
     }
 
     case ImplicitCastKind::kFloatingIntegralConversion:
-      if (gen.traits.is_floating_point(ast->type)) {
+      if (gen.traits.is_floating_point(targetType)) {
         if (auto representation =
                 gen.traits.integral_representation(ast->expression->type);
             representation && representation->isSigned) {
@@ -3718,8 +3772,8 @@ auto Codegen::ExpressionVisitor::emitNumericConversion(
         return {op};
       }
 
-      if (gen.traits.is_integral(ast->type)) {
-        if (gen.traits.is_signed(ast->type)) {
+      if (gen.traits.is_integral(targetType)) {
+        if (gen.traits.is_signed(targetType)) {
           auto op = gen.emitter_.floatToSignedInt(loc, expressionResult.value,
                                                   resultType);
           return {op};
@@ -3800,6 +3854,8 @@ auto Codegen::ExpressionVisitor::emitPointerConversion(
     }
 
     case ImplicitCastKind::kBooleanConversion: {
+      if (gen.traits.is_null_pointer(ast->expression->type))
+        return {gen.emitter_.constantInt(loc, gen.emitter_.integerType(1), 0)};
       if (gen.traits.is_member_pointer(ast->expression->type)) {
         auto value = expressionResult.value;
         auto nullValue = gen.nullMemberObjectPointer();
@@ -4294,16 +4350,39 @@ auto Codegen::ExpressionVisitor::operator()(BinaryExpressionAST* ast)
                           rightExpressionResult);
 }
 
+auto Codegen::ExpressionVisitor::complexOperand(SourceLocation loc,
+                                                const Type* type,
+                                                ir::ValueRef value)
+    -> ComplexOperand {
+  auto complexType = unqualified_cast<ComplexType>(type);
+  if (!complexType) return {.real = value};
+  return {.real = emitComplexPart(loc, value, complexType, 0),
+          .imag = emitComplexPart(loc, value, complexType, 1)};
+}
+
+auto Codegen::ExpressionVisitor::emitComplexOperation(
+    SourceLocation loc, TokenKind op, ExpressionAST* leftExpression,
+    ExpressionAST* rightExpression, ir::ValueRef left, ir::ValueRef right)
+    -> ExpressionResult {
+  auto complexType = unqualified_cast<ComplexType>(leftExpression->type);
+  if (!complexType)
+    complexType = unqualified_cast<ComplexType>(rightExpression->type);
+  auto lhs = complexOperand(loc, leftExpression->type, left);
+  auto rhs = complexOperand(loc, rightExpression->type, right);
+  if (op == TokenKind::T_EQUAL_EQUAL || op == TokenKind::T_EXCLAIM_EQUAL)
+    return emitComplexEquality(loc, op, complexType, lhs, rhs);
+  return emitComplexArithmeticOp(loc, op, complexType, lhs, rhs);
+}
+
 auto Codegen::ExpressionVisitor::emitComplexArithmeticOp(
     SourceLocation loc, TokenKind op, const ComplexType* complexType,
-    ir::ValueRef left, ir::ValueRef right) -> ExpressionResult {
+    const ComplexOperand& left, const ComplexOperand& right)
+    -> ExpressionResult {
   auto elementType = complexType->elementType();
   auto irElementType = gen.convertType(elementType);
-
-  auto a = emitComplexPart(loc, left, complexType, 0);
-  auto b = emitComplexPart(loc, left, complexType, 1);
-  auto c = emitComplexPart(loc, right, complexType, 0);
-  auto d = emitComplexPart(loc, right, complexType, 1);
+  const auto isFloating = gen.traits.is_floating_point(elementType);
+  const auto [a, b] = left;
+  const auto [c, d] = right;
 
   auto element = [&](TokenKind elementOp, ir::ValueRef x,
                      ir::ValueRef y) -> ir::ValueRef {
@@ -4311,36 +4390,61 @@ auto Codegen::ExpressionVisitor::emitComplexArithmeticOp(
                                   y)
         .value;
   };
+  auto result = [&](ir::ValueRef real, ir::ValueRef imag) -> ExpressionResult {
+    return {makeComplexValue(loc, complexType, real, imag)};
+  };
 
   switch (op) {
     case TokenKind::T_PLUS:
-    case TokenKind::T_MINUS:
-      return {makeComplexValue(loc, complexType, element(op, a, c),
-                               element(op, b, d))};
+      if (!b) return result(element(op, a, c), d);
+      if (!d) return result(element(op, a, c), b);
+      return result(element(op, a, c), element(op, b, d));
+
+    case TokenKind::T_MINUS: {
+      if (!d) return result(element(op, a, c), b);
+      if (b) return result(element(op, a, c), element(op, b, d));
+      auto negated =
+          isFloating
+              ? gen.emitter_.negateFloat(loc, irElementType, d)
+              : element(op, gen.emitter_.constantZero(loc, irElementType), d);
+      return result(element(op, a, c), negated);
+    }
 
     case TokenKind::T_STAR: {
-      auto ac = element(TokenKind::T_STAR, a, c);
-      auto bd = element(TokenKind::T_STAR, b, d);
-      auto ad = element(TokenKind::T_STAR, a, d);
-      auto bc = element(TokenKind::T_STAR, b, c);
-      return {makeComplexValue(loc, complexType,
-                               element(TokenKind::T_MINUS, ac, bd),
-                               element(TokenKind::T_PLUS, ad, bc))};
+      auto ac = element(op, a, c);
+      if (!b) return result(ac, element(op, a, d));
+      if (!d) return result(ac, element(op, b, c));
+      auto bd = element(op, b, d);
+      auto ad = element(op, a, d);
+      auto bc = element(op, b, c);
+      auto real = element(TokenKind::T_MINUS, ac, bd);
+      auto imag = element(TokenKind::T_PLUS, ad, bc);
+      if (!isFloating) return result(real, imag);
+      return emitComplexProductRecovery(loc, complexType, left, right,
+                                        {.real = real, .imag = imag});
     }
 
     case TokenKind::T_SLASH: {
+      if (!d) return result(element(op, a, c), element(op, b, c));
+      if (isFloating) {
+        auto dividend = left;
+        if (!b) dividend.imag = gen.emitter_.constantZero(loc, irElementType);
+        return {complexRuntimeCall(loc, "__div", complexType, dividend, right)};
+      }
       auto cc = element(TokenKind::T_STAR, c, c);
       auto dd = element(TokenKind::T_STAR, d, d);
       auto denominator = element(TokenKind::T_PLUS, cc, dd);
-      auto ac = element(TokenKind::T_STAR, a, c);
-      auto bd = element(TokenKind::T_STAR, b, d);
-      auto bc = element(TokenKind::T_STAR, b, c);
+      auto real = element(TokenKind::T_STAR, a, c);
       auto ad = element(TokenKind::T_STAR, a, d);
-      auto real = element(TokenKind::T_SLASH,
-                          element(TokenKind::T_PLUS, ac, bd), denominator);
-      auto imag = element(TokenKind::T_SLASH,
-                          element(TokenKind::T_MINUS, bc, ad), denominator);
-      return {makeComplexValue(loc, complexType, real, imag)};
+      auto imag = gen.emitter_.constantZero(loc, irElementType);
+      if (b) {
+        real =
+            element(TokenKind::T_PLUS, real, element(TokenKind::T_STAR, b, d));
+        imag = element(TokenKind::T_STAR, b, c);
+      }
+      return result(
+          element(op, real, denominator),
+          element(op, element(TokenKind::T_MINUS, imag, ad), denominator));
     }
 
     default:
@@ -4350,39 +4454,82 @@ auto Codegen::ExpressionVisitor::emitComplexArithmeticOp(
   return {gen.emitTodoExpr(loc, "complex arithmetic operator")};
 }
 
-auto Codegen::ExpressionVisitor::emitComplexComparisonOp(
-    SourceLocation loc, TokenKind op, const ComplexType* complexType,
-    ir::ValueRef left, ir::ValueRef right) -> ExpressionResult {
+auto Codegen::ExpressionVisitor::emitComplexProductRecovery(
+    SourceLocation loc, const ComplexType* complexType,
+    const ComplexOperand& left, const ComplexOperand& right,
+    const ComplexOperand& product) -> ExpressionResult {
+  auto irType = gen.convertType(complexType);
+  const auto alignment = gen.getAlignment(complexType);
+  auto result = gen.newTemp(complexType, loc);
+  gen.emitter_.store(
+      loc, makeComplexValue(loc, complexType, product.real, product.imag),
+      result, alignment);
+  auto done = gen.newBlock();
+  for (auto part : {product.real, product.imag}) {
+    auto isNaN = gen.emitter_.compareFloat(
+        loc, ir::FloatPredicate::UnorderedNotEqual, part, part);
+    auto next = gen.newBlock();
+    gen.emitter_.condBranch(loc, isNaN, next, done);
+    gen.emitter_.setInsertionBlock(next);
+  }
+  gen.emitter_.store(loc,
+                     complexRuntimeCall(loc, "__mul", complexType, left, right),
+                     result, alignment);
+  gen.branch(loc, done);
+  gen.emitter_.setInsertionBlock(done);
+  return {gen.emitter_.load(loc, irType, result, alignment)};
+}
+
+auto Codegen::ExpressionVisitor::complexRuntimeCall(
+    SourceLocation loc, std::string_view operation,
+    const ComplexType* complexType, const ComplexOperand& left,
+    const ComplexOperand& right) -> ir::ValueRef {
   auto elementType = complexType->elementType();
-  auto boolType = gen.convertType(control()->getBoolType());
-
-  auto a = emitComplexPart(loc, left, complexType, 0);
-  auto b = emitComplexPart(loc, left, complexType, 1);
-  auto c = emitComplexPart(loc, right, complexType, 0);
-  auto d = emitComplexPart(loc, right, complexType, 1);
-
-  auto realEqual =
-      emitBinaryComparisonOp(loc, op, boolType, elementType, a, c).value;
-  auto imagEqual =
-      emitBinaryComparisonOp(loc, op, boolType, elementType, b, d).value;
-
-  if (!realEqual || !imagEqual)
-    return {gen.emitTodoExpr(loc, "complex comparison operator")};
-
-  switch (op) {
-    case TokenKind::T_EQUAL_EQUAL:
-      return {gen.emitter_.binaryOp(loc, ir::BinaryOp::AndInt, realEqual,
-                                    imagEqual)};
-
-    case TokenKind::T_EXCLAIM_EQUAL:
-      return {gen.emitter_.binaryOp(loc, ir::BinaryOp::OrInt, realEqual,
-                                    imagEqual)};
-
-    default:
-      break;
+  const auto digits = control()
+                          ->memoryLayout()
+                          ->floatingPointFormat(elementType)
+                          .value_or(FloatingPointFormat{})
+                          .significandDigits;
+  auto suffix = "sc3";
+  const Type* operandType = control()->getFloatType();
+  if (digits > 24) {
+    operandType = elementType;
+    suffix = digits > 64 ? "tc3" : digits > 53 ? "xc3" : "dc3";
   }
 
-  return {gen.emitTodoExpr(loc, "complex comparison operator")};
+  auto resultType = control()->getComplexType(operandType);
+  auto functionType = control()->getFunctionType(
+      resultType, {operandType, operandType, operandType, operandType});
+  auto function = resolveBuiltinLibcallSymbol(
+      gen.unit_, std::format("{}{}", operation, suffix).c_str(), functionType);
+  std::vector<ExpressionResult> arguments;
+  for (auto part : {left.real, left.imag, right.real, right.imag})
+    arguments.push_back(
+        {emitArithmeticConversion(loc, part, elementType, operandType)});
+  auto result = gen.emitCall(loc, function, {}, std::move(arguments));
+  return emitComplexOperand(loc, result.value, resultType, complexType);
+}
+
+auto Codegen::ExpressionVisitor::emitComplexEquality(
+    SourceLocation loc, TokenKind op, const ComplexType* complexType,
+    ComplexOperand left, ComplexOperand right) -> ExpressionResult {
+  auto elementType = complexType->elementType();
+  auto boolType = gen.convertType(control()->getBoolType());
+  auto zero = gen.emitter_.constantZero(loc, gen.convertType(elementType));
+  if (!left.imag) left.imag = zero;
+  if (!right.imag) right.imag = zero;
+
+  auto realEqual = emitBinaryComparisonOp(loc, op, boolType, elementType,
+                                          left.real, right.real)
+                       .value;
+  auto imagEqual = emitBinaryComparisonOp(loc, op, boolType, elementType,
+                                          left.imag, right.imag)
+                       .value;
+  if (!realEqual || !imagEqual)
+    return {gen.emitTodoExpr(loc, "complex comparison operator")};
+  const auto combine = op == TokenKind::T_EQUAL_EQUAL ? ir::BinaryOp::AndInt
+                                                      : ir::BinaryOp::OrInt;
+  return {gen.emitter_.binaryOp(loc, combine, realEqual, imagEqual)};
 }
 
 auto Codegen::ExpressionVisitor::emitBinaryArithmeticOpFloat(
@@ -4445,29 +4592,28 @@ auto Codegen::ExpressionVisitor::emitBinaryArithmeticOpIntegral(
 }
 
 auto Codegen::ExpressionVisitor::emitBinaryArithmeticOpPointer(
-    SourceLocation loc, TokenKind op, ir::TypeRef resultType, ir::ValueRef left,
+    SourceLocation loc, TokenKind op, const Type* leftType,
+    const Type* rightType, ir::TypeRef resultType, ir::ValueRef left,
     ir::ValueRef right) -> ExpressionResult {
   switch (op) {
     case TokenKind::T_PLUS: {
-      auto base = left;
-      auto offset = right;
-      if (!(gen.emitter_.typeKind(gen.emitter_.typeOf(left)) ==
-            ir::TypeKind::Pointer)) {
-        std::swap(base, offset);
+      if (!gen.traits.is_pointer(leftType)) {
+        std::swap(left, right);
+        std::swap(leftType, rightType);
       }
-      return {gen.emitter_.pointerAdd(loc, resultType, base, offset)};
+      auto index = gen.pointerIndex(loc, rightType, right);
+      return {gen.emitter_.pointerAdd(loc, resultType, left, index)};
     }
     case TokenKind::T_MINUS: {
-      if ((gen.emitter_.typeKind(gen.emitter_.typeOf(right)) ==
-           ir::TypeKind::Pointer)) {
+      if (gen.traits.is_pointer(rightType)) {
         return {gen.emitter_.pointerDiff(
             loc, gen.convertType(control()->getLongIntType()), left, right)};
       }
-      auto offsetType = gen.emitter_.typeOf(right);
-      auto zero = gen.emitter_.constantInt(loc, offsetType, 0);
-      auto offset =
-          gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt, zero, right);
-      return {gen.emitter_.pointerAdd(loc, resultType, left, offset)};
+      auto offset = gen.pointerOffset(loc, rightType, right);
+      auto zero = gen.emitter_.constantInt(loc, gen.emitter_.typeOf(offset), 0);
+      auto negated =
+          gen.emitter_.binaryOp(loc, ir::BinaryOp::SubInt, zero, offset);
+      return {gen.emitter_.pointerAdd(loc, resultType, left, negated)};
     }
     default:
       break;
@@ -4479,10 +4625,6 @@ auto Codegen::ExpressionVisitor::emitBinaryArithmeticOp(
     SourceLocation loc, TokenKind op, ir::TypeRef resultType,
     const Type* leftType, ir::ValueRef left, ir::ValueRef right)
     -> ExpressionResult {
-  if (auto complexType = unqualified_cast<ComplexType>(leftType)) {
-    return emitComplexArithmeticOp(loc, op, complexType, left, right);
-  }
-
   if (gen.traits.is_vector(leftType))
     leftType = gen.traits.get_element_type(leftType);
 
@@ -4684,10 +4826,6 @@ auto Codegen::ExpressionVisitor::emitBinaryComparisonOp(
     SourceLocation loc, TokenKind op, ir::TypeRef resultType,
     const Type* leftType, ir::ValueRef left, ir::ValueRef right)
     -> ExpressionResult {
-  if (auto complexType = unqualified_cast<ComplexType>(leftType)) {
-    return emitComplexComparisonOp(loc, op, complexType, left, right);
-  }
-
   if (gen.traits.is_vector(leftType)) {
     auto elementType = gen.traits.get_element_type(leftType);
     auto lanes =
@@ -4818,13 +4956,19 @@ auto Codegen::ExpressionVisitor::binaryExpression(
     ExpressionAST* leftExpression, ExpressionAST* rightExpression,
     ExpressionResult leftExpressionResult,
     ExpressionResult rightExpressionResult) -> ExpressionResult {
+  if (gen.traits.is_complex(leftExpression->type) ||
+      gen.traits.is_complex(rightExpression->type))
+    return emitComplexOperation(opLoc, op, leftExpression, rightExpression,
+                                leftExpressionResult.value,
+                                rightExpressionResult.value);
+
   switch (op) {
     case TokenKind::T_PLUS:
       if (gen.traits.is_pointer(leftExpression->type) ||
           gen.traits.is_pointer(rightExpression->type)) {
-        return emitBinaryArithmeticOpPointer(opLoc, op, resultType,
-                                             leftExpressionResult.value,
-                                             rightExpressionResult.value);
+        return emitBinaryArithmeticOpPointer(
+            opLoc, op, leftExpression->type, rightExpression->type, resultType,
+            leftExpressionResult.value, rightExpressionResult.value);
       }
       return emitBinaryArithmeticOp(opLoc, op, resultType, leftExpression->type,
                                     leftExpressionResult.value,
@@ -4832,9 +4976,9 @@ auto Codegen::ExpressionVisitor::binaryExpression(
 
     case TokenKind::T_MINUS:
       if (gen.traits.is_pointer(leftExpression->type)) {
-        return emitBinaryArithmeticOpPointer(opLoc, op, resultType,
-                                             leftExpressionResult.value,
-                                             rightExpressionResult.value);
+        return emitBinaryArithmeticOpPointer(
+            opLoc, op, leftExpression->type, rightExpression->type, resultType,
+            leftExpressionResult.value, rightExpressionResult.value);
       }
 
       return emitBinaryArithmeticOp(opLoc, op, resultType, leftExpression->type,
@@ -4909,25 +5053,14 @@ auto Codegen::ExpressionVisitor::operator()(ConditionalExpressionAST* ast)
 
   auto endLoc = lastTokenLocation(ast);
 
-  if (isVoid) {
-    gen.emitter_.setInsertionBlock(trueBlock);
-    (void)gen.expression(ast->iftrueExpression);
-    gen.branch(endLoc, endBlock);
-
-    gen.emitter_.setInsertionBlock(falseBlock);
-    (void)gen.expression(ast->iffalseExpression);
-    gen.branch(endLoc, endBlock);
-
-    gen.emitter_.setInsertionBlock(endBlock);
-    return {};
-  }
-
   auto emitArm = [&](ExpressionAST* arm, ir::BlockRef armBlock,
                      SourceLocation storeLoc) {
     gen.emitter_.setInsertionBlock(armBlock);
     auto conditionalEvaluation = ConditionalEvaluation{gen};
 
-    if (sharesResultObject) {
+    if (isVoid) {
+      (void)gen.expression(arm);
+    } else if (sharesResultObject) {
       (void)gen.emitPrvalueInto(t, type, arm, storeLoc);
     } else {
       auto armResult = gen.expression(arm);
@@ -4941,6 +5074,8 @@ auto Codegen::ExpressionVisitor::operator()(ConditionalExpressionAST* ast)
   emitArm(ast->iffalseExpression, falseBlock, ast->colonLoc);
 
   gen.emitter_.setInsertionBlock(endBlock);
+
+  if (isVoid) return {};
 
   if (sharesResultObject && !object) gen.addTemporaryCleanup(t, type);
 
@@ -5012,6 +5147,7 @@ auto Codegen::ExpressionVisitor::operator()(AssignmentExpressionAST* ast)
     }
 
     if (gen.unit_->language() == LanguageKind::kC) {
+      if (gen.traits.is_atomic(assignedType)) return rightExpressionResult;
       auto resultLoc = ast->firstSourceLocation();
       auto resultType = gen.convertType(ast->leftExpression->type);
 
@@ -5046,29 +5182,40 @@ auto Codegen::ExpressionVisitor::operator()(RightExpressionAST* ast)
 auto Codegen::ExpressionVisitor::emitAtomicCompoundAssignment(
     CompoundAssignmentExpressionAST* ast, ExpressionResult operand)
     -> ExpressionResult {
-  auto binaryOp = get_underlying_binary_op(ast->op);
-
-  auto loc = ast->opLoc;
+  const auto loc = ast->opLoc;
+  const auto binaryOp = get_underlying_binary_op(ast->op);
+  const auto isVolatile = gen.lvalueAccess(ast->targetExpression).isVolatile;
   auto address = gen.expression(ast->targetExpression);
+  auto objectType = gen.traits.remove_cv(
+      gen.traits.remove_atomic(ast->targetExpression->type));
+  auto operandType = ast->rightExpression->type;
+  const auto yieldsValue = gen.unit_->language() == LanguageKind::kC &&
+                           format != ExpressionFormat::kSideEffect;
+  const auto result = yieldsValue ? AtomicResult::kUpdated : AtomicResult::kOld;
 
-  if (!address.value || !operand.value) {
-    return {gen.emitTodoExpr(ast->firstSourceLocation(),
-                             "atomic compound assignment")};
-  }
-
-  auto valueType = gen.traits.remove_atomic(ast->targetExpression->type);
-
-  auto old = emitAtomicReadModifyWrite(
-      loc, binaryOp, valueType, address.value, operand.value,
-      gen.lvalueAccess(ast->targetExpression).isVolatile);
-
-  if (!old) {
-    return {gen.emitTodoExpr(ast->firstSourceLocation(),
-                             "atomic compound assignment")};
+  ir::ValueRef updated;
+  if (gen.traits.is_pointer(objectType)) {
+    updated =
+        emitAtomicPointerStep(loc, binaryOp, objectType, operandType,
+                              address.value, operand.value, isVolatile, result);
+  } else if (auto operation = atomicOperation(binaryOp, objectType,
+                                              ast->leftExpression->type)) {
+    auto value =
+        emitArithmeticConversion(loc, operand.value, operandType, objectType);
+    updated = gen.emitAtomicUpdate(loc, *operation, objectType, address.value,
+                                   value, {.isVolatile = isVolatile}, result);
+  } else {
+    auto values = gen.emitAtomicUpdateLoop(
+        loc, objectType, address.value, isVolatile, [&](ir::ValueRef previous) {
+          return compoundAssignedValue(ast, previous, operand);
+        });
+    if (yieldsValue)
+      updated = gen.emitter_.load(loc, gen.convertType(objectType),
+                                  values.updated, gen.getAlignment(objectType));
   }
 
   if (format == ExpressionFormat::kSideEffect) return {};
-
+  if (yieldsValue) return {updated};
   return address;
 }
 
@@ -6291,6 +6438,7 @@ void Codegen::emitCaptureInit(ClassSymbol* classSymbol, ir::ValueRef closure,
   auto fieldPtr = memberAddress(loc, closure, field->type(), fieldInfo->index);
 
   emitFieldInitializer(loc, field, fieldPtr, initializer);
+  addSubobjectCleanup(loc, fieldPtr, field->type(), true);
 }
 
 auto Codegen::emitCtorCall(SourceLocation loc, FunctionSymbol* ctor,
@@ -6349,6 +6497,8 @@ void Codegen::emitInlinedConstructor(SourceLocation loc,
 auto Codegen::ExpressionVisitor::emitArithmeticConversion(
     SourceLocation loc, ir::ValueRef value, const Type* sourceType,
     const Type* targetType) -> ir::ValueRef {
+  if (auto type = gen.traits.underlying_type(sourceType)) sourceType = type;
+  if (auto type = gen.traits.underlying_type(targetType)) targetType = type;
   if (gen.traits.is_same(sourceType, targetType)) return value;
 
   return emitElementConversion(loc, value, sourceType, targetType,
@@ -6479,60 +6629,94 @@ void Codegen::ExpressionVisitor::emitAtomicStore(SourceLocation loc,
   gen.emitter_.atomicStore(loc, value, address, {.isVolatile = isVolatile});
 }
 
-auto Codegen::ExpressionVisitor::emitAtomicReadModifyWrite(
-    SourceLocation loc, TokenKind binaryOp, const Type* valueType,
-    ir::ValueRef address, ir::ValueRef operand, bool isVolatile)
-    -> ir::ValueRef {
-  ir::AtomicOperation operation;
+auto Codegen::ExpressionVisitor::atomicOperation(TokenKind binaryOp,
+                                                 const Type* objectType,
+                                                 const Type* operationType)
+    -> std::optional<ir::AtomicOperation> {
+  const auto isSum =
+      binaryOp == TokenKind::T_PLUS || binaryOp == TokenKind::T_MINUS;
+  if (gen.traits.is_floating_point(objectType)) {
+    if (!isSum || !gen.traits.is_same(objectType, operationType))
+      return std::nullopt;
+    if (control()->memoryLayout()->sizeOf(objectType).value_or(0) > 8)
+      return std::nullopt;
+  } else {
+    if (!gen.traits.is_integral_or_enum(objectType)) return std::nullopt;
+    if (!gen.traits.is_integral_or_enum(operationType)) return std::nullopt;
+    if (gen.traits.is_bool(objectType)) return std::nullopt;
+    if (type_cast<BitIntType>(objectType)) return std::nullopt;
+    if (type_cast<UnsignedBitIntType>(objectType)) return std::nullopt;
+  }
 
   switch (binaryOp) {
     case TokenKind::T_PLUS:
-      operation = ir::AtomicOperation::Add;
-      break;
+      return ir::AtomicOperation::Add;
     case TokenKind::T_MINUS:
-      operation = ir::AtomicOperation::Sub;
-      break;
+      return ir::AtomicOperation::Sub;
     case TokenKind::T_AMP:
-      operation = ir::AtomicOperation::And;
-      break;
+      return ir::AtomicOperation::And;
     case TokenKind::T_BAR:
-      operation = ir::AtomicOperation::Or;
-      break;
+      return ir::AtomicOperation::Or;
     case TokenKind::T_CARET:
-      operation = ir::AtomicOperation::Xor;
-      break;
+      return ir::AtomicOperation::Xor;
     default:
-      return {};
+      return std::nullopt;
   }
+}
 
-  auto objectType = gen.traits.remove_cv(valueType);
-  return gen.emitAtomicUpdate(loc, operation, objectType, address,
-                              gen.scaledAtomicOperand(loc, objectType, operand),
-                              {.isVolatile = isVolatile}, AtomicResult::kOld);
+auto Codegen::ExpressionVisitor::emitAtomicPointerStep(
+    SourceLocation loc, TokenKind binaryOp, const Type* pointerType,
+    const Type* stepType, ir::ValueRef address, ir::ValueRef step,
+    bool isVolatile, AtomicResult result) -> ir::ValueRef {
+  const auto operation = binaryOp == TokenKind::T_PLUS
+                             ? ir::AtomicOperation::Add
+                             : ir::AtomicOperation::Sub;
+  auto old = gen.emitAtomicUpdate(
+      loc, operation, pointerType, address,
+      gen.scaledAtomicOperand(loc, pointerType, stepType, step),
+      {.isVolatile = isVolatile}, AtomicResult::kOld);
+  if (result == AtomicResult::kOld) return old;
+  return emitBinaryArithmeticOpPointer(loc, binaryOp, pointerType, stepType,
+                                       gen.convertType(pointerType), old, step)
+      .value;
 }
 
 auto Codegen::ExpressionVisitor::emitAtomicIncrDecr(
     SourceLocation loc, TokenKind op, const Type* atomicType,
     ir::ValueRef address, bool postfix, bool isVolatile) -> ExpressionResult {
-  auto valueType = gen.traits.remove_atomic(atomicType);
-  auto irValueType = gen.convertType(valueType);
-
-  auto one = gen.emitter_.constantInt(loc, irValueType, 1);
-
+  auto objectType = gen.traits.remove_cv(gen.traits.remove_atomic(atomicType));
   const auto binaryOp =
       op == TokenKind::T_PLUS_PLUS ? TokenKind::T_PLUS : TokenKind::T_MINUS;
+  const auto yieldsLvalue =
+      !postfix && gen.unit_->language() != LanguageKind::kC;
+  const auto result =
+      postfix || yieldsLvalue ? AtomicResult::kOld : AtomicResult::kUpdated;
 
-  auto old = emitAtomicReadModifyWrite(loc, binaryOp, valueType, address, one,
-                                       isVolatile);
-
-  if (!old) {
-    return {gen.emitTodoExpr(loc, "atomic increment")};
+  ir::ValueRef value;
+  if (gen.traits.is_pointer(objectType)) {
+    auto stepType = gen.traits.make_signed(control()->getSizeType());
+    value =
+        emitAtomicPointerStep(loc, binaryOp, objectType, stepType, address,
+                              stepValue(loc, stepType, 1), isVolatile, result);
+  } else if (auto operation =
+                 atomicOperation(binaryOp, objectType, objectType)) {
+    value = gen.emitAtomicUpdate(loc, *operation, objectType, address,
+                                 stepValue(loc, objectType, 1),
+                                 {.isVolatile = isVolatile}, result);
+  } else {
+    auto load = [&](ir::ValueRef storage) {
+      return gen.emitter_.load(loc, gen.convertType(objectType), storage,
+                               gen.getAlignment(objectType));
+    };
+    auto values = gen.emitAtomicUpdateLoop(
+        loc, objectType, address, isVolatile, [&](ir::ValueRef previous) {
+          return incrementedValue(loc, objectType, op, load(previous));
+        });
+    value = load(postfix ? values.previous : values.updated);
   }
 
-  if (postfix) return {old};
-
-  return emitBinaryArithmeticOp(loc, binaryOp, irValueType, valueType, old,
-                                one);
+  if (yieldsLvalue) return {address};
+  return {value};
 }
 
 auto Codegen::ExpressionVisitor::emitComplexToBoolean(

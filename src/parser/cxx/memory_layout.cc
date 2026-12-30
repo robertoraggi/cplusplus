@@ -1101,6 +1101,115 @@ auto FloatingPointFormat::quotient(long double left, long double right) const
   return rounded(value, std::signbit(right) ? 0 <=> remainder : remainder);
 }
 
+namespace {
+struct ComplexOperand {
+  long double real = 0;
+  long double imag = 0;
+
+  explicit ComplexOperand(const ComplexParts& parts)
+      : real(parts.real), imag(parts.imag) {}
+
+  [[nodiscard]] auto isInfinite() const -> bool {
+    return std::isinf(real) || std::isinf(imag);
+  }
+
+  [[nodiscard]] auto isFinite() const -> bool {
+    return std::isfinite(real) && std::isfinite(imag);
+  }
+
+  [[nodiscard]] auto isNaN() const -> bool {
+    return std::isnan(real) && std::isnan(imag);
+  }
+
+  void replaceInfinities() {
+    for (auto part : {&real, &imag})
+      *part = std::copysign(std::isinf(*part) ? 1.0L : 0.0L, *part);
+  }
+
+  void replaceNaNs() {
+    for (auto part : {&real, &imag})
+      if (std::isnan(*part)) *part = std::copysign(0.0L, *part);
+  }
+};
+}  // namespace
+
+auto FloatingPointFormat::product(const ComplexParts& left,
+                                  const ComplexParts& right) const
+    -> ComplexParts {
+  ComplexOperand z{left};
+  ComplexOperand w{right};
+  const auto ac = product(z.real, w.real);
+  const auto bd = product(z.imag, w.imag);
+  const auto ad = product(z.real, w.imag);
+  const auto bc = product(z.imag, w.real);
+  const ComplexParts result{difference(ac, bd), sum(ad, bc)};
+  if (!ComplexOperand{result}.isNaN()) return result;
+
+  auto recovers = false;
+  if (z.isInfinite()) {
+    z.replaceInfinities();
+    w.replaceNaNs();
+    recovers = true;
+  }
+  if (w.isInfinite()) {
+    w.replaceInfinities();
+    z.replaceNaNs();
+    recovers = true;
+  }
+  if (!recovers &&
+      (std::isinf(ac) || std::isinf(bd) || std::isinf(ad) || std::isinf(bc))) {
+    z.replaceNaNs();
+    w.replaceNaNs();
+    recovers = true;
+  }
+  if (!recovers) return result;
+
+  constexpr auto infinity = std::numeric_limits<long double>::infinity();
+  return {infinity * (z.real * w.real - z.imag * w.imag),
+          infinity * (z.real * w.imag + z.imag * w.real)};
+}
+
+auto FloatingPointFormat::quotient(const ComplexParts& left,
+                                   const ComplexParts& right) const
+    -> ComplexParts {
+  constexpr auto infinity = std::numeric_limits<long double>::infinity();
+  ComplexOperand z{left};
+  ComplexOperand w{right};
+  const auto exponent =
+      std::logb(std::fmax(std::fabs(w.real), std::fabs(w.imag)));
+  auto scale = 0;
+  if (std::isfinite(exponent)) {
+    scale = -static_cast<int>(exponent);
+    w.real = rounded(std::scalbn(w.real, scale));
+    w.imag = rounded(std::scalbn(w.imag, scale));
+  }
+  const auto denominator =
+      sum(product(w.real, w.real), product(w.imag, w.imag));
+  const auto real = sum(product(z.real, w.real), product(z.imag, w.imag));
+  const auto imag =
+      difference(product(z.imag, w.real), product(z.real, w.imag));
+  const ComplexParts result{
+      rounded(std::scalbn(quotient(real, denominator), scale)),
+      rounded(std::scalbn(quotient(imag, denominator), scale))};
+  if (!ComplexOperand{result}.isNaN()) return result;
+
+  if (denominator == 0 && !z.isNaN()) {
+    const auto unbounded = std::copysign(infinity, w.real);
+    return {unbounded * z.real, unbounded * z.imag};
+  }
+  auto factor = 0.0L;
+  if (z.isInfinite() && w.isFinite()) {
+    z.replaceInfinities();
+    factor = infinity;
+  } else if (exponent == infinity && z.isFinite()) {
+    w.replaceInfinities();
+  } else {
+    return result;
+  }
+  return {factor * (z.real * w.real + z.imag * w.imag),
+          factor * (z.imag * w.real - z.real * w.imag)};
+}
+
 auto FloatingPointFormat::literalValue(std::string_view spelling) const
     -> long double {
   const auto format =

@@ -861,6 +861,7 @@ struct TypeChecker::Visitor {
   void operator()(PackIndexExpressionAST* ast);
   void operator()(GenericSelectionExpressionAST* ast);
   void operator()(NestedStatementExpressionAST* ast);
+  void convert_statement_expression_result(ExpressionAST*& expr);
   void operator()(DefaultInitializerExpressionAST* ast);
   void operator()(NestedExpressionAST* ast);
   void operator()(IdExpressionAST* ast);
@@ -1135,19 +1136,40 @@ void TypeChecker::Visitor::operator()(NestedStatementExpressionAST* ast) {
     return;
   }
 
-  if (!ast->type) {
-    StatementAST* lastStmt = nullptr;
-    for (auto node : ListView{ast->statement->statementList}) lastStmt = node;
-    if (auto exprStmt = ast_cast<ExpressionStatementAST>(lastStmt)) {
-      if (exprStmt->expression && exprStmt->expression->type) {
-        ast->type = exprStmt->expression->type;
-        ast->valueCategory = exprStmt->expression->valueCategory;
-      }
-    }
-    if (!ast->type) ast->type = control()->getVoidType();
+  ast->type = control()->getVoidType();
+  ast->valueCategory = ValueCategory::kPrValue;
+
+  StatementAST* lastStatement = nullptr;
+  for (auto node : ListView{ast->statement->statementList})
+    lastStatement = node;
+
+  auto result = ast_cast<ExpressionStatementAST>(lastStatement);
+  if (!result || !result->expression) return;
+  convert_statement_expression_result(result->expression);
+  ast->type = result->expression->type;
+}
+
+void TypeChecker::Visitor::convert_statement_expression_result(
+    ExpressionAST*& expr) {
+  if (!expr->type || is_dependent_type(expr->type)) return;
+
+  stdconv_.decayOperand(expr);
+  if (!is_glvalue(expr)) return;
+
+  if (!isCxx() || !traits.is_class_or_union(expr->type)) {
+    stdconv_.prepareOperand(expr);
+    return;
   }
-  if (ast->valueCategory == ValueCategory::kNone)
-    ast->valueCategory = ValueCategory::kPrValue;
+
+  if (!implicit_conversion(expr, traits.remove_cv(expr->type))) {
+    error(expr->firstSourceLocation(),
+          std::format("the value of type '{}' of a statement expression cannot "
+                      "be copied",
+                      to_diag_string(expr->type, "",
+                                     check.diagnosticPrintOptions())));
+    return;
+  }
+  check.useConversionFunction(expr);
 }
 
 void TypeChecker::Visitor::operator()(DefaultInitializerExpressionAST* ast) {
@@ -7995,6 +8017,11 @@ auto TypeChecker::Visitor::CheckConditionalExpression::checkArithmeticOperands()
 
   if (!ast->type) return false;
 
+  if (!stdconv.convertImplicitly(ast->iftrueExpression, ast->type))
+    return false;
+  if (!stdconv.convertImplicitly(ast->iffalseExpression, ast->type))
+    return false;
+
   ast->valueCategory = ValueCategory::kPrValue;
 
   return true;
@@ -8145,6 +8172,7 @@ void TypeChecker::Visitor::operator()(AssignmentExpressionAST* ast) {
   ast->type = ast->leftExpression->type;
 
   if (isC()) {
+    ast->type = traits.remove_cv(traits.remove_atomic(ast->type));
     ast->valueCategory = ValueCategory::kPrValue;
   } else {
     ast->valueCategory = ast->leftExpression->valueCategory;
@@ -8225,6 +8253,7 @@ void TypeChecker::Visitor::operator()(CompoundAssignmentExpressionAST* ast) {
   if (isCxx()) {
     ast->valueCategory = ValueCategory::kLValue;
   } else {
+    ast->type = traits.remove_cv(traits.remove_atomic(ast->type));
     ast->valueCategory = ValueCategory::kPrValue;
   }
 
@@ -8998,7 +9027,10 @@ void TypeChecker::CheckMemInitializers::resolveWrittenInitializer(
 
   if (!unqualifiedId) {
     if (memInit->symbol) explicitlyInitialized.insert(memInit->symbol);
-    if (memInit->constructor) completeResolvedConstructorCall(memInit);
+    if (memInit->constructor)
+      completeResolvedConstructorCall(memInit);
+    else if (auto field = symbol_cast<FieldSymbol>(memInit->symbol))
+      checkMemberInitialization(memInit, field);
     return;
   }
 
@@ -9672,15 +9704,13 @@ void TypeChecker::Visitor::check_prefix_increment_decrement(
 
   if (!check_increment_operand(ast->expression, ast->opLoc, opWord)) return;
 
-  auto valueType = traits.remove_atomic(ast->expression->type);
-
   if (isCxx()) {
-    ast->type = valueType;
+    ast->type = ast->expression->type;
     ast->valueCategory = ValueCategory::kLValue;
     return;
   }
 
-  ast->type = traits.remove_cv(valueType);
+  ast->type = traits.remove_cv(traits.remove_atomic(ast->expression->type));
   ast->valueCategory = ValueCategory::kPrValue;
 }
 

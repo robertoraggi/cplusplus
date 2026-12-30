@@ -58,6 +58,11 @@ enum class FramePointerKind {
 
 [[nodiscard]] auto to_string(FramePointerKind kind) -> std::string_view;
 
+struct ComplexParts {
+  long double real = 0;
+  long double imag = 0;
+};
+
 struct FloatingPointFormat {
   int exponentBits = 0;
   int significandDigits = 0;
@@ -86,6 +91,10 @@ struct FloatingPointFormat {
       -> long double;
   [[nodiscard]] auto quotient(long double left, long double right) const
       -> long double;
+  [[nodiscard]] auto product(const ComplexParts& left,
+                             const ComplexParts& right) const -> ComplexParts;
+  [[nodiscard]] auto quotient(const ComplexParts& left,
+                              const ComplexParts& right) const -> ComplexParts;
   [[nodiscard]] auto literalValue(std::string_view spelling) const
       -> long double;
   [[nodiscard]] auto integerValue(const ConstInt& value) const -> long double;

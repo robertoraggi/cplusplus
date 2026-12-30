@@ -344,6 +344,7 @@ struct [[nodiscard]] Binder::CompleteClass {
                                            ClassSymbol* baseClass,
                                            ParameterSymbol* source, bool isMove)
       -> MemInitializerAST*;
+  [[nodiscard]] auto copiesRepresentation(FieldSymbol* field) const -> bool;
   [[nodiscard]] auto copiedMemberSource(FieldSymbol* field,
                                         ParameterSymbol* source, bool isMove)
       -> ExpressionAST*;
@@ -3100,11 +3101,16 @@ auto Binder::CompleteClass::copiedBaseInitializer(Symbol* subobject,
   return init;
 }
 
+auto Binder::CompleteClass::copiesRepresentation(FieldSymbol* field) const
+    -> bool {
+  return !field->name() && binder.traits.is_union(field->type());
+}
+
 auto Binder::CompleteClass::copiedMemberSource(FieldSymbol* field,
                                                ParameterSymbol* source,
                                                bool isMove) -> ExpressionAST* {
   auto member = memberSubobject(makeParamRef(source), field);
-  if (!field->name()) {
+  if (copiesRepresentation(field)) {
     auto representation = ImplicitCastExpressionAST::create(pool);
     representation->castKind = ImplicitCastKind::kLValueToRValueConversion;
     representation->expression = member;
@@ -3180,8 +3186,8 @@ void Binder::CompleteClass::synthesizeCopyMoveAssignBody(FunctionSymbol* fn,
         isMove ? fieldType : traits.add_cv(fieldType, CvQualifiers::kConst);
     access->valueCategory = ValueCategory::kLValue;
 
-    const bool bitwiseCopy =
-        !id || traits.is_array(traits.remove_cv(fieldType));
+    const auto bitwiseCopy = copiesRepresentation(field) ||
+                             traits.is_array(traits.remove_cv(fieldType));
     if (bitwiseCopy) {
       auto load = ImplicitCastExpressionAST::create(pool);
       load->castKind = ImplicitCastKind::kLValueToRValueConversion;
