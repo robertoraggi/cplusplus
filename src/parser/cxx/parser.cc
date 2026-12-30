@@ -526,6 +526,8 @@ struct Parser::CheckContext {
         check(parser->unit_) {
     check.setScope(scope);
     check.setReportErrors(parser->config().checkTypes);
+    if (!parser->accessCheckScope_)
+      check.setDeferredAccessChecks(&parser->deferredAccessChecks_);
   }
 };
 
@@ -4659,7 +4661,9 @@ auto Parser::parse_constant_expression(ExpressionAST*& yyast,
     -> bool {
   TranslationUnit::ImmediateFunctionContextScope immediate{unit_, true};
   if (!parse_conditional_expression(yyast, ExprContext{})) return false;
-  StandardConversion{unit_}.prepareConstantValueOperand(yyast);
+  StandardConversion conversions{unit_};
+  conversions.setAccessingScope(scope());
+  conversions.prepareConstantValueOperand(yyast);
   value = evaluate_constant_expression(yyast);
   return true;
 }
@@ -5607,7 +5611,7 @@ void Parser::deferAccessCheck(NestedNameSpecifierAST* nestedNameSpecifier,
   if (!symbol) return;
   if (!nestedNameSpecifier) return;
   if (uncheckedInitializerDepth_) return;
-  if (binder_.inExplicitInstantiation()) return;
+  if (unit_->suppressAccessChecks()) return;
 
   auto designatingClass = symbol_cast<ClassSymbol>(nestedNameSpecifier->symbol);
   if (!designatingClass) return;
@@ -5619,6 +5623,21 @@ void Parser::deferAccessCheck(NestedNameSpecifierAST* nestedNameSpecifier,
   }
 
   deferredAccessChecks_.push_back({symbol, designatingClass, loc});
+}
+
+void Parser::replayDeferredAccessChecks(
+    std::span<const DeferredAccessCheck> checks) {
+  if (checks.empty()) return;
+  if (uncheckedInitializerDepth_) return;
+  if (unit_->suppressAccessChecks()) return;
+
+  if (accessCheckScope_) {
+    checkDeferredAccess(unit_, accessCheckScope_, checks);
+    return;
+  }
+
+  deferredAccessChecks_.insert(deferredAccessChecks_.end(), checks.begin(),
+                               checks.end());
 }
 
 void Parser::checkInjectedClassName(Symbol* symbol, SourceLocation loc) {
@@ -5639,14 +5658,27 @@ void Parser::checkInjectedClassName(Symbol* symbol, SourceLocation loc) {
   }
 }
 
+namespace {
+
+[[nodiscard]] auto isExplicitSpecialization(const DeclSpecs& specs) -> bool {
+  return specs.templateHead && !specs.isFriend &&
+         !specs.templateHead->templateParameterList;
+}
+
+}  // namespace
+
 Parser::AccessCheckScopeGuard::AccessCheckScopeGuard(Parser* parser,
                                                      const Decl& decl,
                                                      DeclaratorAST* declarator)
     : parser_(parser), saved_(parser->accessCheckScope_) {
   auto declaredIn = decl.getScope();
   if (!declaredIn) declaredIn = parser->binder_.scope();
-  if (!getFunctionPrototype(declarator))
-    parser_->flushDeferredAccessChecks(declaredIn);
+  if (!getFunctionPrototype(declarator)) {
+    if (isExplicitSpecialization(decl.specs))
+      parser_->deferredAccessChecks_.clear();
+    else
+      parser_->flushDeferredAccessChecks(declaredIn);
+  }
   parser_->accessCheckScope_ = declaredIn;
 }
 
@@ -5662,7 +5694,10 @@ auto Parser::declareFunction(DeclaratorAST* declarator, Decl& decl)
     -> FunctionSymbol* {
   auto functionSymbol = binder_.declareFunction(declarator, decl);
   checkTemplateParameterRebinding(decl, functionSymbol);
-  flushDeferredAccessChecks(functionSymbol);
+  if (isExplicitSpecialization(decl.specs))
+    deferredAccessChecks_.clear();
+  else
+    flushDeferredAccessChecks(functionSymbol);
   return functionSymbol;
 }
 
@@ -5943,8 +5978,7 @@ auto Parser::parse_type_or_forward_declaration(
   ast->declSpecifierList = declSpecifierList;
   ast->semicolonLoc = semicolonLoc;
 
-  recordFriendDeclaration(specs, declSpecifierList, nullptr,
-                          FriendDeclarationKind::kType);
+  binder_.recordFriendType(declSpecifierList, specs);
 
   binder_.checkDeclarationSpecifiers(specs, semicolonLoc);
 
@@ -6237,10 +6271,6 @@ auto Parser::parse_simple_declaration(
   ast->declSpecifierList = declSpecifierList;
   ast->initDeclaratorList = initDeclaratorList;
   ast->semicolonLoc = semicolonLoc;
-
-  recordFriendDeclaration(specs, declSpecifierList,
-                          decl.getNestedNameSpecifier(),
-                          FriendDeclarationKind::kDeclarator);
 
   binder_.applyDeclarationAttributes(ast, specs.typeAttributeList);
 
@@ -7834,9 +7864,16 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
   List<AttributeSpecifierAST*>* attributes = nullptr;
   parse_optional_attribute_specifier_seq(attributes);
 
+  const auto deferredAccessChecksStart = deferredAccessChecks_.size();
+  const auto explicitSpecialization = isExplicitSpecialization(specs);
+
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
-  parse_optional_nested_name_specifier(
-      nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+  {
+    TranslationUnit::SuppressAccessChecksScope suppress{unit_,
+                                                        explicitSpecialization};
+    parse_optional_nested_name_specifier(
+        nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+  }
 
   SourceLocation templateLoc;
   const auto isTemplateIntroduced =
@@ -7857,9 +7894,26 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
   ast->isTemplateIntroduced = isTemplateIntroduced;
 
   SimpleTemplateIdAST* templateId = nullptr;
-  if (parse_simple_template_id(templateId, nestedNameSpecifier,
-                               isTemplateIntroduced, {},
-                               TypeNameContext::kTypeOnly)) {
+  const auto templateIdStart = currentLocation();
+  const auto mayBePartialSpecialization =
+      !explicitSpecialization && specs.templateHead && !specs.isFriend &&
+      specs.isDeclSpecifierSeq;
+  auto parsedTemplateId = [&] {
+    TranslationUnit::SuppressAccessChecksScope suppress{
+        unit_, explicitSpecialization || mayBePartialSpecialization};
+    return parse_simple_template_id(templateId, nestedNameSpecifier,
+                                    isTemplateIntroduced, {},
+                                    TypeNameContext::kTypeOnly);
+  }();
+  if (parsedTemplateId && mayBePartialSpecialization &&
+      !lookat(TokenKind::T_SEMICOLON)) {
+    rewind(templateIdStart);
+    templateId = nullptr;
+    parsedTemplateId = parse_simple_template_id(templateId, nestedNameSpecifier,
+                                                isTemplateIntroduced, {},
+                                                TypeNameContext::kTypeOnly);
+  }
+  if (parsedTemplateId) {
     ast->unqualifiedId = templateId;
 
   } else {
@@ -7873,6 +7927,9 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
       specs.isDeclSpecifierSeq && lookat(TokenKind::T_SEMICOLON) &&
       (specs.templateHead ||
        !ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId));
+
+  if (isDeclaration && !specs.isFriend && specs.templateHead && templateId)
+    discardDeferredAccessChecks(deferredAccessChecksStart);
 
   const auto isSoleConstituent = specs.isDeclSpecifierSeq &&
                                  !specs.hasDeclSpecifier &&
@@ -7898,7 +7955,20 @@ auto Parser::parse_elaborated_type_specifier(SpecifierAST*& yyast,
     }
   }
 
-  binder_.bind(ast, specs, isDeclaration, unqualifiedCandidate);
+  {
+    const auto suppressBindAccess =
+        isDeclaration && !specs.isFriend && specs.templateHead &&
+        (explicitSpecialization || templateId != nullptr);
+    TranslationUnit::SuppressAccessChecksScope suppress{unit_,
+                                                        suppressBindAccess};
+    binder_.bind(ast, specs, isDeclaration, unqualifiedCandidate);
+  }
+
+  if (nestedNameSpecifier) {
+    deferAccessCheck(nestedNameSpecifier,
+                     ast->declaredSymbol ? ast->declaredSymbol : ast->symbol,
+                     ast->unqualifiedId->firstSourceLocation());
+  }
 
   if (!specs.isFriend) {
     checkTagNameBinding(nestedNameSpecifier, ast->unqualifiedId,
@@ -8564,9 +8634,15 @@ auto Parser::parse_declarator_id(CoreDeclaratorAST*& yyast, Decl& decl,
 
   if (declaratorKind != DeclaratorKind::kDeclarator) return false;
 
+  const auto explicitSpecialization = isExplicitSpecialization(decl.specs);
+
   NestedNameSpecifierAST* nestedNameSpecifier = nullptr;
-  parse_optional_nested_name_specifier(
-      nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+  {
+    TranslationUnit::SuppressAccessChecksScope suppress{unit_,
+                                                        explicitSpecialization};
+    parse_optional_nested_name_specifier(
+        nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+  }
 
   SourceLocation templateLoc;
   const auto isTemplateIntroduced =
@@ -8575,10 +8651,18 @@ auto Parser::parse_declarator_id(CoreDeclaratorAST*& yyast, Decl& decl,
   check_type_traits();
 
   UnqualifiedIdAST* unqualifiedId = nullptr;
-  if (!parse_unqualified_id(unqualifiedId, nestedNameSpecifier,
-                            isTemplateIntroduced,
-                            /*inRequiresClause*/ false))
-    return false;
+  const auto suppressUnqualifiedId =
+      explicitSpecialization ||
+      (decl.specs.templateHead && !decl.specs.isFriend &&
+       lookat(TokenKind::T_IDENTIFIER, TokenKind::T_LESS));
+  {
+    TranslationUnit::SuppressAccessChecksScope suppress{unit_,
+                                                        suppressUnqualifiedId};
+    if (!parse_unqualified_id(unqualifiedId, nestedNameSpecifier,
+                              isTemplateIntroduced,
+                              /*inRequiresClause*/ false))
+      return false;
+  }
 
   lookahead.commit();
 
@@ -8682,16 +8766,20 @@ auto Parser::parse_parameter_declaration_clause(
     ParameterDeclarationClauseAST*& yyast, TypeNameContext context) -> bool {
   const auto start = currentLocation();
   const auto startScope = scope();
+  const auto suppressAccess = unit_->suppressAccessChecks();
 
-  if (auto entry = parameter_declaration_clauses_.get(start, startScope)) {
+  if (auto entry = parameter_declaration_clauses_.get(start, startScope,
+                                                      suppressAccess)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
+    replayDeferredAccessChecks(entry->deferredAccessChecks);
     rewind(entry->endLoc);
     return parsed;
   }
 
   const bool memoize = backtrackPoints_ > 0;
+  const auto deferredAccessChecksStart = deferredAccessChecks_.size();
   std::optional<CapturingDiagnosticsScope> diagnostics;
   if (memoize) {
     diagnostics.emplace(unit_);
@@ -8720,9 +8808,16 @@ auto Parser::parse_parameter_declaration_clause(
   const auto parsed = yyast != nullptr;
 
   if (memoize) {
-    parameter_declaration_clauses_.set(start, startScope, currentLocation(),
-                                       yyast, parsed,
-                                       diagnostics->takeDiagnostics());
+    std::vector<DeferredAccessCheck> deferred;
+    if (deferredAccessChecks_.size() > deferredAccessChecksStart) {
+      deferred.assign(
+          deferredAccessChecks_.begin() +
+              static_cast<std::ptrdiff_t>(deferredAccessChecksStart),
+          deferredAccessChecks_.end());
+    }
+    parameter_declaration_clauses_.set(
+        start, startScope, suppressAccess, currentLocation(), yyast, parsed,
+        diagnostics->takeDiagnostics(), std::move(deferred));
   }
 
   return parsed;
@@ -10886,14 +10981,24 @@ auto Parser::parse_class_specifier(ClassSpecifierAST*& yyast, DeclSpecs& specs)
 
     parse_optional_attribute_specifier_seq(attributeList);
 
-    parse_optional_nested_name_specifier(
-        nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+    const auto explicitSpecialization = isExplicitSpecialization(specs);
+    {
+      TranslationUnit::SuppressAccessChecksScope suppress{
+          unit_, explicitSpecialization};
+      parse_optional_nested_name_specifier(
+          nestedNameSpecifier, NestedNameSpecifierContext::kDeclarative);
+    }
 
     if (lookat(TokenKind::T_IDENTIFIER)) {
       check_type_traits();
 
-      if (SimpleTemplateIdAST* templateId = nullptr;
-          parse_simple_template_id(templateId)) {
+      SimpleTemplateIdAST* templateId = nullptr;
+      const auto parsedTemplateId = [&] {
+        TranslationUnit::SuppressAccessChecksScope suppress{
+            unit_, specs.templateHead != nullptr && !specs.isFriend};
+        return parse_simple_template_id(templateId);
+      }();
+      if (parsedTemplateId) {
         unqualifiedId = templateId;
       } else {
         NameIdAST* nameId = nullptr;
@@ -10943,7 +11048,15 @@ auto Parser::parse_class_specifier(ClassSpecifierAST*& yyast, DeclSpecs& specs)
 
   auto _ = CombinedScopeGuard{this};
 
-  binder_.bind(ast, specs);
+  {
+    const auto suppressBindAccess =
+        specs.templateHead && !specs.isFriend &&
+        (isExplicitSpecialization(specs) ||
+         ast_cast<SimpleTemplateIdAST>(ast->unqualifiedId) != nullptr);
+    TranslationUnit::SuppressAccessChecksScope suppress{unit_,
+                                                        suppressBindAccess};
+    binder_.bind(ast, specs);
+  }
 
   checkTagNameBinding(ast->nestedNameSpecifier, ast->unqualifiedId,
                       ast->symbol);
@@ -11055,6 +11168,8 @@ auto Parser::parse_member_specification(DeclarationAST*& yyast) -> bool {
 }
 
 auto Parser::parse_member_declaration(DeclarationAST*& yyast) -> bool {
+  DeferredAccessChecksGuard deferredAccessChecks{this};
+
   SourceLocation accessLoc;
 
   if (parse_access_specifier(accessLoc)) {
@@ -11179,8 +11294,7 @@ auto Parser::parse_member_declaration_helper(DeclarationAST*& yyast) -> bool {
     ast->declSpecifierList = declSpecifierList;
     ast->semicolonLoc = semicolonLoc;
     yyast = ast;
-    recordFriendDeclaration(specs, declSpecifierList, nullptr,
-                            FriendDeclarationKind::kType);
+    binder_.recordFriendType(declSpecifierList, specs);
     return true;
   }
 
@@ -11313,64 +11427,11 @@ auto Parser::parse_member_declaration_helper(DeclarationAST*& yyast) -> bool {
 
   expect(TokenKind::T_SEMICOLON, ast->semicolonLoc);
 
-  recordFriendDeclaration(specs, ast->declSpecifierList,
-                          decl.getNestedNameSpecifier(),
-                          FriendDeclarationKind::kDeclarator);
-
   binder_.applyDeclarationAttributes(ast, specs.typeAttributeList);
 
   attachFunctionTemplateDeclarations(ast);
 
   return true;
-}
-
-void Parser::recordFriendDeclaration(
-    const DeclSpecs& specs, List<SpecifierAST*>* specifierList,
-    NestedNameSpecifierAST* declaratorQualifier, FriendDeclarationKind kind) {
-  if (!specs.isFriend) return;
-
-  auto befriendingClass = binder_.classBeingDefined();
-  if (!befriendingClass) return;
-
-  for (auto specifier : ListView{specifierList}) {
-    auto elaborated = ast_cast<ElaboratedTypeSpecifierAST>(specifier);
-    if (!elaborated) continue;
-    binder_.disableAccessControlForUnsupportedFriend(
-        elaborated->nestedNameSpecifier, befriendingClass);
-  }
-  binder_.disableAccessControlForUnsupportedFriend(declaratorQualifier,
-                                                   befriendingClass);
-
-  if (kind != FriendDeclarationKind::kType) return;
-  for (auto specifier : ListView{specifierList}) {
-    NestedNameSpecifierAST* qualifier = nullptr;
-    UnqualifiedIdAST* name = nullptr;
-    if (auto elaborated = ast_cast<ElaboratedTypeSpecifierAST>(specifier)) {
-      qualifier = elaborated->nestedNameSpecifier;
-      name = elaborated->unqualifiedId;
-    } else if (auto named = ast_cast<NamedTypeSpecifierAST>(specifier)) {
-      qualifier = named->nestedNameSpecifier;
-      name = named->unqualifiedId;
-    }
-    auto templateId = ast_cast<SimpleTemplateIdAST>(name);
-    if (!templateId || isDependent(unit_, qualifier) ||
-        hasDependentTemplateArguments(unit_, templateId))
-      continue;
-    auto primary = symbol_cast<ClassSymbol>(templateId->symbol);
-    if (!primary) continue;
-    if (primary->isSpecialization()) primary = primary->primaryTemplateSymbol();
-    auto substitution =
-        Substitution::make(unit_, primary->templateDeclaration(),
-                           templateId->templateArgumentList);
-    if (!substitution) continue;
-    primary->canonical()->addBefriendingClass(
-        befriendingClass, std::move(*substitution).templateArguments());
-    return;
-  }
-
-  auto friendType = traits.remove_cv(specs.type());
-  auto classType = type_cast<ClassType>(friendType);
-  if (classType) classType->definition()->addBefriendingClass(befriendingClass);
 }
 
 auto Parser::parse_bitfield_declarator(InitDeclaratorAST*& yyast,
@@ -11739,7 +11800,10 @@ void Parser::parse_base_specifier(BaseSpecifierAST*& yyast) {
     ast->isTemplateIntroduced = true;
   }
 
-  binder_.bind(ast, resolvedType);
+  if (auto member = binder_.bind(ast, resolvedType)) {
+    deferAccessCheck(ast->nestedNameSpecifier, member,
+                     ast->unqualifiedId->firstSourceLocation());
+  }
 }
 
 auto Parser::parse_class_or_decltype(
@@ -12737,16 +12801,19 @@ auto Parser::parse_template_argument_list(List<TemplateArgumentAST*>*& yyast)
 auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
   const auto start = currentLocation();
   const auto startScope = scope();
+  const auto suppressAccess = unit_->suppressAccessChecks();
 
-  if (auto entry = template_arguments_.get(start, startScope)) {
+  if (auto entry = template_arguments_.get(start, startScope, suppressAccess)) {
     yyast = entry->ast;
     const auto parsed = entry->parsed;
     replayDiagnostics(entry->diagnostics);
+    replayDeferredAccessChecks(entry->deferredAccessChecks);
     rewind(entry->endLoc);
     return parsed;
   }
 
   const bool memoize = backtrackPoints_ > 0;
+  const auto deferredAccessChecksStart = deferredAccessChecks_.size();
   std::optional<CapturingDiagnosticsScope> diagnostics;
   if (memoize) {
     diagnostics.emplace(unit_);
@@ -12855,6 +12922,8 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
     if (nestedNameSpecifier->symbol) {
       namedTypeSpecifier->symbol =
           qualifiedLookup(nestedNameSpecifier->symbol, identifier);
+      deferAccessCheck(nestedNameSpecifier, namedTypeSpecifier->symbol,
+                       identifierLoc);
     }
 
     auto typeId = TypeIdAST::create(pool_);
@@ -12882,8 +12951,16 @@ auto Parser::parse_template_argument(TemplateArgumentAST*& yyast) -> bool {
   if (parsed) {
     recordInjectedClassNameArgument(yyast, name);
     if (memoize) {
-      template_arguments_.set(start, startScope, currentLocation(), yyast, true,
-                              diagnostics->takeDiagnostics());
+      std::vector<DeferredAccessCheck> deferred;
+      if (deferredAccessChecks_.size() > deferredAccessChecksStart) {
+        deferred.assign(
+            deferredAccessChecks_.begin() +
+                static_cast<std::ptrdiff_t>(deferredAccessChecksStart),
+            deferredAccessChecks_.end());
+      }
+      template_arguments_.set(
+          start, startScope, suppressAccess, currentLocation(), yyast, true,
+          diagnostics->takeDiagnostics(), std::move(deferred));
     }
 
     return true;

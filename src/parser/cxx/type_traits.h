@@ -257,6 +257,10 @@ class TypeTraits {
   [[nodiscard]] auto is_member_of_object_type(const Type* objectType,
                                               Symbol* member) -> bool;
 
+  [[nodiscard]] auto designated_base_class(IdExpressionAST* expression,
+                                           const Type* objectType)
+      -> ClassSymbol*;
+
   [[nodiscard]] auto is_base_of(const Type* base, const Type* derived) -> bool;
   [[nodiscard]] auto is_layout_compatible(const Type* first, const Type* second)
       -> bool;

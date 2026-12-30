@@ -2266,6 +2266,7 @@ auto StandardConversion::convertedClassSymbol(const Type* type) const
 
 auto StandardConversion::accessingScope() const -> ScopeSymbol* {
   if (accessingScope_) return accessingScope_;
+  if (checker_) return checker_->scope();
   return unit_->globalScope();
 }
 
@@ -2702,11 +2703,17 @@ auto StandardConversion::appendDefaultArguments(FunctionSymbol* function,
       return false;
     *tail =
         make_list_node<ExpressionAST>(arena_, defaultArgument->clone(arena_));
+    auto savedScope = std::exchange(accessingScope_, function);
+    ScopeSymbol* savedCheckerScope = checker_ ? checker_->scope() : nullptr;
+    if (checker_) checker_->setScope(function);
     auto sequence =
         computeConversionSequence((*tail)->value, params[i]->type());
-    TypeChecker{unit_}.initializeBracedArgument((*tail)->value,
-                                                params[i]->type());
+    TypeChecker bracedChecker{unit_};
+    bracedChecker.setScope(function);
+    bracedChecker.initializeBracedArgument((*tail)->value, params[i]->type());
     applyConversionSequence(sequence, (*tail)->value);
+    if (checker_) checker_->setScope(savedCheckerScope);
+    accessingScope_ = savedScope;
     (*tail)->value = makeDefaultInitializer(
         unit_, (*tail)->value,
         {.location = location, .scope = accessingScope_, .entity = params[i]});
@@ -2919,20 +2926,67 @@ void StandardConversion::convertPointer(ExpressionAST*& expr,
                        targetType, expr);
 }
 
+void StandardConversion::checkResolvedFunctionAccess(ExpressionAST* expr,
+                                                     FunctionSymbol* function,
+                                                     bool takesAddress) {
+  if (!function) return;
+  if (auto idExpr = ast_cast<IdExpressionAST>(expr)) {
+    auto objectClass = implicitObjectClassOf(unit_, function, accessingScope());
+    auto designatingClass = objectClass;
+    if (idExpr->nestedNameSpecifier) {
+      designatingClass =
+          symbol_cast<ClassSymbol>(idExpr->nestedNameSpecifier->symbol);
+      if (!designatingClass && idExpr->nestedNameSpecifier->symbol) return;
+    }
+    if (takesAddress && function->isImplicitObjectMemberFunction() &&
+        designatingClass) {
+      objectClass = designatingClass;
+    }
+    (void)checkMemberAccess(unit_, accessingScope(), function, designatingClass,
+                            objectClass, get_name_location(idExpr));
+    return;
+  }
+  if (auto memberExpr = ast_cast<MemberExpressionAST>(expr)) {
+    if (!memberExpr->baseExpression) return;
+    auto objectClass = convertedClassSymbol(memberExpr->baseExpression->type);
+    auto designatingClass = objectClass;
+    if (memberExpr->nestedNameSpecifier) {
+      auto symbol = memberExpr->nestedNameSpecifier->symbol;
+      if (!symbol) return;
+      if (auto classType = unqualified_cast<ClassType>(symbol->type()))
+        designatingClass = classType->symbol();
+      else if (auto enumeration = symbol_cast<EnumSymbol>(symbol))
+        designatingClass = declaringClassOf(enumeration);
+      else
+        return;
+    }
+    if (!designatingClass) return;
+    (void)checkMemberAccess(unit_, accessingScope(), function, designatingClass,
+                            objectClass, get_name_location(memberExpr));
+  }
+}
+
 void StandardConversion::setResolvedFunction(ExpressionAST* expr,
-                                             FunctionSymbol* function) {
+                                             FunctionSymbol* function,
+                                             bool takesAddress) {
   if (auto nested = ast_cast<NestedExpressionAST>(expr)) {
-    setResolvedFunction(nested->expression, function);
+    setResolvedFunction(nested->expression, function, false);
     nested->type = nested->expression->type;
     nested->valueCategory = nested->expression->valueCategory;
     return;
   }
   if (auto idExpr = ast_cast<IdExpressionAST>(expr)) {
+    const auto wasUnresolved = idExpr->symbol != function;
     idExpr->symbol = function;
     idExpr->type = function->type();
+    if (wasUnresolved)
+      checkResolvedFunctionAccess(idExpr, function, takesAddress);
   } else if (auto memberExpr = ast_cast<MemberExpressionAST>(expr)) {
+    const auto wasUnresolved = memberExpr->symbol != function;
     memberExpr->symbol = function;
     memberExpr->type = function->type();
+    if (wasUnresolved)
+      checkResolvedFunctionAccess(memberExpr, function, takesAddress);
   }
 }
 
@@ -2952,11 +3006,11 @@ void StandardConversion::applyResolvedFunction(ExpressionAST* expr,
   auto stripped = stripParentheses(expr);
   auto addressOf = ast_cast<UnaryExpressionAST>(stripped);
   if (addressOf && addressOf->op == TokenKind::T_AMP) {
-    setResolvedFunction(addressOf->expression, function);
+    setResolvedFunction(addressOf->expression, function, true);
     addressOf->type = traits.address_of_function(function);
     return;
   }
-  setResolvedFunction(stripped, function);
+  setResolvedFunction(stripped, function, false);
 }
 
 void StandardConversion::wrapWithImplicitCast(ImplicitCastKind castKind,

@@ -1570,6 +1570,12 @@ auto ASTInterpreter::executeFunction(
     if (!objectAddress) return {};
   }
 
+  if (!object) {
+    auto closure = explicitClosureObject(definition, frame);
+    object = std::move(closure.object);
+    objectAddress = std::move(closure.address);
+  }
+
   auto savedValue = std::exchange(returnValue_, std::nullopt);
   auto savedResultAddress =
       std::exchange(resultAddress_, std::move(resultAddress));

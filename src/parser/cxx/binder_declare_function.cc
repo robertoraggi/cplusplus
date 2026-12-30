@@ -377,14 +377,46 @@ void Binder::DeclareFunction::recordFriendship(
   if (!decl.specs.isFriend) return;
 
   auto befriendingClass = binder.classBeingDefined();
+  if (!befriendingClass) return;
+
+  auto qualifier =
+      decl.declaratorId ? decl.declaratorId->nestedNameSpecifier : nullptr;
+  if (qualifier && !isDependent(binder.unit_, qualifier)) {
+    if (auto designatingClass = symbol_cast<ClassSymbol>(qualifier->symbol)) {
+      auto checkedMember =
+          namedSpecialization
+              ? static_cast<Symbol*>(namedSpecialization->primary->canonical())
+              : static_cast<Symbol*>(functionSymbol->canonical());
+      (void)checkMemberAccess(binder.unit_, befriendingClass, checkedMember,
+                              designatingClass, nullptr, decl.location());
+    }
+  }
 
   if (namedSpecialization) {
-    namedSpecialization->primary->canonical()->addBefriendingClass(
-        befriendingClass, std::move(namedSpecialization->arguments));
+    auto canonical = namedSpecialization->primary->canonical();
+    const auto hasDependentArg = std::ranges::any_of(
+        namedSpecialization->arguments, [&](const TemplateArgument& argument) {
+          return isDependentTemplateArgument(binder.unit_, argument);
+        });
+    if (hasDependentArg) return;
+    if (isEnclosedInDependentTemplate(binder.unit_, canonical->parent(), true))
+      return;
+    befriendingClass->canonical()->addFriend(
+        Friend{canonical, std::move(namedSpecialization->arguments), nullptr,
+               FriendKind::kFunctionTemplateSpecialization});
     return;
   }
 
-  functionSymbol->canonical()->addBefriendingClass(befriendingClass);
+  if (qualifier && isDependent(binder.unit_, qualifier)) {
+    if (decl.specs.templateHead) {
+      binder.recordDependentMemberFriend(befriendingClass, qualifier,
+                                         functionSymbol->name(),
+                                         FriendKind::kDependentMemberFunction);
+    }
+    return;
+  }
+
+  befriendingClass->canonical()->addFriend(Friend{functionSymbol->canonical()});
 }
 
 void Binder::DeclareFunction::checkFriendTargetScope() {

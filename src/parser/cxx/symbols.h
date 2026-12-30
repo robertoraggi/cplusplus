@@ -67,9 +67,18 @@ class TemplateSpecialization {
   bool isPendingInstantiation = false;
 };
 
-struct TemplateFriendship {
-  std::vector<TemplateArgument> arguments;
-  ClassSymbol* befriendingClass = nullptr;
+enum class FriendKind {
+  kEntity,
+  kFunctionTemplateSpecialization,
+  kDependentMemberClass,
+  kDependentMemberFunction,
+};
+
+struct Friend {
+  Symbol* symbol = nullptr;
+  std::vector<TemplateArgument> templateArguments;
+  const Name* memberName = nullptr;
+  FriendKind kind = FriendKind::kEntity;
 };
 
 enum class PendingInstantiationState {
@@ -1521,11 +1530,11 @@ class ClassSymbol final : public ScopeSymbol,
   [[nodiscard]] auto hasVirtualDestructor() const -> bool;
   void setHasVirtualDestructor(bool hasVirtualDestructor);
 
-  [[nodiscard]] auto isAccessControlDisabled() const -> bool {
-    return isAccessControlDisabled_;
+  [[nodiscard]] auto hasNonDependentFriendDeclaration() const -> bool {
+    return hasNonDependentFriendDeclaration_;
   }
-  void setAccessControlDisabled(bool value) {
-    isAccessControlDisabled_ = value;
+  void setHasNonDependentFriendDeclaration(bool value) {
+    hasNonDependentFriendDeclaration_ = value;
   }
 
   [[nodiscard]] auto sizeInBytes() const -> int;
@@ -1554,16 +1563,10 @@ class ClassSymbol final : public ScopeSymbol,
 
   [[nodiscard]] auto hasBaseClass(const Symbol* symbol) const -> bool;
 
-  void addBefriendingClass(ClassSymbol* classSymbol);
-  void addBefriendingClass(ClassSymbol* classSymbol,
-                           std::vector<TemplateArgument> arguments);
-  [[nodiscard]] auto befriendingClasses() const
-      -> const std::vector<ClassSymbol*>& {
-    return befriendingClasses_;
-  }
-  [[nodiscard]] auto templateFriendships() const
-      -> const std::vector<TemplateFriendship>& {
-    return templateFriendships_;
+  void addFriend(Friend entry);
+  [[nodiscard]] auto hasFriend(Symbol* symbol) const -> bool;
+  [[nodiscard]] auto friends() const -> const std::vector<Friend>& {
+    return friends_;
   }
 
   struct BaseSubobjectInfo {
@@ -1647,8 +1650,7 @@ class ClassSymbol final : public ScopeSymbol,
   std::vector<BaseClassSymbol*> baseClasses_;
   mutable std::optional<std::vector<const Symbol*>> baseClassSymbols_;
   mutable std::optional<DirectBaseClasses> directBaseClasses_;
-  std::vector<ClassSymbol*> befriendingClasses_;
-  std::vector<TemplateFriendship> templateFriendships_;
+  std::vector<Friend> friends_;
   std::vector<TemplateArgument> instantiationSubstitutionArguments_;
   int instantiationSubstitutionDepth_ = -1;
   OverloadSetSymbol* constructorOverloadSet_ = nullptr;
@@ -1670,7 +1672,7 @@ class ClassSymbol final : public ScopeSymbol,
       std::uint32_t isFinal_ : 1;
       std::uint32_t isComplete_ : 1;
       std::uint32_t isFriend_ : 1;
-      std::uint32_t isAccessControlDisabled_ : 1;
+      std::uint32_t hasNonDependentFriendDeclaration_ : 1;
       std::uint32_t isPolymorphic_ : 1;
       std::uint32_t isAbstract_ : 1;
       std::uint32_t hasVirtualDestructor_ : 1;
@@ -1915,18 +1917,6 @@ class FunctionSymbol final
     return overriddenFunctions_;
   }
 
-  void addBefriendingClass(ClassSymbol* classSymbol);
-  void addBefriendingClass(ClassSymbol* classSymbol,
-                           std::vector<TemplateArgument> arguments);
-  [[nodiscard]] auto befriendingClasses() const
-      -> const std::vector<ClassSymbol*>& {
-    return befriendingClasses_;
-  }
-  [[nodiscard]] auto templateFriendships() const
-      -> const std::vector<TemplateFriendship>& {
-    return templateFriendships_;
-  }
-
   [[nodiscard]] auto constructorInitializers() const
       -> std::optional<List<MemInitializerAST*>*> {
     return constructorInitializers_;
@@ -2024,8 +2014,6 @@ class FunctionSymbol final
   FunctionSymbol* inheritedConstructor_ = nullptr;
   FunctionSymbol* inheritedConstructorOrigin_ = nullptr;
   std::vector<FunctionSymbol*> overriddenFunctions_;
-  std::vector<ClassSymbol*> befriendingClasses_;
-  std::vector<TemplateFriendship> templateFriendships_;
   int vtableSlotIndex_ = -1;
   std::optional<std::uint32_t> constructorPriority_;
   std::optional<std::uint32_t> destructorPriority_;

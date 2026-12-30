@@ -46,6 +46,7 @@ namespace cxx {
 class ClassLayout;
 class DeclSpecs;
 class Decl;
+enum class FriendKind;
 
 class TranslationUnit;
 
@@ -485,7 +486,7 @@ class Binder {
 
   [[nodiscard]] auto bindInheritedConstructors(UsingDeclaratorAST* ast) -> bool;
 
-  void bind(BaseSpecifierAST* ast, Symbol* resolvedType = nullptr);
+  auto bind(BaseSpecifierAST* ast, Symbol* resolvedType = nullptr) -> Symbol*;
 
   void checkBaseClass(BaseSpecifierAST* ast, ClassSymbol* baseClass);
   void checkConstantTemplateParameterType(NonTypeTemplateParameterAST* ast);
@@ -506,6 +507,7 @@ class Binder {
 
   void bind(LambdaExpressionAST* ast);
 
+  void checkLambdaSpecifiers(LambdaExpressionAST* ast);
   void bindLambdaSpecifiers(LambdaExpressionAST* ast);
 
   [[nodiscard]] auto copyCaptureAccessType(Symbol* symbol, ScopeSymbol* scope,
@@ -663,9 +665,12 @@ class Binder {
       TemplateDeclarationAST* templateHead, SourceLocation location)
       -> ClassSymbol*;
 
-  void disableAccessControlForUnsupportedFriend(
-      NestedNameSpecifierAST* nestedNameSpecifier,
-      ClassSymbol* befriendingClass);
+  void recordFriendType(List<SpecifierAST*>* specifierList,
+                        const DeclSpecs& specs);
+
+  void recordDependentMemberFriend(ClassSymbol* befriendingClass,
+                                   NestedNameSpecifierAST* nestedNameSpecifier,
+                                   const Name* memberName, FriendKind kind);
 
   [[nodiscard]] auto getFunction(
       ScopeSymbol* scope, const Name* name, const Type* type,

@@ -126,6 +126,7 @@ auto ASTRewriter::typeChecker() -> TypeChecker {
   auto typeChecker = TypeChecker{unit_};
   typeChecker.setScope(binder_.scope());
   typeChecker.setReportErrors(shouldReportCheckErrors());
+  typeChecker.setDeferredAccessChecks(deferredAccessChecks_);
   return typeChecker;
 }
 

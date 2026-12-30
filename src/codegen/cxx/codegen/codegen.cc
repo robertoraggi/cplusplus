@@ -2269,6 +2269,17 @@ auto Codegen::loadExplicitObject(SourceLocation loc, ParameterSymbol* parameter,
   return loadReferenceBinding(loc, parameter->type(), *local);
 }
 
+auto Codegen::loadImplicitObject(IdExpressionAST* ast, ClassSymbol* memberClass,
+                                 ClassSymbol*& objectClass) -> ir::ValueRef {
+  auto loc = ast->firstSourceLocation();
+  auto object = loadEnclosingObject(loc, memberClass, objectClass);
+  if (!object) return object;
+  auto designated = traits.designated_base_class(ast, objectClass->type());
+  if (!designated) return object;
+  return emitBaseClassAddress(
+      loc, object, std::exchange(objectClass, designated), designated);
+}
+
 auto Codegen::loadEnclosingObject(SourceLocation loc, ClassSymbol* targetClass,
                                   ClassSymbol*& objectClass) -> ir::ValueRef {
   objectClass = targetClass;
@@ -4151,10 +4162,20 @@ auto Codegen::globalObjectAddress(SourceLocation loc, Symbol* symbol,
   return loadReferenceBinding(loc, symbol->type(), address);
 }
 
+auto Codegen::constantReferent(SourceLocation loc, Symbol* reference)
+    -> ir::ValueRef {
+  if (!traits.is_reference(reference->type())) return {};
+  if (!isDeclaredConstant(reference)) return {};
+  auto value = traits.constant_initialized_value(reference);
+  if (!value) return {};
+  return emitConstInitValue(loc, reference->type(), *value);
+}
+
 auto Codegen::staticStorageAddress(SourceLocation loc, Symbol* symbol)
     -> ir::ValueRef {
   if (auto field = symbol_cast<FieldSymbol>(symbol)) {
     if (!field->isStatic()) return {};
+    if (auto referent = constantReferent(loc, field)) return referent;
     if (auto definition = field->definition())
       return staticStorageAddress(loc, definition);
     auto global = findOrCreateStaticField(field);

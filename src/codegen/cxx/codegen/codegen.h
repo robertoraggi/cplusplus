@@ -778,6 +778,11 @@ class Codegen {
                                         ClassSymbol*& objectClass)
       -> ir::ValueRef;
 
+  [[nodiscard]] auto loadImplicitObject(IdExpressionAST* ast,
+                                        ClassSymbol* memberClass,
+                                        ClassSymbol*& objectClass)
+      -> ir::ValueRef;
+
   [[nodiscard]] auto loadEnclosingObject(SourceLocation loc,
                                          ClassSymbol* targetClass,
                                          ClassSymbol*& objectClass)
@@ -832,6 +837,8 @@ class Codegen {
   [[nodiscard]] auto findOrCreateGlobal(Symbol* symbol)
       -> std::optional<ir::GlobalRef>;
 
+  [[nodiscard]] auto constantReferent(SourceLocation loc, Symbol* reference)
+      -> ir::ValueRef;
   [[nodiscard]] auto staticStorageAddress(SourceLocation loc, Symbol* symbol)
       -> ir::ValueRef;
   [[nodiscard]] auto findOrCreateStaticField(FieldSymbol* field)

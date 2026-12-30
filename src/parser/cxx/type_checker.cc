@@ -4348,10 +4348,21 @@ void TypeChecker::Visitor::operator()(MemberExpressionAST* ast) {
   }
   if (check_vector_component_access(ast, objectExpressionType)) return;
 
+  auto objectName = to_diag_string(ast->baseExpression->type, "",
+                                   check.diagnosticPrintOptions());
+
+  if (ast->accessOp == TokenKind::T_DOT &&
+      traits.is_pointer(ast->baseExpression->type)) {
+    error(ast->firstSourceLocation(),
+          std::format("member reference type '{}' is a pointer; did you mean "
+                      "to use '->'?",
+                      objectName));
+    return;
+  }
+
   error(ast->firstSourceLocation(),
         std::format("invalid member access into expression of type '{}'",
-                    to_diag_string(ast->baseExpression->type, "",
-                                   check.diagnosticPrintOptions())));
+                    objectName));
 }
 
 auto TypeChecker::Visitor::check_vector_component_access(
@@ -5975,9 +5986,20 @@ void TypeChecker::Visitor::check_address_of(UnaryExpressionAST* ast) {
     if (auto function = designatedFunction(idExpr->symbol)) {
       idExpr->symbol = function;
       check.deferImmediateReference(idExpr);
+      if (!splice && !function->isImplicitObjectMemberFunction() &&
+          !checkNamedMemberAccessible(idExpr, function))
+        return;
     }
     ASTRewriter::requireFieldDefinition(
         check.unit_, symbol_cast<FieldSymbol>(idExpr->symbol));
+  } else if (auto stripped =
+                 ast_cast<IdExpressionAST>(stripParentheses(lowered))) {
+    if (auto function = designatedFunction(stripped->symbol);
+        function && !function->isImplicitObjectMemberFunction()) {
+      stripped->symbol = function;
+      check.deferImmediateReference(stripped);
+      if (!splice && !checkNamedMemberAccessible(stripped, function)) return;
+    }
   }
   if (idExpr && (splice || idExpr->nestedNameSpecifier)) {
     auto symbol = idExpr->symbol;
@@ -9876,9 +9898,11 @@ auto TypeChecker::Visitor::objectClassOf(MemberExpressionAST* ast)
   auto objectType = object->type;
   if (!objectType) return nullptr;
 
-  if (auto pointerType =
-          unqualified_cast<PointerType>(traits.remove_cv(objectType)))
-    objectType = pointerType->elementType();
+  if (ast->accessOp == TokenKind::T_MINUS_GREATER) {
+    auto pointerType =
+        unqualified_cast<PointerType>(traits.remove_cv(objectType));
+    if (pointerType) objectType = pointerType->elementType();
+  }
 
   auto classType = unqualified_cast<ClassType>(traits.remove_cvref(objectType));
   if (!classType) return nullptr;
@@ -10042,6 +10066,12 @@ auto TypeChecker::Visitor::checkMemberAccessible(Symbol* member,
                                                  ClassSymbol* designatingClass,
                                                  ClassSymbol* objectClass,
                                                  SourceLocation loc) -> bool {
+  if (check.deferredAccessChecks_) {
+    if (!check.unit_->suppressAccessChecks())
+      check.deferredAccessChecks_->push_back(
+          {member, designatingClass, loc, objectClass});
+    return true;
+  }
   return cxx::checkMemberAccess(check.unit_, scope(), member, designatingClass,
                                 objectClass, loc);
 }
@@ -10325,21 +10355,22 @@ void TypeChecker::Visitor::CheckMemberAccess::setMemberResult(Symbol* symbol) {
   ASTRewriter::requireVariableValue(
       check.unit_, symbol_cast<VariableSymbol>(symbol), get_name_location(ast));
 
+  auto field = symbol_cast<FieldSymbol>(symbol);
+  if (field && field->isStatic()) visitor.requireStaticFieldValue(field);
+
   if (traits.is_reference(symbolType)) {
     ast->type = traits.remove_reference(symbolType);
     ast->valueCategory = ValueCategory::kLValue;
     return;
   }
 
-  ast->valueCategory = memberValueCategory();
-
-  auto field = symbol_cast<FieldSymbol>(symbol);
-  if (!field) return;
-
-  if (field->isStatic()) {
-    visitor.requireStaticFieldValue(field);
+  if (traits.is_static_member(symbol)) {
+    ast->valueCategory = ValueCategory::kLValue;
     return;
   }
+
+  ast->valueCategory = memberValueCategory();
+  if (!field) return;
 
   auto memberCv = cv_qualifiers(ast->type);
   ast->type = unqualified_type(ast->type);
@@ -10900,6 +10931,7 @@ auto TypeChecker::checkImplicitConversion(ExpressionAST* expr,
                                           const Type* targetType)
     -> ImplicitConversionSequence {
   StandardConversion stdconv(unit_, unit_->language() == LanguageKind::kC);
+  stdconv.setTypeChecker(this);
   return stdconv.computeConversionSequence(expr, targetType);
 }
 

@@ -347,9 +347,11 @@ export interface TemplateSpecialization {
   readonly isPendingInstantiation: boolean;
 }
 /** @category Data Structures */
-export interface TemplateFriendship {
-  readonly arguments: ReadonlyArray<TemplateArgument>;
-  readonly befriendingClass: ClassSymbol | undefined;
+export interface Friend {
+  readonly symbol: Symbol | undefined;
+  readonly templateArguments: ReadonlyArray<TemplateArgument>;
+  readonly memberName: Name | undefined;
+  readonly kind: FriendKind;
 }
 /** @category Data Structures */
 export interface ClassSymbol_BaseClassRepetition {
@@ -687,15 +689,14 @@ function decodeTemplateSpecialization(
     isPendingInstantiation: value.isPendingInstantiation !== 0,
   };
 }
-function decodeTemplateFriendship(
-  value: any,
-  owner: ModelOwner,
-): TemplateFriendship {
+function decodeFriend(value: any, owner: ModelOwner): Friend {
   return {
-    arguments: (value.arguments as any[]).map((element: any) =>
+    symbol: symbolOf(value.symbol, owner),
+    templateArguments: (value.templateArguments as any[]).map((element: any) =>
       decodeTemplateArgument(element, owner),
     ),
-    befriendingClass: symbolOf(value.befriendingClass, owner),
+    memberName: nameOf(value.memberName, owner),
+    kind: friendKindNames[value.kind]!,
   };
 }
 function decodeClassSymbol_BaseClassRepetition(
@@ -1176,10 +1177,10 @@ const DeductionGuideSymbolSlotBase = ConceptSymbolSlotBase + 11;
 const BaseClassSymbolSlotBase = DeductionGuideSymbolSlotBase + 12;
 const InjectedClassNameSymbolSlotBase = BaseClassSymbolSlotBase + 2;
 const ClassSymbolSlotBase = InjectedClassNameSymbolSlotBase + 1;
-const EnumSymbolSlotBase = ClassSymbolSlotBase + 72;
+const EnumSymbolSlotBase = ClassSymbolSlotBase + 71;
 const ScopedEnumSymbolSlotBase = EnumSymbolSlotBase + 15;
 const FunctionSymbolSlotBase = ScopedEnumSymbolSlotBase + 13;
-const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 86;
+const OverloadSetSymbolSlotBase = FunctionSymbolSlotBase + 84;
 const LambdaSymbolSlotBase = OverloadSetSymbolSlotBase + 4;
 const FunctionParametersSymbolSlotBase = LambdaSymbolSlotBase + 14;
 const TemplateParametersSymbolSlotBase = FunctionParametersSymbolSlotBase + 2;
@@ -10012,7 +10013,7 @@ export class ClassSymbol extends ScopeSymbol {
   get hasVirtualDestructor(): boolean {
     return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 48) !== 0;
   }
-  get isAccessControlDisabled(): boolean {
+  get hasNonDependentFriendDeclaration(): boolean {
     return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 49) !== 0;
   }
   get sizeInBytes(): number {
@@ -10027,85 +10028,77 @@ export class ClassSymbol extends ScopeSymbol {
   get packAlignment(): number {
     return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 53);
   }
-  get befriendingClasses(): Iterable<ClassSymbol | undefined> {
-    return symbolItems(
-      this.modelOwner,
-      this.handle,
-      ClassSymbolSlotBase + 54,
-      (item: any) => symbolOf(item, this.modelOwner),
-    );
-  }
-  get templateFriendships(): Iterable<TemplateFriendship> {
+  get friends(): Iterable<Friend> {
     return symbolValItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 55,
-      (item: any) => decodeTemplateFriendship(item, this.modelOwner),
+      ClassSymbolSlotBase + 54,
+      (item: any) => decodeFriend(item, this.modelOwner),
     );
   }
   get baseClassRepetition(): ClassSymbol_BaseClassRepetition {
     return decodeClassSymbol_BaseClassRepetition(
-      cxx.readSymbolVal(this.handle, ClassSymbolSlotBase + 56),
+      cxx.readSymbolVal(this.handle, ClassSymbolSlotBase + 55),
       this.modelOwner,
     );
   }
   get flags(): number {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 57);
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 56);
   }
   get hasVirtualBaseSubobjects(): boolean {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 58) !== 0;
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 57) !== 0;
   }
   get vtableLayout(): VTableLayout | undefined {
     return optionalOf(
-      cxx.readSymbolVal(this.handle, ClassSymbolSlotBase + 59),
+      cxx.readSymbolVal(this.handle, ClassSymbolSlotBase + 58),
       (item: any) => decodeVTableLayout(item, this.modelOwner),
     );
   }
   get isClosureType(): boolean {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 60) !== 0;
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 59) !== 0;
   }
   get isConstevalBlockClosure(): boolean {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 61) !== 0;
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 60) !== 0;
   }
   get hasLambdaCapture(): boolean {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 62) !== 0;
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 61) !== 0;
   }
   get capturedThisField(): FieldSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 63),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 62),
       this.modelOwner,
     );
   }
   get functionCallOperator(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 64),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 63),
       this.modelOwner,
     );
   }
   get closureLambda(): LambdaSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 65),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 64),
       this.modelOwner,
     );
   }
   get isLocalClass(): boolean {
-    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 66) !== 0;
+    return cxx.readSymbol(this.handle, ClassSymbolSlotBase + 65) !== 0;
   }
   get definingPattern(): ClassSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 67),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 66),
       this.modelOwner,
     );
   }
   get instantiationTemplate(): ClassSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 68),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 67),
       this.modelOwner,
     );
   }
   get templatePattern(): ClassSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 69),
+      cxx.readSymbol(this.handle, ClassSymbolSlotBase + 68),
       this.modelOwner,
     );
   }
@@ -10113,7 +10106,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolValItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 70,
+      ClassSymbolSlotBase + 69,
       (item: any) => decodeTemplateArgument(item, this.modelOwner),
     );
   }
@@ -10121,7 +10114,7 @@ export class ClassSymbol extends ScopeSymbol {
     return symbolStringItems(
       this.modelOwner,
       this.handle,
-      ClassSymbolSlotBase + 71,
+      ClassSymbolSlotBase + 70,
       (item: any) => item,
     );
   }
@@ -10607,26 +10600,10 @@ export class FunctionSymbol extends ScopeSymbol {
       (item: any) => symbolOf(item, this.modelOwner),
     );
   }
-  get befriendingClasses(): Iterable<ClassSymbol | undefined> {
-    return symbolItems(
-      this.modelOwner,
-      this.handle,
-      FunctionSymbolSlotBase + 69,
-      (item: any) => symbolOf(item, this.modelOwner),
-    );
-  }
-  get templateFriendships(): Iterable<TemplateFriendship> {
-    return symbolValItems(
-      this.modelOwner,
-      this.handle,
-      FunctionSymbolSlotBase + 70,
-      (item: any) => decodeTemplateFriendship(item, this.modelOwner),
-    );
-  }
   get constructorInitializers():
     Iterable<MemInitializerAST | undefined> | undefined {
     return optionalOf(
-      cxx.readSymbolVal(this.handle, FunctionSymbolSlotBase + 71),
+      cxx.readSymbolVal(this.handle, FunctionSymbolSlotBase + 69),
       (item: any) =>
         listOf(this.modelOwner, item, (item: any) =>
           astOf(item, this.modelOwner),
@@ -10635,66 +10612,66 @@ export class FunctionSymbol extends ScopeSymbol {
   }
   get delegatingConstructor(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 72),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 70),
       this.modelOwner,
     );
   }
   get completeObjectVariant(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 73),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 71),
       this.modelOwner,
     );
   }
   get deletingDtorVariant(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 74),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 72),
       this.modelOwner,
     );
   }
   get structorPrincipal(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 75),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 73),
       this.modelOwner,
     );
   }
   get isStructorVariant(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 76) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 74) !== 0;
   }
   get isStructor(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 77) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 75) !== 0;
   }
   get hasBaseObjectVariant(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 78) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 76) !== 0;
   }
   get inheritedConstructor(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 79),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 77),
       this.modelOwner,
     );
   }
   get inheritedConstructorOrigin(): FunctionSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 80),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 78),
       this.modelOwner,
     );
   }
   get omitsInheritedConstructorInvocation(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 81) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 79) !== 0;
   }
   get isDeletingDtorVariant(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 82) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 80) !== 0;
   }
   get hostScope(): ScopeSymbol | undefined {
     return symbolOf(
-      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 83),
+      cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 81),
       this.modelOwner,
     );
   }
   get hasFriendDefaultArgument(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 84) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 82) !== 0;
   }
   get hasFriendDefaultTemplateArgument(): boolean {
-    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 85) !== 0;
+    return cxx.readSymbol(this.handle, FunctionSymbolSlotBase + 83) !== 0;
   }
 }
 /** @category Symbols */
@@ -14672,6 +14649,18 @@ const severityNames: Record<number, Severity> = {
   2: "Warning",
   3: "Error",
   4: "Fatal",
+};
+/** @category Enumerations */
+export type FriendKind =
+  | "Entity"
+  | "FunctionTemplateSpecialization"
+  | "DependentMemberClass"
+  | "DependentMemberFunction";
+const friendKindNames: Record<number, FriendKind> = {
+  0: "Entity",
+  1: "FunctionTemplateSpecialization",
+  2: "DependentMemberClass",
+  3: "DependentMemberFunction",
 };
 /** @category Enumerations */
 export type VTableLayout_SlotKind =

@@ -1687,11 +1687,47 @@ auto ASTInterpreter::designatedThis() -> DesignatedObject {
   return {*object, subobjectDestination(thisAddress_, capturedThis)};
 }
 
-auto ASTInterpreter::implicitObjectFor(Symbol* member) -> DesignatedObject {
+auto ASTInterpreter::explicitClosureObject(FunctionSymbol* function,
+                                           const Frame& frame)
+    -> DesignatedObject {
+  auto closure = symbol_cast<ClassSymbol>(function->parent());
+  auto parameter = function->explicitObjectParameter();
+  if (!parameter || !closure || !closure->isClosureType()) return {};
+
+  if (auto reference = frame.references.find(parameter);
+      reference != frame.references.end()) {
+    const auto& address = reference->second.address;
+    if (!address) return {};
+    return {pointeeObject(*address, traits.remove_reference(parameter->type())),
+            pointerAddress(*address)};
+  }
+
+  auto local = frame.locals.find(parameter);
+  if (local == frame.locals.end()) return {};
+  auto object =
+      std::get_if<std::shared_ptr<ConstObject>>(&local->second->value());
+  if (!object) return {};
+  auto address = std::make_shared<ConstAddress>(parameter);
+  address->setStorage(local->second);
+  return {*object, std::move(address)};
+}
+
+auto ASTInterpreter::implicitObjectFor(IdExpressionAST* ast, Symbol* member)
+    -> DesignatedObject {
   if (!thisObject_) return {};
-  if (traits.is_member_of_object_type(thisObject_->type(), member))
-    return {thisObject_, thisAddress_};
-  return designatedThis();
+  auto object = traits.is_member_of_object_type(thisObject_->type(), member)
+                    ? DesignatedObject{thisObject_, thisAddress_}
+                    : designatedThis();
+  if (!object.object || !object.address) return object;
+
+  auto base = traits.designated_base_class(ast, object.object->type());
+  if (!base) return object;
+  auto adjustment = baseConversionOffset(*object.address, base->type());
+  if (!adjustment) return {};
+  auto address =
+      adjustedClassAddress(*object.address, base->type(), *adjustment);
+  if (!address) return {};
+  return {pointeeObject(ConstValue{address}, base->type()), address};
 }
 
 auto ASTInterpreter::fieldOwner(ExpressionAST* ast)
@@ -1699,7 +1735,7 @@ auto ASTInterpreter::fieldOwner(ExpressionAST* ast)
   if (auto id = ast_cast<IdExpressionAST>(ast)) {
     auto field = symbol_cast<FieldSymbol>(id->symbol);
     if (!field || field->isStatic()) return nullptr;
-    return memberOwner(implicitObjectFor(field), field);
+    return memberOwner(implicitObjectFor(id, field), field);
   }
   if (auto member = ast_cast<MemberExpressionAST>(ast)) {
     auto field = symbol_cast<FieldSymbol>(member->symbol);
@@ -2975,7 +3011,7 @@ auto ASTInterpreter::addressOfLvalue(ExpressionAST* ast)
       auto owner = fieldOwner(ast);
       if (!owner) return std::nullopt;
       auto result = memberAddress(owner, field);
-      auto thisAddress = implicitObjectFor(field).address;
+      auto thisAddress = implicitObjectFor(idExpr, field).address;
       if (thisAddress) thisAddress = typedAddress(*thisAddress);
       auto objectType =
           thisAddress ? thisAddress->elementType() : owner->type();
@@ -3569,7 +3605,7 @@ auto ASTInterpreter::evaluateCallExpression(
     }
     function = designatedFunction(id->symbol);
     if (function && function->isImplicitObjectMemberFunction()) {
-      auto designated = implicitObjectFor(function);
+      auto designated = implicitObjectFor(id, function);
       object = std::move(designated.object);
       objectAddress = std::move(designated.address);
     }

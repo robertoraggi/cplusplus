@@ -41,6 +41,7 @@ namespace cxx {
 class InitializedEntity;
 class TranslationUnit;
 struct BuiltinOperatorConversions;
+struct DeferredAccessCheck;
 
 [[nodiscard]] auto isUntypedAfterError(ExpressionAST* expr) -> bool;
 
@@ -78,6 +79,10 @@ class TypeChecker {
 
   void setScope(ScopeSymbol* scope) { scope_ = scope; }
   [[nodiscard]] auto scope() const -> ScopeSymbol* { return scope_; }
+
+  void setDeferredAccessChecks(std::vector<DeferredAccessCheck>* checks) {
+    deferredAccessChecks_ = checks;
+  }
   [[nodiscard]] auto diagnosticPrintOptions() const -> TypePrintOptions;
 
   void operator()(ExpressionAST** ast);
@@ -387,6 +392,7 @@ class TypeChecker {
 
   TranslationUnit* unit_ = nullptr;
   ScopeSymbol* scope_ = nullptr;
+  std::vector<DeferredAccessCheck>* deferredAccessChecks_ = nullptr;
   bool reportErrors_ = false;
   ExpressionPosition expressionPosition_ = ExpressionPosition::kOperand;
   bool lastOperatorLookupAmbiguous_ = false;

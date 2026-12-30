@@ -169,6 +169,7 @@ class Substitution {
   struct NonTypeArgumentValue {
     const Type* type = nullptr;
     ExpressionAST* initializer = nullptr;
+    ScopeSymbol* evaluationScope = nullptr;
     bool isConstexpr = false;
     std::optional<ConstValue> value;
   };

@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include <cxx/access_control.h>
 #include <cxx/ast.h>
 #include <cxx/ast_interpreter.h>
 #include <cxx/ast_rewriter.h>
@@ -568,7 +567,9 @@ class AggregateInitializerBuilder {
       : unit_(unit),
         traits_(unit->typeTraits()),
         conversions_(unit, unit->language() != LanguageKind::kCXX),
-        ctx_(ctx) {}
+        ctx_(ctx) {
+    if (ctx_) conversions_.setTypeChecker(&ctx_->checker);
+  }
 
   [[nodiscard]] auto build(const Type* aggregateType, BracedInitListAST* ast)
       -> std::optional<AggregateInitializerPlan>;
@@ -2066,6 +2067,7 @@ auto ListInitChecker::referenceFromPrvalue(const Type* type,
   }
 
   StandardConversion conversions{ctx.unit, !ctx.isCxx()};
+  conversions.setTypeChecker(&ctx.checker);
   auto binding = conversions.referenceBinding(type, referencedType,
                                               ValueCategory::kPrValue,
                                               NonAddressableDesignation::kNone);

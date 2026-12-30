@@ -190,16 +190,10 @@ export const bindings: Record<string, ClassBindings> = {
       read: '$->baseClasses()',
       writeElement: '$->addBaseClass($element)',
     },
-    befriendingClasses_: {
+    friends_: {
       cls: 'P',
-      read: '$->befriendingClasses()',
-      writeElement: '$->addBefriendingClass($element)',
-    },
-    templateFriendships_: {
-      cls: 'P',
-      read: '$->templateFriendships()',
-      writeElement:
-          '$->addBefriendingClass($element.befriendingClass, $element.arguments)',
+      read: '$->friends()',
+      writeElement: '$->addFriend(std::move($element))',
     },
     deductionGuides_: {
       cls: 'P',
@@ -242,17 +236,6 @@ export const bindings: Record<string, ClassBindings> = {
       cls: 'P',
       read: '$->overriddenFunctions()',
       writeElement: '$->addOverriddenFunction($element)',
-    },
-    befriendingClasses_: {
-      cls: 'P',
-      read: '$->befriendingClasses()',
-      writeElement: '$->addBefriendingClass($element)',
-    },
-    templateFriendships_: {
-      cls: 'P',
-      read: '$->templateFriendships()',
-      writeElement:
-          '$->addBefriendingClass($element.befriendingClass, $element.arguments)',
     },
     constructorInitializers_: {
       cls: 'P',

@@ -49,6 +49,7 @@ struct AssociatedNamespaceCollector {
   std::vector<NamespaceSymbol*>& namespaces;
   std::vector<ClassSymbol*>& classes;
   std::vector<const Type*>& visited;
+  std::vector<ClassSymbol*> derivedClasses;
 
   void collect(const Type* type) {
     if (!type) return;
@@ -82,50 +83,37 @@ struct AssociatedNamespaceCollector {
     if (cls && !std::ranges::contains(classes, cls)) classes.push_back(cls);
   }
 
-  void collect(Symbol* symbol) {
+  void collectTemplateArgument(Symbol* symbol) {
     if (!symbol) return;
     if (auto pack = symbol_cast<ParameterPackSymbol>(symbol)) {
-      for (auto element : pack->elements()) collectPackElement(element);
+      for (auto element : pack->elements()) collectTemplateArgument(element);
+      return;
+    }
+    if (!is_type(symbol)) return;
+    if (template_declaration_of(symbol)) {
+      addEnclosingClass(symbol);
+      addNamespace(symbol->enclosingNamespace());
       return;
     }
     collect(symbol->type());
-    addEnclosingClass(symbol);
-    addNamespace(symbol->enclosingNamespace());
   }
 
-  void collectPackElement(Symbol* element) {
-    if (auto variable = symbol_cast<VariableSymbol>(element)) {
-      if (auto value = variable->constValue()) collect(*value);
-      return;
-    }
-    collect(element);
+  void collect(const TemplateArgument& argument) {
+    if (auto type = std::get_if<const Type*>(&argument)) collect(*type);
+    if (auto symbol = std::get_if<Symbol*>(&argument))
+      collectTemplateArgument(*symbol);
   }
 
-  void collect(const ConstValue& value) {
-    if (auto object = std::get_if<std::shared_ptr<ConstObject>>(&value)) {
-      if (*object) collect((*object)->type());
-    }
-  }
-
-  void collect(const TemplateArgument& arg) {
-    if (auto argType = std::get_if<const Type*>(&arg)) {
-      collect(*argType);
-      return;
-    }
-
-    if (auto argSymbol = std::get_if<Symbol*>(&arg)) {
-      collect(*argSymbol);
-      return;
-    }
-
-    if (auto argValue = std::get_if<ConstValue>(&arg)) {
-      collect(*argValue);
-      return;
-    }
-
-    if (auto argExpr = std::get_if<ExpressionAST*>(&arg)) {
-      if (*argExpr) collect((*argExpr)->type);
-      return;
+  void addBaseClasses(ClassSymbol* derived) {
+    if (std::ranges::contains(derivedClasses, derived)) return;
+    derivedClasses.push_back(derived);
+    for (auto base : derived->baseClasses()) {
+      auto baseClass = symbol_cast<ClassSymbol>(base->symbol());
+      if (!baseClass) continue;
+      baseClass = baseClass->resolvedDefinition();
+      addClass(baseClass);
+      addNamespace(baseClass->enclosingNamespace());
+      addBaseClasses(baseClass);
     }
   }
 
@@ -157,13 +145,7 @@ struct AssociatedNamespaceCollector {
 
     addNamespace(classSymbol->enclosingNamespace());
 
-    for (const auto& base : classSymbol->baseClasses()) {
-      if (auto baseClass = symbol_cast<ClassSymbol>(base->symbol())) {
-        if (auto baseType = type_cast<ClassType>(baseClass->type())) {
-          collect(baseType);
-        }
-      }
-    }
+    addBaseClasses(classSymbol);
 
     for (const auto& arg : classSymbol->templateArguments()) collect(arg);
   }
@@ -1408,6 +1390,16 @@ class ClassMemberLookupSearch {
     return std::ranges::is_permutation(left, right);
   }
 
+  [[nodiscard]] auto hasSameSubobjectTypes(const std::vector<int>& first,
+                                           const std::vector<int>& second) const
+      -> bool {
+    if (first.empty() || second.empty()) return true;
+    auto target = subobjects_[first.front()].type;
+    auto matches = [&](int index) { return subobjects_[index].type == target; };
+    return std::ranges::all_of(first, matches) &&
+           std::ranges::all_of(second, matches);
+  }
+
   void merge(LookupSet& lookupSet, const LookupSet& incoming) {
     if (!incoming.declaration) return;
     if (!lookupSet.declaration) {
@@ -1421,8 +1413,13 @@ class ClassMemberLookupSearch {
       return;
     }
 
+    const auto nonStaticDifferentTypes =
+        (is_non_static_member(lookupSet.declaration) ||
+         is_non_static_member(incoming.declaration)) &&
+        !hasSameSubobjectTypes(lookupSet.subobjects, incoming.subobjects);
+
     lookupSet.ambiguous =
-        lookupSet.ambiguous || incoming.ambiguous ||
+        lookupSet.ambiguous || incoming.ambiguous || nonStaticDifferentTypes ||
         !declareSameEntities(lookupSet.declaration, incoming.declaration);
     if (lookupSet.injectedClassTemplate != incoming.injectedClassTemplate)
       lookupSet.injectedClassTemplate = nullptr;

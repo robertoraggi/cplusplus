@@ -2186,24 +2186,23 @@ void ClassSymbol::addBaseClass(BaseClassSymbol* baseClass) {
   directBaseClasses_.reset();
 }
 
-void ClassSymbol::addBefriendingClass(ClassSymbol* classSymbol) {
-  if (!classSymbol) return;
-  classSymbol = classSymbol->resolvedDefinition();
-  if (std::ranges::contains(befriendingClasses_, classSymbol)) return;
-  befriendingClasses_.push_back(classSymbol);
+void ClassSymbol::addFriend(Friend entry) {
+  if (!entry.symbol) return;
+  auto found = std::ranges::find_if(friends_, [&](const Friend& existing) {
+    return existing.kind == entry.kind && existing.symbol == entry.symbol &&
+           existing.memberName == entry.memberName &&
+           existing.templateArguments == entry.templateArguments;
+  });
+  if (found != friends_.end()) return;
+  friends_.push_back(std::move(entry));
 }
 
-void ClassSymbol::addBefriendingClass(ClassSymbol* classSymbol,
-                                      std::vector<TemplateArgument> arguments) {
-  if (!classSymbol) return;
-  classSymbol = classSymbol->resolvedDefinition();
-  auto found = std::ranges::find_if(
-      templateFriendships_, [&](const TemplateFriendship& friendship) {
-        return friendship.befriendingClass == classSymbol &&
-               friendship.arguments == arguments;
-      });
-  if (found != templateFriendships_.end()) return;
-  templateFriendships_.push_back({std::move(arguments), classSymbol});
+auto ClassSymbol::hasFriend(Symbol* symbol) const -> bool {
+  if (!symbol) return false;
+  auto canonicalTarget = symbol->canonical();
+  return std::ranges::any_of(canonical()->friends_, [&](const Friend& entry) {
+    return entry.kind == FriendKind::kEntity && entry.symbol == canonicalTarget;
+  });
 }
 
 auto ClassSymbol::constructors() const -> views::each_function {
@@ -3279,26 +3278,6 @@ void FunctionSymbol::addOverriddenFunction(FunctionSymbol* function) {
   if (!function) return;
   if (std::ranges::contains(overriddenFunctions_, function)) return;
   overriddenFunctions_.push_back(function);
-}
-
-void FunctionSymbol::addBefriendingClass(ClassSymbol* classSymbol) {
-  if (!classSymbol) return;
-  classSymbol = classSymbol->resolvedDefinition();
-  if (std::ranges::contains(befriendingClasses_, classSymbol)) return;
-  befriendingClasses_.push_back(classSymbol);
-}
-
-void FunctionSymbol::addBefriendingClass(
-    ClassSymbol* classSymbol, std::vector<TemplateArgument> arguments) {
-  if (!classSymbol) return;
-  classSymbol = classSymbol->resolvedDefinition();
-  auto found = std::ranges::find_if(
-      templateFriendships_, [&](const TemplateFriendship& friendship) {
-        return friendship.befriendingClass == classSymbol &&
-               friendship.arguments == arguments;
-      });
-  if (found != templateFriendships_.end()) return;
-  templateFriendships_.push_back({std::move(arguments), classSymbol});
 }
 
 auto FunctionSymbol::isExplicit() const -> bool { return isExplicit_; }

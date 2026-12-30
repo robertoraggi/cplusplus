@@ -156,6 +156,32 @@ class TranslationUnit {
   [[nodiscard]] auto isExplicitInstantiationDeclaration(Symbol* member) const
       -> bool;
 
+  void enterSuppressAccessChecks() { ++suppressAccessChecksDepth_; }
+  void leaveSuppressAccessChecks() { --suppressAccessChecksDepth_; }
+  [[nodiscard]] auto suppressAccessChecks() const -> bool {
+    return suppressAccessChecksDepth_ > 0;
+  }
+
+  class SuppressAccessChecksScope {
+   public:
+    SuppressAccessChecksScope(const SuppressAccessChecksScope&) = delete;
+    auto operator=(const SuppressAccessChecksScope&)
+        -> SuppressAccessChecksScope& = delete;
+
+    explicit SuppressAccessChecksScope(TranslationUnit* unit,
+                                       bool enabled = true)
+        : unit_(enabled ? unit : nullptr) {
+      if (unit_) unit_->enterSuppressAccessChecks();
+    }
+
+    ~SuppressAccessChecksScope() {
+      if (unit_) unit_->leaveSuppressAccessChecks();
+    }
+
+   private:
+    TranslationUnit* unit_;
+  };
+
   [[nodiscard]] auto cLanguageLinkageEntity(const Name* name) const -> Symbol*;
   void addCLanguageLinkageEntity(Symbol* entity);
   void removeCLanguageLinkageEntity(Symbol* entity);
@@ -696,6 +722,7 @@ class TranslationUnit {
   std::unique_ptr<PrefixSourceMap> prefixSourceMap_;
   std::unique_ptr<TimeTrace> timeTrace_;
   int templateInstantiationDepth_ = 0;
+  int suppressAccessChecksDepth_ = 0;
   int uniqueClosureCount_ = 0;
   std::vector<const ClassSymbol*> instantiatingClasses_;
   struct PendingImmediateEscalation {

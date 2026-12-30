@@ -1076,11 +1076,6 @@ class Parser final {
   }
 
   void completePendingFunctionDefinitions();
-  enum class FriendDeclarationKind { kType, kDeclarator };
-  void recordFriendDeclaration(const DeclSpecs& specs,
-                               List<SpecifierAST*>* specifierList,
-                               NestedNameSpecifierAST* declaratorQualifier,
-                               FriendDeclarationKind kind);
   [[nodiscard]] auto isDeferredFieldInitializer(Symbol* symbol) const -> bool;
   struct PendingFieldInitializer {
     InitDeclaratorAST* ast;
@@ -1253,6 +1248,7 @@ class Parser final {
 
   void deferAccessCheck(NestedNameSpecifierAST* nestedNameSpecifier,
                         Symbol* symbol, SourceLocation loc);
+  void replayDeferredAccessChecks(std::span<const DeferredAccessCheck> checks);
 
   [[nodiscard]] auto nestedNameSpecifierComponentError(
       NestedNameSpecifierAST* prefix, Symbol* found,
@@ -1363,10 +1359,12 @@ class Parser final {
    public:
     struct Entry {
       ScopeSymbol* scope = nullptr;
+      bool suppressAccessChecks = false;
       SourceLocation endLoc;
       T* ast = nullptr;
       bool parsed = false;
       std::vector<Diagnostic> diagnostics;
+      std::vector<DeferredAccessCheck> deferredAccessChecks;
     };
 
     CachedAST(const CachedAST&) = delete;
@@ -1376,10 +1374,12 @@ class Parser final {
 
     [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
 
-    [[nodiscard]] auto get(SourceLocation loc, ScopeSymbol* scope) const
-        -> const Entry* {
+    [[nodiscard]] auto get(SourceLocation loc, ScopeSymbol* scope,
+                           bool suppressAccessChecks) const -> const Entry* {
       for (const auto& [key, entry] : entries_) {
-        if (key == loc && entry.scope == scope) return &entry;
+        if (key == loc && entry.scope == scope &&
+            entry.suppressAccessChecks == suppressAccessChecks)
+          return &entry;
       }
       return nullptr;
     }
@@ -1395,11 +1395,20 @@ class Parser final {
                     [loc](const auto& item) { return item.first < loc; });
     }
 
-    void set(SourceLocation startLoc, ScopeSymbol* scope, SourceLocation endLoc,
-             T* ast, bool parsed, std::vector<Diagnostic> diagnostics) {
-      Entry parse{scope, endLoc, ast, parsed, std::move(diagnostics)};
+    void set(SourceLocation startLoc, ScopeSymbol* scope,
+             bool suppressAccessChecks, SourceLocation endLoc, T* ast,
+             bool parsed, std::vector<Diagnostic> diagnostics,
+             std::vector<DeferredAccessCheck> deferredAccessChecks = {}) {
+      Entry parse{scope,
+                  suppressAccessChecks,
+                  endLoc,
+                  ast,
+                  parsed,
+                  std::move(diagnostics),
+                  std::move(deferredAccessChecks)};
       for (auto& [key, entry] : entries_) {
-        if (key == startLoc && entry.scope == scope) {
+        if (key == startLoc && entry.scope == scope &&
+            entry.suppressAccessChecks == suppressAccessChecks) {
           entry = std::move(parse);
           return;
         }
